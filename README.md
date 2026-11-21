@@ -22,7 +22,8 @@ takes its working memory from an arena you hand it.
   DMA to display controllers) and, opt-in, RGB565 (native byte order, for 16-bit
   display interfaces); unused formats can be compiled out
 - `Graphics2D`: shapes, lines, polygons, blits with alpha/additive blending,
-  two-color bitmaps, GFXfont text with four bundled fonts
+  two-color bitmaps, text in GFXfont and LVGL (lv_font_conv) bitmap fonts with
+  antialiased glyphs, kerning, UTF-8 and bundled fonts of both kinds
 - `vg`: vector graphics: paths of lines and bezier curves, filled (nonzero or
   even-odd) with colors or linear / radial gradients, stroked with a width, caps
   and joins, antialiased, grouped into pictures converted from SVG
@@ -136,7 +137,7 @@ build_flags = -std=gnu++17
 
 ### Without a build system
 
-Add `include/` to the include path and compile `src/gfx2d/*.cpp` and
+Add `include/` to the include path and compile `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and
 `src/gfx3d/*.cpp` with C++17.
 
 Python tooling and documentation dependencies:
@@ -153,6 +154,7 @@ include/shapoco/gfx3d/   3D renderer (Graphics3D, shapes, static scenes, math)
 src/                     implementation
 bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
 library.json             PlatformIO manifest
+lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
 example/wasm/            demo2d, demo3d, demorig (WASM and native entry points)
 example/common/          the demos' scenes (demo2d, demo3d, demorig), shared by the WASM and device builds
 example/m5*/demorig/     demorig on M5Stack CoreS3 / Tab5 (ESP-IDF projects)
@@ -167,5 +169,7 @@ test/                    self-checking tests
 
 ## License
 
-MIT. See [LICENSE](LICENSE), which also contains the notice for the bundled
-Adafruit `gfxfont.h` (BSD).
+MIT. See [LICENSE](LICENSE), which also contains the notices for the bundled
+Adafruit `gfxfont.h` (BSD), the LVGL font structures and decoder (MIT), the
+lv_font_conv template (MIT) and the bundled DejaVu Sans (Bitstream Vera license),
+unscii (public domain) and ShapoFont (BSD 2-Clause) fonts.

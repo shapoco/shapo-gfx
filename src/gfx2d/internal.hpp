@@ -46,6 +46,20 @@
 #ifndef SHAPOGFX2D_FIXED_POINT
 #define SHAPOGFX2D_FIXED_POINT (!SHAPOGFX_ARCH_FPU)
 #endif
+// LVGL fonts (lvfont.h); 0 leaves setFont() of such a font without a font
+#ifndef SHAPOGFX2D_LVGL_FONT
+#define SHAPOGFX2D_LVGL_FONT 1
+#endif
+// Compressed LVGL fonts (lv_font_conv without --no-compress), expanded into
+// the scratch memory of the arena; 0 leaves them unusable
+#ifndef SHAPOGFX2D_LVGL_FONT_COMPRESSED
+#define SHAPOGFX2D_LVGL_FONT_COMPRESSED 1
+#endif
+// Strings are UTF-8 (a byte that is not valid UTF-8 counts as its Latin-1
+// character); 0 takes every byte as a character
+#ifndef SHAPOGFX2D_UNICODE
+#define SHAPOGFX2D_UNICODE 1
+#endif
 
 namespace shapoco::gfx2d::detail {
 
@@ -58,6 +72,39 @@ constexpr bool COLOR_KEY = SHAPOGFX2D_COLOR_KEY != 0;
 constexpr bool RIG = SHAPOGFX2D_RIG != 0;
 constexpr bool ANTIALIAS = SHAPOGFX2D_ANTIALIAS != 0;
 constexpr bool FIXED_POINT = SHAPOGFX2D_FIXED_POINT != 0;
+constexpr bool LVGL_FONT = SHAPOGFX2D_LVGL_FONT != 0;
+constexpr bool LVGL_FONT_COMPRESSED =
+    LVGL_FONT && SHAPOGFX2D_LVGL_FONT_COMPRESSED != 0;
+constexpr bool UNICODE = SHAPOGFX2D_UNICODE != 0;
+
+// The next character of a string: a UTF-8 code point, or the byte where
+// the sequence is not valid UTF-8 (or without SHAPOGFX2D_UNICODE). `p` is
+// advanced past it; *p must not be '\0'.
+static inline int nextCodePoint(const char *&p) {
+  const unsigned c = (unsigned char)*p++;
+  if constexpr (UNICODE) {
+    if (c < 0x80u) return (int)c;
+    int n;
+    unsigned cp;
+    if ((c & 0xE0u) == 0xC0u) {
+      n = 1, cp = c & 0x1Fu;
+    } else if ((c & 0xF0u) == 0xE0u) {
+      n = 2, cp = c & 0x0Fu;
+    } else if ((c & 0xF8u) == 0xF0u) {
+      n = 3, cp = c & 0x07u;
+    } else {
+      return (int)c;
+    }
+    for (int i = 0; i < n; i++) {
+      const unsigned d = (unsigned char)p[i];
+      if ((d & 0xC0u) != 0x80u) return (int)c;
+      cp = (cp << 6) | (d & 0x3Fu);
+    }
+    p += n;
+    return (int)cp;
+  }
+  return (int)c;
+}
 
 // ---------------------------------------------------------------------------
 // Integer helpers
@@ -318,6 +365,12 @@ enum class WriteMode : uint8_t {
 void writeColorsFmt(PixelFormat fmt, uint8_t *line, int x, int n,
                     const Color *src, WriteMode mode, uint32_t opacity64);
 
+// Pixels (x, y) .. (x + n - 1, y) of the target, already clipped, in `fg`
+// with its alpha scaled by the 8-bit coverage a8[i] (0: untouched), through
+// writeColorsFmt() (images.cpp)
+void paintAlphaRow(const Surface &target, int y, int x, int n,
+                   const uint8_t *a8, Color fg, WriteMode mode, uint32_t op64);
+
 // One pixel, not clipped
 void plotRaw(const Surface &target, int x, int y, const Paint &p);
 
@@ -370,6 +423,32 @@ struct MaskSource {
   uint32_t base;
   uint32_t stride;
 };
+
+// ---------------------------------------------------------------------------
+// LVGL fonts (lvfont.cpp; the data structures are lvfont.h)
+
+namespace lvfont {
+
+// A glyph found in a font (or in one of its fallbacks)
+struct Glyph {
+  const lv_font_t *font;  // the font that holds it
+  const lv_font_fmt_txt_dsc_t *dsc;
+  const lv_font_fmt_txt_glyph_dsc_t *g;
+  uint32_t gid;
+};
+
+// Whether setFont() accepts the font: the data it needs is there and in a
+// supported form (SHAPOGFX2D_LVGL_FONT, SHAPOGFX2D_LVGL_FONT_COMPRESSED,
+// bpp, no subpixel rendering)
+bool usable(const lv_font_t *font);
+// The glyph of a code point, through the fallback chain; false if none
+bool find(const lv_font_t *font, uint32_t code, Glyph &out);
+// Its advance in whole pixels, with the kerning before `next` (0: none)
+int advance(const Glyph &gl, uint32_t next);
+// The scratch memory the largest glyph takes when expanded
+size_t scratchBytes(const lv_font_t *font);
+
+}  // namespace lvfont
 
 // ---------------------------------------------------------------------------
 // Access to Graphics2D
@@ -441,6 +520,18 @@ struct G2Impl {
   // Mask at (dx, dy) (drawing coordinates) showing `src` of the mask
   static void drawMask(Graphics2D &g, const MaskSource &m, const Rect &src,
                        int dx, int dy, const Paint *fg, const Paint *bg);
+
+  // A glyph of an LVGL font with its box's top-left corner at (x, y)
+  // (drawing coordinates) in the color `fg` (lvfont.cpp)
+  static void drawLvGlyph(Graphics2D &g, const lvfont::Glyph &gl, int x,
+                          int y, Color fg);
+  // A w x h buffer of 8-bit coverage, its pixel (0, 0) at (dx, dy) (drawing
+  // coordinates), under the transform of the state (SCALE or AFFINE), in
+  // `fg` with the coverage as its alpha: nearest neighbor, or bilinear with
+  // `aa` (images.cpp)
+  static void drawAlpha8(Graphics2D &g, const uint8_t *a8, int w, int h,
+                         int dx, int dy, Color fg, bool aa, WriteMode mode,
+                         uint32_t op64);
 
   // The area fills through the vector rasterizer when the state asks for
   // antialiasing (vg.cpp): true when it does

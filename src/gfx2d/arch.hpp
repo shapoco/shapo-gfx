@@ -84,6 +84,27 @@ static inline uint32_t loadBit(const uint8_t *bits, uint32_t i) {
 #endif
 }
 
+// Bits i .. i + n - 1 of `bits` (n <= 8), MSB first, as an n-bit value (a
+// pixel of an LVGL glyph, a field of its RLE stream). Only the byte holding
+// bit i is read when the bits do not cross into the next one.
+static inline uint32_t loadBits(const uint8_t *bits, uint32_t i, unsigned n) {
+  const unsigned off = i & 7u;
+  const uint32_t mask = (1u << n) - 1u;
+#if SHAPOGFX_ARCH_WORD_LOADS
+  const uintptr_t a = (uintptr_t)bits + (i >> 3);
+  const uint32_t w = loadWordAt(a);
+  const uint32_t b0 = (w >> ((a & 3u) * 8u)) & 0xFFu;
+  if (off + n <= 8u) return (b0 >> (8u - off - n)) & mask;
+  const uint32_t b1 = (a & 3u) == 3u ? (loadWordAt(a + 1u) & 0xFFu)
+                                     : (w >> ((a & 3u) * 8u + 8u)) & 0xFFu;
+#else
+  const uint32_t b0 = bits[i >> 3];
+  if (off + n <= 8u) return (b0 >> (8u - off - n)) & mask;
+  const uint32_t b1 = bits[(i >> 3) + 1u];
+#endif
+  return (((b0 << 8) | b1) >> (16u - off - n)) & mask;
+}
+
 // Pixel x of a row of 16-bit pixels, as stored
 static inline uint32_t loadPixel16(const uint8_t *line, int x) {
 #if SHAPOGFX_ARCH_WORD_LOADS

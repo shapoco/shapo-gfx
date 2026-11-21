@@ -10,7 +10,7 @@ OUT := $(OUT_DIR)/demo3d.wasm
 
 COMMON := $(REPO_ROOT)/example/common/demo3d
 
-SRCS := main.cpp $(COMMON)/scene.cpp $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx3d/*.cpp)
+SRCS := main.cpp $(COMMON)/scene.cpp $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx2d/font/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx3d/*.cpp)
 HDRS := $(wildcard $(REPO_ROOT)/include/shapoco/gfx2d/*.hpp) \
         $(wildcard $(REPO_ROOT)/include/shapoco/gfx3d/*.hpp) \
         $(COMMON)/scene.hpp $(COMMON)/model/windmill.hpp

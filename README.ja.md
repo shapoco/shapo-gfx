@@ -23,7 +23,8 @@ ShapoGFX は、小型ディスプレイを駆動するマイコン向けの、�
   (ネイティブバイトオーダー、16 ビットディスプレイインタフェース向け)。
   使わないフォーマットはコンパイル対象から外せます
 - `Graphics2D`: 図形、直線、ポリゴン、アルファ/加算ブレンド付きの転送、
-  2 色ビットマップ、GFXfont によるテキスト描画 (フォント 4 種同梱)
+  2 色ビットマップ、GFXfont と LVGL (lv_font_conv) 形式のビットマップフォントによる
+  テキスト描画 (アンチエイリアス付きグリフ、カーニング、UTF-8、両形式のフォントを同梱)
 - `vg`: ベクタグラフィックス。直線とベジェ曲線のパスを単色または線形/放射
   グラデーションで塗り (nonzero / even-odd)、太さ・端点・角の形を指定して
   ストロークし、アンチエイリアスをかけて描画。SVG から変換したピクチャ単位で扱えます
@@ -136,7 +137,7 @@ build_flags = -std=gnu++17
 
 ### ビルドシステムを使わない場合
 
-`include/` をインクルードパスに追加し、`src/gfx2d/*.cpp` と `src/gfx3d/*.cpp` を
+`include/` をインクルードパスに追加し、`src/gfx2d/*.cpp`、`src/gfx2d/font/*.cpp` (同梱 LVGL フォント)、`src/gfx3d/*.cpp` を
 C++17 でコンパイルしてください。
 
 Python 製ツールとドキュメント生成の依存パッケージ:
@@ -153,6 +154,7 @@ include/shapoco/gfx3d/   3D レンダラ (Graphics3D, 形状, 静的シーン, �
 src/                     実装
 bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp とその依存パッケージ定義
 library.json             PlatformIO マニフェスト
+lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
 example/wasm/            demo2d, demo3d, demorig (WASM 版とネイティブ版のエントリポイント)
 example/common/          各デモ (demo2d, demo3d, demorig) のシーン (WASM 版と実機版で共用)
 example/m5*/demorig/     M5Stack CoreS3 / Tab5 版の demorig (ESP-IDF プロジェクト)
@@ -167,5 +169,6 @@ test/                    自己検査型のテスト
 
 ## ライセンス
 
-MIT。[LICENSE](LICENSE) を参照してください。同梱の Adafruit `gfxfont.h` (BSD)
-の告知も同ファイルに含まれています。
+MIT。[LICENSE](LICENSE) を参照してください。同梱の Adafruit `gfxfont.h` (BSD)、
+LVGL のフォント構造体とデコーダ (MIT)、lv_font_conv のテンプレート (MIT)、同梱フォントの
+DejaVu Sans (Bitstream Vera ライセンス)、unscii (パブリックドメイン)、ShapoFont (BSD 2-Clause) の告知も同ファイルに含まれています。

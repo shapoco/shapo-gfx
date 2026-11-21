@@ -12,7 +12,7 @@ OUT := $(OUT_DIR)/demorig.wasm
 COMMON := $(REPO_ROOT)/example/common/demorig
 
 SRCS := main.cpp $(COMMON)/demorig.cpp $(COMMON)/scene.cpp \
-        $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp)
+        $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx2d/font/*.cpp)
 HDRS := $(wildcard $(REPO_ROOT)/include/shapoco/gfx2d/*.hpp) \
         $(COMMON)/demorig.hpp $(COMMON)/scene.hpp $(COMMON)/model/rgb_chan.hpp \
         $(COMMON)/model/pop_star.hpp

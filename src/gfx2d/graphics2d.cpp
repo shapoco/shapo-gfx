@@ -1043,23 +1043,38 @@ void Graphics2D::fillPolygon(const vec2f *pts, int n, Color c) {
 // ---------------------------------------------------------------------------
 // Text
 
-void Graphics2D::setFont(const GFXfont *font) {
+void Graphics2D::setFont(Font font) {
   TextState &t = state_.text;
-  t.font = font;
+  t.font = Font();
   t.ascent = 0;
   t.lineHeight = 0;
-  if (!font) return;
-  int ascent = 0, maxBottom = 0;
-  const int count = font->last - font->first + 1;
-  for (int i = 0; i < count; i++) {
-    const GFXglyph &g = font->glyph[i];
-    const int top = -g.yOffset;  // pixels above the baseline
-    if (i == 0 || top > ascent) ascent = top;
-    const int bottom = g.yOffset + g.height;  // pixels below the baseline
-    if (i == 0 || bottom > maxBottom) maxBottom = bottom;
+  if (const GFXfont *f = font.gfx()) {
+    t.font = font;
+    int ascent = 0, maxBottom = 0;
+    const int count = f->last - f->first + 1;
+    for (int i = 0; i < count; i++) {
+      const GFXglyph &g = f->glyph[i];
+      const int top = -g.yOffset;  // pixels above the baseline
+      if (i == 0 || top > ascent) ascent = top;
+      const int bottom = g.yOffset + g.height;  // pixels below the baseline
+      if (i == 0 || bottom > maxBottom) maxBottom = bottom;
+    }
+    t.ascent = (int16_t)ascent;
+    t.lineHeight = (int16_t)(ascent + maxBottom);
+    return;
   }
-  t.ascent = (int16_t)ascent;
-  t.lineHeight = (int16_t)(ascent + maxBottom);
+  if (const lv_font_t *f = font.lvgl()) {
+    // (an LVGL font gives its line box directly)
+    if (!lvfont::usable(f)) return;
+    t.font = font;
+    t.ascent = (int16_t)(f->line_height - f->base_line);
+    t.lineHeight = (int16_t)f->line_height;
+  }
+}
+
+size_t Graphics2D::glyphScratchBytes(Font font) {
+  const lv_font_t *f = font.lvgl();
+  return f ? lvfont::scratchBytes(f) : 0;
 }
 
 // Metrics of the font without a width
@@ -1069,8 +1084,29 @@ static TextMetrics lineMetrics(const Graphics2D &g) {
   if (!t.font) return m;
   m.ascent = t.ascent;
   m.height = t.lineHeight;
-  m.lineAdvance = t.font->yAdvance;
+  m.lineAdvance = t.font.gfx() ? t.font.gfx()->yAdvance : t.lineHeight;
   return m;
+}
+
+// Advance of a code point (0 if the font lacks it), with the kerning of an
+// LVGL font before `next` (0: none)
+static int advanceOf(const TextState &t, int code, int next) {
+  if (const GFXfont *f = t.font.gfx()) {
+    if (code < f->first || code > f->last) return 0;
+    return f->glyph[code - f->first].xAdvance;
+  }
+  if (const lv_font_t *f = t.font.lvgl()) {
+    lvfont::Glyph gl;
+    if (code <= 0 || !lvfont::find(f, (uint32_t)code, gl)) return 0;
+    return lvfont::advance(gl, next > 0 ? (uint32_t)next : 0u);
+  }
+  return 0;
+}
+
+// The code point after p on the same line, 0 at the end of the line
+static int peekCodePoint(const char *p) {
+  if (*p == '\0' || *p == '\n') return 0;
+  return nextCodePoint(p);
 }
 
 // Metrics on the target: scaled by the lengths of the transform's axes
@@ -1086,16 +1122,14 @@ static TextMetricsF onTarget(const Graphics2D &g, const TextMetrics &i) {
   return m;
 }
 
-TextMetrics Graphics2D::charMetrics(int code) const {
+TextMetrics Graphics2D::charMetrics(int code, int next) const {
   TextMetrics m = lineMetrics(*this);
-  const GFXfont *f = state_.text.font;
-  if (f && code >= f->first && code <= f->last)
-    m.width = f->glyph[code - f->first].xAdvance;
+  m.width = advanceOf(state_.text, code, next);
   return m;
 }
 
-TextMetricsF Graphics2D::deviceCharMetrics(int code) const {
-  return onTarget(*this, charMetrics(code));
+TextMetricsF Graphics2D::deviceCharMetrics(int code, int next) const {
+  return onTarget(*this, charMetrics(code, next));
 }
 
 TextMetricsF Graphics2D::deviceTextMetrics(const char *str) const {
@@ -1104,17 +1138,17 @@ TextMetricsF Graphics2D::deviceTextMetrics(const char *str) const {
 
 TextMetrics Graphics2D::textMetrics(const char *str) const {
   TextMetrics m = lineMetrics(*this);
-  const GFXfont *f = state_.text.font;
-  if (!f) return m;
+  const TextState &t = state_.text;
+  if (!t.font) return m;
   int best = 0, w = 0, lines = 1;
-  for (const char *p = str ? str : ""; *p; p++) {
-    const int code = (unsigned char)*p;
+  for (const char *p = str ? str : ""; *p;) {
+    const int code = nextCodePoint(p);
     if (code == '\n') {
       best = std::max(best, w);
       w = 0;
       lines++;
-    } else if (code >= f->first && code <= f->last) {
-      w += f->glyph[code - f->first].xAdvance;
+    } else {
+      w += advanceOf(t, code, peekCodePoint(p));
     }
   }
   m.width = std::max(best, w);
@@ -1122,37 +1156,53 @@ TextMetrics Graphics2D::textMetrics(const char *str) const {
   return m;
 }
 
-int Graphics2D::drawChar(int x, int y, int code) {
+int Graphics2D::drawChar(int x, int y, int code, int next) {
   const TextState &t = state_.text;
-  if (!t.font || code < t.font->first || code > t.font->last) return 0;
-  const GFXglyph &g = t.font->glyph[code - t.font->first];
-  if (colorA(t.background) != 0)
-    fillRect(x, y, g.xAdvance, t.lineHeight, t.background);
-  Paint fg;
-  if (!hasTarget() || g.width == 0 || g.height == 0 ||
-      !G2Impl::makePaintInline(*this, t.color, fg))
-    return g.xAdvance;
-  const MaskSource m = {t.font->bitmap, (uint32_t)g.bitmapOffset * 8u,
-                        g.width};
-  if (kind_ > TransformKind::TRANSLATE && G2Impl::wantsAntialias(*this)) {
-    G2Impl::drawMaskAA(*this, m, Rect{0, 0, g.width, g.height}, x + g.xOffset,
-                       y + t.ascent + g.yOffset, t.color, Colors::TRANSPARENT);
+  if (const GFXfont *f = t.font.gfx()) {
+    if (code < f->first || code > f->last) return 0;
+    const GFXglyph &g = f->glyph[code - f->first];
+    if (colorA(t.background) != 0)
+      fillRect(x, y, g.xAdvance, t.lineHeight, t.background);
+    Paint fg;
+    if (!hasTarget() || g.width == 0 || g.height == 0 ||
+        !G2Impl::makePaintInline(*this, t.color, fg))
+      return g.xAdvance;
+    const MaskSource m = {f->bitmap, (uint32_t)g.bitmapOffset * 8u, g.width};
+    if (kind_ > TransformKind::TRANSLATE && G2Impl::wantsAntialias(*this)) {
+      G2Impl::drawMaskAA(*this, m, Rect{0, 0, g.width, g.height},
+                         x + g.xOffset, y + t.ascent + g.yOffset, t.color,
+                         Colors::TRANSPARENT);
+      return g.xAdvance;
+    }
+    G2Impl::drawMask(*this, m, Rect{0, 0, g.width, g.height}, x + g.xOffset,
+                     y + t.ascent + g.yOffset, &fg, nullptr);
     return g.xAdvance;
   }
-  G2Impl::drawMask(*this, m, Rect{0, 0, g.width, g.height}, x + g.xOffset,
-                   y + t.ascent + g.yOffset, &fg, nullptr);
-  return g.xAdvance;
+  if (const lv_font_t *f = t.font.lvgl()) {
+    lvfont::Glyph gl;
+    if (code <= 0 || !lvfont::find(f, (uint32_t)code, gl)) return 0;
+    const int adv = lvfont::advance(gl, next > 0 ? (uint32_t)next : 0u);
+    if (colorA(t.background) != 0)
+      fillRect(x, y, adv, t.lineHeight, t.background);
+    // ofs_y is measured from the baseline upwards
+    G2Impl::drawLvGlyph(*this, gl, x + gl.g->ofs_x,
+                        y + t.ascent - (gl.g->box_h + gl.g->ofs_y), t.color);
+    return adv;
+  }
+  return 0;
 }
 
 void Graphics2D::drawString(const char *str) {
   TextState &t = state_.text;
   if (!t.font || !str) return;
-  for (const char *p = str; *p; p++) {
-    if (*p == '\n') {
+  const int lineAdvance = lineMetrics(*this).lineAdvance;
+  for (const char *p = str; *p;) {
+    const int code = nextCodePoint(p);
+    if (code == '\n') {
       t.cursorX = t.lineStartX;
-      t.cursorY += t.font->yAdvance;
+      t.cursorY += lineAdvance;
     } else {
-      t.cursorX += drawChar(t.cursorX, t.cursorY, (unsigned char)*p);
+      t.cursorX += drawChar(t.cursorX, t.cursorY, code, peekCodePoint(p));
     }
   }
 }

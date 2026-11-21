@@ -79,6 +79,31 @@ menu "ShapoGFX"
                 polygons whatever setAntialias() says, and the coverage
                 code is left out.
 
+        config SHAPOGFX2D_LVGL_FONT
+            bool "LVGL fonts (lv_font_conv output, lvfont.h)"
+            default y
+            help
+                Disabled, setFont() of an LVGL font leaves the context
+                without a font; GFXfont text is unaffected.
+
+        config SHAPOGFX2D_LVGL_FONT_COMPRESSED
+            bool "Compressed LVGL fonts"
+            depends on SHAPOGFX2D_LVGL_FONT
+            default y
+            help
+                Fonts generated without --no-compress. Their glyphs are
+                expanded into the scratch memory of the arena before they
+                are drawn. Disabled, such a font cannot be set and the
+                decoder is left out.
+
+        config SHAPOGFX2D_UNICODE
+            bool "UTF-8 strings"
+            default y
+            help
+                Strings are decoded as UTF-8 (a byte that is not valid
+                UTF-8 counts as its Latin-1 character). Disabled, every
+                byte is a character.
+
         config SHAPOGFX2D_STACK_DEPTH
             int "Levels of the state stack"
             range 1 256

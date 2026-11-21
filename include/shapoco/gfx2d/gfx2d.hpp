@@ -2,8 +2,8 @@
 #define SHAPOGFX2D_GFX2D_HPP
 
 // ShapoGFX 2D: pixel formats, colors, surfaces and the Graphics2D drawing API.
-// Fonts are in fonts.hpp and the heap-allocating Surface helper in
-// surface_alloc.hpp; both are optional.
+// Fonts are in fonts.hpp (GFXfont) and lvfonts.hpp (LVGL), and the
+// heap-allocating Surface helper in surface_alloc.hpp; all are optional.
 
 #include "shapoco/gfx2d/config.hpp"
 #include "shapoco/gfx2d/graphics2d.hpp"

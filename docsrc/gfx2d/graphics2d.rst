@@ -336,15 +336,16 @@ ARGB4444 スプライトの ``drawImage()`` と同程度の速さです (透明�
 .. csv-table::
    :header: "メンバー", "説明"
 
-   "``void setFont(const GFXfont *font)`` / ``const GFXfont *font() const``", "フォントを設定する (アセントと行ボックス高さを計算する)"
+   "``void setFont(Font font)`` / ``Font font() const``", "フォントを設定する (``&gfxFont`` でも ``&lvFont`` でも渡せる。アセントと行ボックス高さを計算する)。使えない LVGL フォントを渡すとフォントなしになる"
+   "``static size_t glyphScratchBytes(Font font)``", "LVGL フォントの最大グリフを展開するのに要るスクラッチメモリ (GFXfont は 0)。``arenaBytes()`` の引数の目安"
    "``void setTextColor(Color fg, Color bg = Colors::TRANSPARENT)``", "前景色と背景色。背景が ``TRANSPARENT`` 以外ならグリフのボックスを背景色で塗る"
    "``void setCursor(int x, int y)`` / ``vec2i cursor() const``", "カーソル (次のグリフの行ボックス左上)"
-   "``int drawChar(int x, int y, int code)``", "1 文字を行ボックス左上 (x, y) に描き、進み幅を返す"
-   "``void drawString(const char *)``", "カーソル位置から描き、カーソルを進める。``'\\n'`` で改行"
+   "``int drawChar(int x, int y, int code, int next = 0)``", "1 文字 (コードポイント) を行ボックス左上 (x, y) に描き、進み幅を返す。``next`` は続く文字 (0: なし) で、LVGL フォントのカーニングを進み幅に反映する"
+   "``void drawString(const char *)``", "カーソル位置から描き、カーソルを進める。``'\\n'`` で改行。文字列は UTF-8 (``SHAPOGFX2D_UNICODE``、既定)"
    "``void drawString(int x, int y, const char *)``", "``setCursor()`` してから描く"
-   "``TextMetrics charMetrics(int code) const``", "1 文字の寸法 (フォントにない文字は幅 0)。整数のみで計算する"
+   "``TextMetrics charMetrics(int code, int next = 0) const``", "1 文字の寸法 (フォントにない文字は幅 0)。整数のみで計算する。``next`` は ``drawChar()`` と同じ"
    "``TextMetrics textMetrics(const char *) const``", "文字列の寸法 (最も幅の広い行)。整数のみで計算する"
-   "``TextMetricsF deviceCharMetrics(int code) const`` / ``TextMetricsF deviceTextMetrics(const char *) const``", "同じ寸法を描画先のピクセル単位で測って float で返す (float 演算を使う)"
+   "``TextMetricsF deviceCharMetrics(int code, int next = 0) const`` / ``TextMetricsF deviceTextMetrics(const char *) const``", "同じ寸法を描画先のピクセル単位で測って float で返す (float 演算を使う)"
    "``const TextState &textState() const``", "文字設定の取得"
 
 .. code-block:: cpp
@@ -366,9 +367,14 @@ ARGB4444 スプライトの ``drawImage()`` と同程度の速さです (透明�
 描画先での大きさが必要なときだけ ``deviceCharMetrics()`` / ``deviceTextMetrics()`` を使います
 (変換行列の軸の長さを求めるため、平方根などの float 演算が入ります)。
 
-カーソルは **行ボックスの左上** です。``setFont()`` は全グリフからベースラインより上の最大高さ (アセント) と
-ボックス高さを求め、グリフはベースラインを基準に配置されます。この規約により、フォントを切り替えても
-同じ ``y`` を渡せば上端が揃います。拡大や回転は変換行列で行います (整数倍率の設定はありません)。
+カーソルは **行ボックスの左上** です。``setFont()`` は GFXfont なら全グリフからベースラインより上の最大高さ (アセント) と
+ボックス高さを求め (LVGL フォントは ``line_height`` と ``base_line`` から直接)、グリフはベースラインを基準に配置されます。
+この規約により、フォントを切り替えても同じ ``y`` を渡せば上端が揃います。拡大や回転は変換行列で行います (整数倍率の設定はありません)。
+
+文字列は UTF-8 として解釈します (``SHAPOGFX2D_UNICODE=0`` でビルドすると 1 バイト 1 文字)。UTF-8 として不正なバイトは
+Latin-1 の文字として扱うので、ASCII や Latin-1 の文字列はそのまま使えます。LVGL フォントではグリフ間のカーニングが
+進み幅に入ります (``textMetrics()`` と ``drawString()`` は自動で、``charMetrics()`` / ``drawChar()`` は ``next`` で指定)。
+フォントの種類と使い方は :doc:`fonts` を参照してください。
 
 .. code-block:: cpp
 
@@ -401,8 +407,17 @@ GraphicsState2D / TextState
 
 .. code-block:: cpp
 
+   enum class FontKind : uint8_t { NONE, GFX, LVGL };
+   struct Font {                 // font.hpp: const GFXfont * / const lv_font_t * / nullptr から暗黙に作られる
+     const void *data;
+     FontKind kind;
+     const GFXfont *gfx() const;    // GFXfont なら、それ以外は nullptr
+     const lv_font_t *lvgl() const; // LVGL フォントなら、それ以外は nullptr
+     explicit operator bool() const;
+   };
+
    struct TextState {
-     const GFXfont *font;
+     Font font;
      Color color, background;
      int cursorX, cursorY, lineStartX;
      int16_t ascent, lineHeight;

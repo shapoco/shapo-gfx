@@ -43,6 +43,15 @@
 #ifndef SHAPOGFX2D_ANTIALIAS
 #define SHAPOGFX2D_ANTIALIAS 1
 #endif
+#ifndef SHAPOGFX2D_LVGL_FONT
+#define SHAPOGFX2D_LVGL_FONT 1
+#endif
+#ifndef SHAPOGFX2D_LVGL_FONT_COMPRESSED
+#define SHAPOGFX2D_LVGL_FONT_COMPRESSED 1
+#endif
+#ifndef SHAPOGFX2D_UNICODE
+#define SHAPOGFX2D_UNICODE 1
+#endif
 
 extern int g_checkFailures;
 
@@ -71,5 +80,6 @@ void testTools();
 void testRig();
 void testVg();
 void testFixed();
+void testLvFont();
 
 #endif

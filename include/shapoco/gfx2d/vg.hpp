@@ -16,7 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "shapoco/gfx2d/gfxfont.h"
+#include "shapoco/gfx2d/font.hpp"
 #include "shapoco/gfx2d/math2d.hpp"
 #include "shapoco/gfx2d/pixel.hpp"
 #include "shapoco/gfx2d/surface.hpp"
@@ -212,7 +212,8 @@ enum ShapeFlags : uint8_t {
 
 struct Text {
   const char *text;
-  const GFXfont *font;  // nullptr: the font of the Graphics2D
+  Font font;            // a GFXfont or an LVGL font; nullptr: the font of
+                        // the Graphics2D
   float x, y;           // the baseline starts here
 };
 

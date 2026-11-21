@@ -16,6 +16,7 @@ int main() {
       {"rig", testRig},
       {"vg", testVg},
       {"fixed", testFixed},
+      {"lvfont", testLvFont},
   };
   for (auto &t : tests) {
     int before = g_checkFailures;

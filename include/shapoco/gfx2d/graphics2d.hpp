@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "shapoco/gfx2d/gfxfont.h"
+#include "shapoco/gfx2d/font.hpp"
 #include "shapoco/gfx2d/math2d.hpp"
 #include "shapoco/gfx2d/surface.hpp"
 #include "shapoco/gfx2d/vg.hpp"
@@ -62,7 +62,7 @@ struct TextMetricsF {
 
 // Text settings of a Graphics2D
 struct TextState {
-  const GFXfont *font = nullptr;
+  Font font;                             // a GFXfont or an LVGL font
   Color color = Colors::WHITE;           // foreground
   Color background = Colors::TRANSPARENT;  // box behind each glyph (none)
   int cursorX = 0, cursorY = 0;  // top-left of the next glyph's line box
@@ -435,9 +435,24 @@ class Graphics2D {
   // --- Text ------------------------------------------------------------------
   // The cursor is the top-left corner of the line box; the baseline is
   // `ascent` below it. '\n' moves the cursor to the next line. To enlarge or
-  // turn text, set a transform.
-  void setFont(const GFXfont *font);
-  const GFXfont *font() const { return state_.text.font; }
+  // turn text, set a transform. Strings are UTF-8 (with
+  // SHAPOGFX2D_UNICODE; a byte that is not valid UTF-8 is taken as its
+  // Latin-1 character), else bytes.
+  //
+  // A font is a GFXfont (gfxfont.h, fonts.hpp) or an LVGL font (lvfont.h,
+  // lvfonts.hpp; the output of lv_font_conv): setFont(&font) takes a pointer
+  // to either. An LVGL font that cannot be used (SHAPOGFX2D_LVGL_FONT=0, a
+  // compressed font with SHAPOGFX2D_LVGL_FONT_COMPRESSED=0, a subpixel font)
+  // leaves the context without a font. The glyphs of an LVGL font with more
+  // than 1 bit per pixel are blended by their coverage. Such a glyph under a
+  // transform, and every glyph of a compressed font, is first expanded into
+  // the scratch memory of the arena (glyphScratchBytes()) and is skipped
+  // (its advance still applies) without the room.
+  void setFont(Font font);
+  Font font() const { return state_.text.font; }
+  // The scratch memory the largest glyph of an LVGL font takes when expanded
+  // (0 for a GFXfont); size the arena with arenaBytes(this) at least
+  static size_t glyphScratchBytes(Font font);
   void setTextColor(Color fg, Color bg = Colors::TRANSPARENT) {
     state_.text.color = fg;
     state_.text.background = bg;
@@ -449,8 +464,10 @@ class Graphics2D {
   vec2i cursor() const { return {state_.text.cursorX, state_.text.cursorY}; }
   const TextState &textState() const { return state_.text; }
 
-  // Draw one glyph with its line box at (x, y); returns the x advance
-  int drawChar(int x, int y, int code);
+  // Draw one glyph (a code point) with its line box at (x, y); returns the
+  // x advance. `next`, the code point that follows (0: none), applies the
+  // kerning of an LVGL font to the advance.
+  int drawChar(int x, int y, int code, int next = 0);
   void drawString(const char *str);  // at the cursor, advancing it
   void drawString(int x, int y, const char *str) {
     setCursor(x, y);
@@ -460,10 +477,11 @@ class Graphics2D {
   // (widest line; '\n' starts a line). Zero without a font. charMetrics()
   // and textMetrics() measure in the coordinates of the drawing calls,
   // integer only; the device versions measure on the target, which takes
-  // float math (software float on a core without an FPU).
-  TextMetrics charMetrics(int code) const;
+  // float math (software float on a core without an FPU). `next` is as in
+  // drawChar(); textMetrics() applies the kerning between the glyphs.
+  TextMetrics charMetrics(int code, int next = 0) const;
   TextMetrics textMetrics(const char *str) const;
-  TextMetricsF deviceCharMetrics(int code) const;
+  TextMetricsF deviceCharMetrics(int code, int next = 0) const;
   TextMetricsF deviceTextMetrics(const char *str) const;
 
   // --- Vector graphics (vg.hpp) ---------------------------------------------

@@ -24,18 +24,22 @@ src/gfx2d/internal.hpp   internal declarations of the 2D renderer (options, span
 src/gfx2d/graphics2d.cpp 2D row operations, state, rectangles, lines, text
 src/gfx2d/shapes.cpp     2D ellipses, arcs, rounded rectangles, polygons
 src/gfx2d/images.cpp     2D images and 1-bit masks (bitmaps, glyphs)
+src/gfx2d/lvfont.cpp     2D LVGL fonts (glyph lookup, kerning, RLE decoder, coverage glyphs)
+src/gfx2d/font/*.cpp     the bundled LVGL fonts (generated, assets/2d/lvfont/make_fonts.py)
 src/gfx2d/vg.cpp         2D vector graphics (paths, brushes, strokes, pictures)
 src/gfx2d/rig.cpp        2D skeletal animation (rig::Instance, drawBind)
 src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; RP2, ESP8266)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic + RP2)
+lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
 example/wasm/            sample programs (WASM and native)
 docs/example/            browser pages for the samples
 test/                    self-checking tests
 ```
 
 Users include `shapoco/gfx2d/gfx2d.hpp` and/or `shapoco/gfx3d/gfx3d.hpp` (and the
-optional `shapoco/gfx2d/fonts.hpp`, `surface_alloc.hpp` and `rig.hpp`) and compile
-`src/gfx2d/*.cpp` and `src/gfx3d/*.cpp`. Header guards and compile-time options use
+optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`
+and `rig.hpp`) and compile
+`src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.
 
 ## Version (`version.hpp`)
@@ -74,6 +78,9 @@ in git.
 | `SHAPOGFX2D_STACK_DEPTH` | 16 | Levels of the 2D state stack (`pushState()`) |
 | `SHAPOGFX2D_RIG` | 1 | Skeletal animation (`rig.hpp`); 0 removes it (`rig::Instance::init()` returns false, the rest does nothing) |
 | `SHAPOGFX2D_ANTIALIAS` | 1 | Antialiasing of the vector calls (`fillPath()`, `strokePath()`, `drawPicture()`) and of the area fills under `setAntialias(true)`; 0 removes the coverage code and draws their edges like polygons whatever `setAntialias()` says |
+| `SHAPOGFX2D_LVGL_FONT` | 1 | LVGL fonts (`lvfont.h`, the output of lv_font_conv); 0 removes them (`setFont()` of such a font leaves the context without a font; the bundled font data is still compiled, and linked only when referenced) |
+| `SHAPOGFX2D_LVGL_FONT_COMPRESSED` | 1 | Compressed LVGL fonts (lv_font_conv without `--no-compress`), whose glyphs are expanded into the scratch memory of the arena; 0 removes the RLE decoder and leaves such a font unusable (`setFont()` sets no font) |
+| `SHAPOGFX2D_UNICODE` | 1 | Strings are UTF-8: `drawString()` and `textMetrics()` decode code points (a byte that is not valid UTF-8 counts as its Latin-1 character); 0 takes every byte as a character |
 | `SHAPOGFX3D_HOT_ATTR` | (empty) | Attribute put on the rasterization side (`render()` and the per-span functions, ~14 KB on Cortex-M0+), e.g. `__attribute__((section(".time_critical.gfx3d")))` to run it from RAM on the Pico SDK |
 | `SHAPOGFX3D_HOT_INSTANTIATE` | 0 | 1 also instantiates the per-span function templates explicitly with `SHAPOGFX3D_HOT_ATTR` (GCC ignores a section attribute on a template otherwise); see "Placing the rasterization side" |
 | `SHAPOGFX_ARCH_SPLIT_MUL64` | 1 on Cortex-M0/M0+ and ESP8266, else 0 | 1 forms 32x32 -> 64-bit products from four 16x16-bit ones inline instead of calling a library routine, for a core whose multiplier yields only the low 32 bits (fixed-point vertex stage, setup, perspective division); same results either way |
@@ -335,11 +342,16 @@ enum class TransformKind : uint8_t { IDENTITY, TRANSLATE, SCALE, AFFINE };
 enum class BitOp : uint8_t { NOT, OR, AND, XOR };       // bitOpPhysRect()
 struct TextMetrics { int width, height, ascent, lineAdvance; };   // integer only
 struct TextMetricsF { float width, height, ascent, lineAdvance; };  // on the target
+enum class FontKind : uint8_t { NONE, GFX, LVGL };
+struct Font {                         // font.hpp: a GFXfont or an LVGL font, from a pointer to either
+  const void *data; FontKind kind;    // Font(const GFXfont *), Font(const lv_font_t *), Font(nullptr)
+  const GFXfont *gfx() const; const lv_font_t *lvgl() const; explicit operator bool() const;
+};
 struct TextState {
-  const GFXfont *font; Color color, background;
+  Font font; Color color, background;
   int cursorX, cursorY, lineStartX; int16_t ascent, lineHeight;
 };
-struct GraphicsState2D {              // what pushState() saves (100 bytes on a 32-bit target)
+struct GraphicsState2D {              // what pushState() saves (104 bytes on a 32-bit target)
   affine2f transform; TextState text; Color colorKey;
   vg::Brush fillBrush, strokeBrush; vg::StrokeStyle strokeStyle;   // of the vector calls
   ucoord_t clipX, clipY, clipWidth, clipHeight;   // SHAPOGFX_COORD_BITS: 8 or 16 bits
@@ -432,14 +444,15 @@ class Graphics2D {
   void drawSilhouette(const Texture &, const Rect &dst, Color);
   void drawSilhouette(const Texture &, int dx, int dy, int dw, int dh, int sx, int sy, int sw, int sh, Color);
 
-  // text
-  void setFont(const GFXfont *); const GFXfont *font() const;
+  // text (fonts.hpp, lvfonts.hpp)
+  void setFont(Font); Font font() const;       // setFont(&gfxFont) or setFont(&lvFont)
+  static size_t glyphScratchBytes(Font);       // scratch memory the largest glyph of an LVGL font expands to
   void setTextColor(Color fg, Color bg = TRANSPARENT);
   void setCursor(int x, int y); vec2i cursor() const;
-  int drawChar(int x, int y, int code);        // returns the x advance
-  void drawString(const char *); void drawString(int x, int y, const char *);
-  TextMetrics charMetrics(int code) const; TextMetrics textMetrics(const char *) const;
-  TextMetricsF deviceCharMetrics(int code) const; TextMetricsF deviceTextMetrics(const char *) const;
+  int drawChar(int x, int y, int code, int next = 0);  // a code point; returns the x advance, kerned before `next`
+  void drawString(const char *); void drawString(int x, int y, const char *);  // UTF-8
+  TextMetrics charMetrics(int code, int next = 0) const; TextMetrics textMetrics(const char *) const;
+  TextMetricsF deviceCharMetrics(int code, int next = 0) const; TextMetricsF deviceTextMetrics(const char *) const;
 
   // vector graphics (vg.hpp; brushes, stroke style and antialiasing of the state)
   void setAntialias(bool); bool antialias() const;
@@ -460,11 +473,14 @@ Semantics:
   their edges there (24 bytes each), and a rounded rectangle under rotation its corner
   vertices when a corner takes more than 4 chords; the vector calls keep the edges of
   a path there (16 bytes each, plus 2 of bookkeeping) and the coverage of a row (2
-  bytes per pixel of the path's width). Without an arena (or with too
-  little) everything still draws: `pushState()` returns false, polygons evaluate every
-  edge from its vertices on every row (slower, same pixels), turned corners use 4
-  chords, and a path is drawn in parts from a buffer of 24 edges on the stack, with
-  antialiasing only up to 128 pixels wide (see "Vector graphics").
+  bytes per pixel of the path's width); a glyph of an LVGL font is expanded there
+  as 8-bit coverage when it is compressed or drawn under a transform
+  (`(box_w + 2) * (box_h + 2)` bytes, `glyphScratchBytes()` for the largest). Without
+  an arena (or with too little) everything else still draws: `pushState()` returns
+  false, polygons evaluate every edge from its vertices on every row (slower, same
+  pixels), turned corners use 4 chords, and a path is drawn in parts from a buffer
+  of 24 edges on the stack, with antialiasing only up to 128 pixels wide (see
+  "Vector graphics"); such a glyph is skipped (its advance still applies).
 - **State**: `pushState()` copies the whole state; `popState()` restores it except for
   the text cursor (`cursorX`, `cursorY`, `lineStartX`), and clips the clip rectangle to
   the current target. `setState()` does the same checks and classifies the transform.
@@ -555,8 +571,10 @@ Semantics:
   mask at four points per target pixel (a 2 x 2 grid half a pixel apart, through
   the inverse transform) and blend the foreground with a quarter of its alpha
   per set bit and the background with a quarter per clear one (5 levels; at a
-  whole scale the samples fall into one texel and nothing is gray);
-  untransformed text is pixel-exact already and unchanged. Images under a
+  whole scale the samples fall into one texel and nothing is gray); the glyphs of
+  an LVGL font with more than 1 bit per pixel sample their coverage bilinearly
+  (nearest neighbor without antialiasing); untransformed text is pixel-exact
+  already and unchanged. Images under a
   transform (`SCALE` / `AFFINE`, the `dst` rectangle included) or clipped to a
   polygon are drawn pixel by pixel (`G2Impl::drawImageAA()`, `ImageAA` in
   `images.cpp`): every pixel whose center lies inside the outline (the rectangle
@@ -749,21 +767,40 @@ Semantics:
   ARGB4444 target, where it is not). With antialiasing on under a scale or rotation
   the image path's bilinear sampling computes the alpha only and gives every pixel
   the color with that alpha (times the outline's coverage).
-- **drawBitmap and text** draw a 1-bit mask (a GRAY1 image, or a glyph of a GFXfont,
-  addressed in bits) with the walkers of the images: runs of equal bits become spans
-  in the mask's colors, so the blend and the transform apply. Without a transform, a
-  mask with only a foreground (text) is written pixel by pixel per format. A
-  transparent bitmap background leaves clear bits untouched.
-- **Text** uses Adafruit `GFXfont` data. `setFont` computes the ascent (largest height
-  above the baseline) and the line box height over all glyphs; the cursor is the
-  top-left corner of the line box and glyphs are placed relative to the baseline
-  `ascent` pixels below it. `background` (if not transparent) fills the box
-  `xAdvance x lineHeight` of each glyph before drawing it. `'\n'` returns to the x of
-  the last `setCursor()` and advances by `yAdvance`. Text is enlarged or turned by the
-  transform. `charMetrics()` and `textMetrics()` give sizes in the coordinates of the
-  drawing calls (so they lay out text under the same transform), as integers: font
-  metrics are whole pixels, and no floating point is involved (which matters on cores
-  without an FPU, such as the Cortex-M0+ or the ESP8266). `deviceCharMetrics()` and
+- **drawBitmap and text** draw a 1-bit mask (a GRAY1 image, or a glyph of a GFXfont
+  or of a 1-bit LVGL font, addressed in bits) with the walkers of the images: runs
+  of equal bits become spans in the mask's colors, so the blend and the transform
+  apply. Without a transform, a mask with only a foreground (text) is written pixel
+  by pixel per format. A transparent bitmap background leaves clear bits untouched.
+  A glyph of an LVGL font with 2, 3, 4 or 8 bits per pixel is 8-bit coverage:
+  each pixel takes the text color with its alpha scaled by the coverage, written
+  through `writeColorsFmt()` like the antialiased edges (`ALPHA`, or `ADD` under
+  that blend mode; a GRAY1 target is thresholded at half). Untransformed, a plain
+  glyph is read from the bit stream a row at a time (no memory); a compressed glyph,
+  and any glyph under a `SCALE` or `AFFINE` transform, is first expanded into the
+  scratch memory of the arena inside a one-pixel transparent border and sampled
+  from there (`G2Impl::drawLvGlyph()`, `drawAlpha8()`), or skipped without the room.
+- **Text** uses Adafruit `GFXfont` data or LVGL font data (`Font`, below). For a
+  GFXfont `setFont` computes the ascent (largest height above the baseline) and the
+  line box height over all glyphs; an LVGL font gives them directly (`line_height`,
+  `line_height - base_line`). The cursor is the top-left corner of the line box and
+  glyphs are placed relative to the baseline `ascent` pixels below it (the `ofs_y`
+  of an LVGL glyph is measured upwards from the baseline). `background` (if not
+  transparent) fills the box `advance x lineHeight` of each glyph before drawing it.
+  `'\n'` returns to the x of the last `setCursor()` and advances by `yAdvance`
+  (`line_height`). Strings are UTF-8 (`SHAPOGFX2D_UNICODE`; a byte that is not
+  valid UTF-8 counts as its Latin-1 character, so Latin-1 strings keep working with
+  a GFXfont that covers them; the fonts bundled here cover ASCII and, DejaVu, the
+  Latin-1 supplement). The advance of an LVGL glyph is its `adv_w` (1/16 pixel)
+  plus the kerning before the next code point of the line (class or pair table,
+  times `kern_scale`, unless the font's `kerning` flag turns it off), rounded to a
+  pixel per glyph as LVGL does; a glyph missing from a font is looked up in its
+  `fallback` chain (up to 8 fonts) and kerning applies between glyphs of one font
+  only. Text is enlarged or turned by the transform. `charMetrics()` and
+  `textMetrics()` give sizes in the coordinates of the drawing calls (so they lay
+  out text under the same transform), as integers: font metrics are whole pixels,
+  and no floating point is involved (which matters on cores without an FPU, such as
+  the Cortex-M0+ or the ESP8266). `deviceCharMetrics()` and
   `deviceTextMetrics()` measure the same on the target, in float: `width` scaled by the
   length of the transform's x axis, `height`, `ascent` and `lineAdvance` by that of its
   y axis, so along the text's own axes and unchanged by a rotation (two square
@@ -777,6 +814,9 @@ frames) select the span function of the format once per call and call it per spa
 Sizes of `src/gfx2d` (`-O2`, all formats but RGB565): 52.7 KB on a Cortex-M33 and 57.4 KB
 on a Cortex-M0+; 39.3 KB on the M33 with `SHAPOGFX2D_TRANSFORM=0` and 35.3 KB with the
 three 2D features off.
+The LVGL fonts (`SHAPOGFX2D_LVGL_FONT`, `lvfont.cpp` and the coverage paths of
+`images.cpp`) add 4.4 KB on the M33 and 4.9 KB on the M0+; the bundled font data is
+linked only when referenced.
 
 ### Fonts (`fonts.hpp`, `gfxfont.h`, `font/*.h`)
 
@@ -796,6 +836,69 @@ is built from `gfx2d::GFXfont` (`namespace shapoco { namespace gfx2d {` /
 `#include "FreeSans9pt7b.h"` / `} }`, after `gfxfont.h` and, on a target without
 `PROGMEM`, `#define PROGMEM`). The `lgfx::GFXfont` of LovyanGFX / M5GFX is another
 structure and cannot be used.
+
+### LVGL fonts (`lvfont.h`, `lv_font_conv.h`, `lvfonts.hpp`, `lvgl_shim/`)
+
+`lvfont.h` holds the data structures of LVGL's bitmap fonts ("fmt_txt": `lv_font_t`,
+`lv_font_fmt_txt_dsc_t`, glyph descriptors, character maps, kerning tables), the
+output of lv_font_conv (`--format lvgl`; https://github.com/lvgl/lv_font_conv) and of
+the online converter at lvgl.io, derived from LVGL v9 (MIT, see LICENSE). The field
+names and meanings are LVGL's, so that a generated .c file compiles unchanged, with
+two deliberate differences: the members of `lv_font_t` are declared in the order
+lv_font_conv initializes them (a C++ compiler rejects designated initializers out of
+declaration order, so this is what lets a generated file be included from C++), and in
+C++ everything lives in `shapoco::gfx2d`. The layout of `lv_font_t` therefore differs
+from LVGL's: a font compiled against the real `lvgl.h` cannot be passed to ShapoGFX
+(not supported), and `lv_font_conv.h` must not be included in a translation unit that
+includes LVGL. `lv_font_conv.h` adds what the generated code refers to beyond the
+types (`LVGL_VERSION_MAJOR` 9 / `LV_VERSION_CHECK` so that the v9.6 branches are taken,
+`LV_ATTRIBUTE_LARGE_CONST`, which is `PROGMEM` on the ESP8266, `LV_ATTRIBUTE_MEM_ALIGN`,
+`LV_FONT_DECLARE`, and stand-ins for the two glyph functions whose addresses the font
+stores; ShapoGFX never calls them). A font is generated with
+`lv_font_conv ... --format lvgl --lv-include shapoco/gfx2d/lv_font_conv.h`, or an
+unchanged file (which includes `lvgl.h` / `lvgl/lvgl.h`) finds this header through the
+`lvgl_shim/` directory added to the include path of the translation units that compile
+fonts (and only to those). The .c file is then either compiled as C by the project's
+build system and declared in C++ with `LV_FONT_DECLARE(name)` (`extern "C" const
+shapoco::gfx2d::lv_font_t name`), or included from a C++ file inside the namespace
+after `lv_font_conv.h`, like a GFXfont header. Either way `setFont(&name)` takes it.
+
+Supported: `LV_FONT_FMT_TXT_LARGE` 0 (the default: bitmaps up to 1 MB, glyphs up to
+255 pixels wide and tall), 1 / 2 / 4 / 8 bits per pixel plain and 2 / 3 / 4 bits
+compressed (`bitmap_format` 1 with the XOR prefilter or 2 without; LVGL's "I3BN"
+RLE: a value, after two equal values a bit per repeat up to 10, then a 6-bit count;
+`lv_font_fmt_txt.c` ported), rows padded with `stride` (lv_font_conv 1.5
+`--stride`), the four character maps (FORMAT0 and SPARSE, tiny and full), class and
+pair kerning (8- and 16-bit ids), the fallback chain and the `kerning` flag.
+Fonts the renderer cannot use -- subpixel (`--lcd`) fonts, bits per pixel outside
+the above, a compressed font with `SHAPOGFX2D_LVGL_FONT_COMPRESSED=0`, any LVGL
+font with `SHAPOGFX2D_LVGL_FONT=0` -- leave the context without a font when passed
+to `setFont()` (`lvfont::usable()`), and are skipped as fallbacks. Files generated
+for LVGL v8 compile as well (their v8-only branches are preprocessed out).
+
+The bundled LVGL fonts (`lvfonts.hpp`; generated by `assets/2d/lvfont/make_fonts.py`
+into `src/gfx2d/font/<Name>.cpp`, one translation unit each so that only the fonts
+referenced are linked; the generated code is wrapped into the namespace and declared
+`extern` by the header, which gives the `const` objects external linkage):
+`Unscii8` (unscii-8, public domain: 8 px, 1 bit per pixel, ASCII, line height 9),
+`DejaVuSans16` (DejaVu Sans, Bitstream Vera license: 16 px, 4 bits per pixel, ASCII
+and the Latin-1 supplement, class kerning, line height 20; 13.1 KB of data) and
+`DejaVuSans16Compressed` (the same compressed, 11.0 KB; needs
+`SHAPOGFX2D_LVGL_FONT_COMPRESSED` and an arena), and the 2-bit (gray) ShapoFont fonts
+taken as they are from the `lvgl/` directory of the ShapoFont repository
+(https://github.com/shapoco/shapofont, BSD 2-Clause): `MameSansP_s15c12g02` (15 px
+proportional, ASCII, line height 18; 2.5 KB) and `MameSansP_s15c12w02g02` (its bold
+weight; 2.7 KB), the gray versions of the GFXfonts of the same names, and
+`MameSeg7_s22c20w03g02` (22 px, line height 27; 1.1 KB) and `MameSeg7_s40c38w06g02`
+(40 px, line height 48; 3.4 KB), seven-segment `.`, `0`-`9` and `A`-`F` in three
+cmaps, the period with an advance of 0 drawn into the digit before it. They double as
+the test fixtures. The DejaVu conversion reads a copy of the font without its GPOS
+table: lv_font_conv (opentype.js) misses the class-based GPOS kerning of DejaVu but
+reads the legacy `kern` table, which holds the same pairs. Fonts converted from other
+typefaces are
+the user's business: the typeface's license governs the bitmaps (the SIL OFL, for
+instance, treats a conversion as a Modified Version, which must not carry a
+Reserved Font Name), and commercial fonts often forbid conversion.
 
 ### Geometry (`math2d.hpp`)
 
@@ -868,7 +971,7 @@ struct StrokeStyle { float width; LineCap cap; LineJoin join; uint8_t pad[2]; fl
 constexpr StrokeStyle strokeStyle(float width, LineCap = BUTT, LineJoin = MITER, float miterLimit = 4);
 enum class ShapeKind : uint8_t { PATH, IMAGE, TEXT };
 enum ShapeFlags : uint8_t { SHAPE_FILL_CURRENT_COLOR = 1, SHAPE_STROKE_CURRENT_COLOR = 2 };
-struct Text { const char *text; const GFXfont *font; float x, y; };  // (x, y) on the baseline
+struct Text { const char *text; Font font; float x, y; };  // (x, y) on the baseline; font: GFXfont or LVGL, nullptr: the context's
 struct Shape { ShapeKind kind; uint8_t flags, pad[2]; const void *data;  // Path, Texture or Text
                Brush fill, stroke; StrokeStyle strokeStyle; affine2f transform; const RectF *clip; };  // 64 B
 struct Picture { const Shape *shapes; uint16_t shapeCount, features; RectF bounds; };
@@ -944,7 +1047,7 @@ struct Picture { const Shape *shapes; uint16_t shapeCount, features; RectF bound
   of the slot in rig, which an animation changes). IMAGE shapes draw the texture with
   its pixels at `(0, 0)-(width, height)` of the shape's space (`drawImage()` under the
   transform, nearest neighbor) with the alpha of `fill.color` as the opacity; TEXT
-  shapes draw `text` with the bitmap font `font` (or the context's font) in
+  shapes draw `text` with the bitmap font `font` (a GFXfont or an LVGL font, or the context's font) in
   `fill.color`, the baseline at `(x, y)` (the cursor `ascent` above). The state is
   restored afterwards (no state stack is used). A picture with a bit of `features`
   outside `SUPPORTED_FEATURES` draws nothing.
@@ -2042,7 +2145,8 @@ module.
   `--image-format` / `--dither` as img2cpp), `text` / `tspan` (outlined with
   fontTools when `--font` / `--font-dir` finds the family: `x` / `y` lists, `dx` /
   `dy`, `text-anchor`, `letter-spacing`, `kern` table; else a `vg::Text` drawn
-  with the bitmap font of `--text-font`, with a warning), `defs`, `use` (expanded;
+  with the bitmap font of `--text-font`, a `const GFXfont *` or `const lv_font_t *`
+  expression, with a warning), `defs`, `use` (expanded;
   `symbol` with a viewBox when the use has a size), `switch` (the first child whose
   `systemLanguage` fits), `linearGradient` / `radialGradient` (`href` inheritance,
   `objectBoundingBox` and `userSpaceOnUse`, `gradientTransform`, `spreadMethod`,
@@ -2337,6 +2441,29 @@ of texels per pixel) against the source points computed in double. The rig tests
 draw an instance magnified beyond that range against the calls made by hand. The
 option changes which code draws the other tests' pictures, so the suite is run
 with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
+For the LVGL fonts (`test/lvfont_test.cpp`): the bundled fonts against their own
+data (every pixel of a glyph of Unscii8 and of DejaVuSans16 against the bit stream,
+with the color the same blend gives through `fillRect()`, so the comparison is exact;
+every glyph of the four 2-bit ShapoFont fonts the same way, one at a time, with their
+advances and a code point they lack; the background box, a translucent color, a GRAY1
+target), the compressed font against
+the plain one pixel for pixel on three formats, and skipped without an arena or
+with too little scratch memory while the cursor still advances; kerning from the
+class table of DejaVuSans16 as LVGL applies it, in `textMetrics()`, `charMetrics()`
+and `drawString()`, not across a line break, and off with the font's flag; UTF-8
+(2-, 3- and 4-byte sequences, a Latin-1 byte, a code point the font lacks, a
+GFXfont seeing the same code points; the byte semantics with
+`SHAPOGFX2D_UNICODE=0`); synthetic fonts built in the test for 2 and 8 bits per
+pixel, `stride`, the FORMAT0_FULL, SPARSE_FULL and SPARSE_TINY maps (a gap, an
+out-of-order mapping, a code point beyond the BMP), 8- and 16-bit kern pairs and the
+fallback chain; the RLE decoder against an encoder written from the format for 2, 3
+and 4 bits per pixel with and without the prefilter, over runs of every length the
+format distinguishes (the compressed DejaVu font pins the decoder to lv_font_conv's
+output); glyphs scaled by 2 (every pixel a 2 x 2 block), antialiased and rotated, a
+1-bit font under a transform without an arena, and an alpha glyph skipped without
+one; the font through the state stack, fonts the renderer rejects, and a vg TEXT
+shape with an LVGL font against `drawString()`. With `SHAPOGFX2D_LVGL_FONT=0` the
+test checks that such a font sets no font and that GFXfont text is unchanged.
 For svg2cpp (`test/tools/make_test_vg.py` writes `test_vg.svg`, a static SVG
 exercising every element and most properties, and `test_vg_anim.svg` with every
 animation element, and converts them to `test_vg.hpp` (picture), `test_vg_text.hpp`

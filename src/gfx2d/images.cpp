@@ -2658,6 +2658,89 @@ void detail::G2Impl::drawMaskAA(Graphics2D &g, const MaskSource &m,
   }
 }
 
+// ---------------------------------------------------------------------------
+// 8-bit coverage: the glyphs of LVGL fonts (lvfont.cpp) as rows of coverage
+// values painted in one color, and a buffer of coverage under a transform
+
+#if SHAPOGFX2D_LVGL_FONT
+
+void detail::paintAlphaRow(const Surface &target, int y, int x, int n,
+                           const uint8_t *a8, Color fg, WriteMode mode,
+                           uint32_t op64) {
+  const uint32_t fa = (uint32_t)colorA(fg);
+  uint8_t *line = target.linePtr(y);
+  constexpr int CHUNK = 32;
+  Color buf[CHUNK];
+  for (int i = 0; i < n; i += CHUNK) {
+    const int k = std::min(CHUNK, n - i);
+    bool any = false;
+    for (int j = 0; j < k; j++) {
+      const uint32_t a = a8[i + j];
+      if (a == 0) {
+        buf[j] = 0;
+        continue;
+      }
+      any = true;
+      // round(a * fa / 255)
+      const uint32_t v = a * fa + 128u;
+      buf[j] = colorWithAlpha(fg, (int)((v + (v >> 8)) >> 8));
+    }
+    if (any) writeColorsFmt(target.format, line, x + i, k, buf, mode, op64);
+  }
+}
+
+void detail::G2Impl::drawAlpha8(Graphics2D &g, const uint8_t *a8, int w, int h,
+                                int dx, int dy, Color fg, bool aa,
+                                WriteMode mode, uint32_t op64) {
+  const Raster ras = raster(g);
+  if (ras.clip.isEmpty()) return;
+  const affine2f mat = matrixAt(g, dx, dy);
+  AffineRows ar;
+  const Rect s{0, 0, w, h};
+  if (!ar.init(&mat, nullptr, s, s, ras.clip)) return;
+  const uint32_t fa = (uint32_t)colorA(fg);
+  // The coverage at (x, y), 0 outside the buffer
+  auto at = [&](int x, int y) -> uint32_t {
+    return (x < 0 || y < 0 || x >= w || y >= h) ? 0u : a8[y * w + x];
+  };
+  constexpr int CHUNK = 32;
+  ar.forEach([&](int y, int x, int n, int32_t u, int32_t v) {
+    uint8_t *line = ras.target.linePtr(y);
+    Color buf[CHUNK];
+    for (int i = 0; i < n; i += CHUNK) {
+      const int k = std::min(CHUNK, n - i);
+      bool any = false;
+      for (int j = 0; j < k; j++, u += ar.du, v += ar.dv) {
+        uint32_t a;
+        if (!aa) {
+          a = a8[(v >> 16) * w + (u >> 16)];
+        } else {
+          // Bilinear between the four pixels around the sample point
+          const int32_t uf = u - 0x8000, vf = v - 0x8000;
+          const int x0 = uf >> 16, y0 = vf >> 16;
+          const uint32_t fx = ((uint32_t)uf & 0xFFFFu) >> 8;
+          const uint32_t fy = ((uint32_t)vf & 0xFFFFu) >> 8;
+          const uint32_t top =
+              at(x0, y0) * (256u - fx) + at(x0 + 1, y0) * fx;
+          const uint32_t bottom =
+              at(x0, y0 + 1) * (256u - fx) + at(x0 + 1, y0 + 1) * fx;
+          a = (top * (256u - fy) + bottom * fy) >> 16;
+        }
+        if (a == 0) {
+          buf[j] = 0;
+          continue;
+        }
+        any = true;
+        const uint32_t va = a * fa + 128u;
+        buf[j] = colorWithAlpha(fg, (int)((va + (va >> 8)) >> 8));
+      }
+      if (any) writeColorsFmt(ras.target.format, line, x + i, k, buf, mode, op64);
+    }
+  });
+}
+
+#endif  // SHAPOGFX2D_LVGL_FONT
+
 void Graphics2D::drawBitmap(const Texture &bmp, int dx, int dy,
                             const Rect &srcRect, Color fg, Color bg) {
   if (!hasTarget() || !bmp.pixels || bmp.format != PixelFormat::GRAY1) return;
