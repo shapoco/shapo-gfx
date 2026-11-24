@@ -57,8 +57,12 @@ struct EllipseExtent {
         dx2 = (int)(((rx * s + ((rx * frac) >> 15) + (den >> 1)) / den) << rs);
       }
     }
-    l = (cx2 - dx2) / 2;
-    r = (cx2 + dx2) / 2;
+    // The pixels within the half-width of the center on either side, the
+    // ends included: a row is centered on the ellipse (flooring both ends
+    // instead shifted the rows of odd width half a pixel to the left, which
+    // made the two sides of a ring differ by a pixel)
+    l = ceilDiv(cx2 - dx2, 2);
+    r = floorDiv(cx2 + dx2, 2);
     return true;
   }
 };
@@ -122,8 +126,9 @@ struct ConicExtent {
     return true;
   }
 
-  // The ends are rounded to half pixels and then down to pixels, like
-  // EllipseExtent does, so that a quarter turn gives the same pixels
+  // The ends are rounded to half pixels and then inwards to pixels (the
+  // left one up, the right one down), like EllipseExtent does, so that a
+  // quarter turn gives the same pixels
   bool operator()(int y, int &l, int &r) const {
     if (y < yLo || y > yHi) return false;
     const float dy = (float)y - cy;
@@ -134,8 +139,9 @@ struct ConicExtent {
     constexpr float LIM = (float)LINE_INPUT_MAX;
     const float lo = 2.0f * (cx + (m - s) / a), hi = 2.0f * (cx + (m + s) / a);
     if (!(lo <= hi) || hi < -LIM || lo > LIM) return false;
-    l = floorDiv(roundToInt(std::max(lo, -LIM)), 2);
+    l = ceilDiv(roundToInt(std::max(lo, -LIM)), 2);
     r = floorDiv(roundToInt(std::min(hi, LIM)), 2);
+    if (l > r) return false;
     return true;
   }
 };

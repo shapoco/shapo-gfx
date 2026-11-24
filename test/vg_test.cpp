@@ -183,8 +183,17 @@ void testPathFillMatchesRect() {
     gb.setAntialias(false);
     gb.setFillColor(Colors::WHITE);
     gb.fillPath(pb.path());
+    // The integer ellipse runs through the pixel centers at its extremes,
+    // half a pixel inside the path's circle, so its pixels are a subset:
+    // the differences are along the outline (126 pixels around), path only
     const int d = differingPixels(ga, gb);
-    CHECK(d <= 40);  // the circumference is 126 pixels
+    CHECK(d <= 50);
+    int ellipseOnly = 0;
+    for (int y = 0; y < 64; y++)
+      for (int x = 0; x < 64; x++)
+        ellipseOnly += ga.getPixel(x, y, false) == Colors::WHITE &&
+                       gb.getPixel(x, y, false) != Colors::WHITE;
+    CHECK_EQ(ellipseOnly, 0);
     CHECK(near(countColor(gb, Colors::WHITE), 1257, 40));  // pi r^2
   }
 }

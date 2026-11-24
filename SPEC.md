@@ -611,7 +611,13 @@ Semantics:
   computed in 32-bit integers with one integer square root per row (the radicand
   scaled into [2^30, 2^32) and the root refined by its remainder, which gives the
   exactly rounded extent; no floating point, except that with `SHAPOGFX2D_FPU_SQRT`
-  the root is seeded by the FPU and corrected to the same integer); the corners of a
+  the root is seeded by the FPU and corrected to the same integer). The half-width
+  is rounded to half pixels and the row holds the pixels within it of the center on
+  either side, the ends included (the left end rounded up, the right one down), so
+  every row is centered on the ellipse -- on its center pixel for an odd width, between
+  two pixels for an even one -- and the two sides of a ring are equally thick (through
+  v1.14.0 both ends were rounded down, which shifted the rows of odd width half a pixel
+  to the left); the corners of a
   scaled rounded rectangle are elliptical. The integer `fillRoundRect()` /
   `drawRoundRect()` without a scaling transform stay in integers throughout (the
   radius is clamped to half the shorter side in integers). Under `AFFINE` an
@@ -619,8 +625,8 @@ Semantics:
   transform, each shortened by half a pixel (which
   puts the ends of an unturned one on the pixel centers there, like the integer
   extent), solved per row in float with one square root, and its row ends rounded to
-  half pixels and then down like the integer extent, so a quarter turn gives the same
-  pixels. A turned rounded rectangle is a convex polygon with the corners made of
+  half pixels and then inwards like the integer extent, so a quarter turn gives the
+  same pixels. A turned rounded rectangle is a convex polygon with the corners made of
   chords within a quarter pixel of the arc (at most 16 per corner). An outline row
   runs, on each side, from that row's own end inwards to just short of the nearer of
   the two neighboring rows' ends on that side, which yields a closed one-pixel outline

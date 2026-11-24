@@ -1820,6 +1820,16 @@ static void testRings() {
         drawn([&](Graphics2D &g) { g.fillEllipse(r, Colors::WHITE); }, whole);
     // No thickness, or one that leaves no hole: the whole ellipse
     const Rect n = r.normalized();
+    // Every row of the ellipse is centered on it (the center is a pixel for
+    // an odd width, between two for an even one), so the sides of a ring
+    // are equally thick (where the clip rectangle does not cut it)
+    const bool inside = n.x >= 0 && n.right() <= W;
+    for (int y = 0; y < H && inside; y++) {
+      int l = -1, rr = -1;
+      for (int x = 0; x < W; x++)
+        if (whole[y * W + x]) rr = x, l = l < 0 ? x : l;
+      if (l >= 0) CHECK_EQ(l + rr, n.x * 2 + n.width - 1);
+    }
     for (int t : {0, -3, (std::min(n.width, n.height) + 1) / 2, 1000}) {
       drawn([&](Graphics2D &g) { g.fillRing(r, t, Colors::WHITE); }, part);
       CHECK(same(part, whole));
@@ -1840,6 +1850,14 @@ static void testRings() {
       for (int k = 0; k < W * H; k++) {
         CHECK(!(ring[k] && hole[k]));
         CHECK_EQ(ring[k] || hole[k], whole[k]);
+      }
+      for (int y = 0; y < H && inside; y++) {
+        int l = -1, rr = -1, hl = -1, hr = -1;
+        for (int x = 0; x < W; x++) {
+          if (ring[y * W + x]) rr = x, l = l < 0 ? x : l;
+          if (hole[y * W + x]) hr = x, hl = hl < 0 ? x : hl;
+        }
+        if (hl >= 0) CHECK_EQ(hl - l, rr - hr);  // left as thick as right
       }
       // The float rectangle agrees
       drawn([&](Graphics2D &g) {
