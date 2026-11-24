@@ -256,6 +256,28 @@ struct Wedge {
   }
 };
 
+// A shape with a hole: the extent of the outer shape, and that of the inner
+// one where there is one (a ring is the outer ellipse minus the inner one;
+// the inner extent is the one fillEllipse() of the inner rectangle computes,
+// so the ring and that ellipse make up the outer one exactly)
+template <typename E>
+struct RingExtent {
+  E outer, inner;
+  bool hasInner;
+  bool operator()(int y, int &l, int &r) const { return outer(y, l, r); }
+  bool hole(int y, int &l, int &r) const { return hasInner && inner(y, l, r); }
+};
+
+// The hole of row y of an extent: none unless it is a RingExtent
+template <typename E>
+bool holeRow(const E &, int, int &, int &) {
+  return false;
+}
+template <typename E>
+bool holeRow(const RingExtent<E> &e, int y, int &l, int &r) {
+  return e.hole(y, l, r);
+}
+
 // Where the rows of a shape go: spans clipped to the clip rectangle, and cut
 // by a wedge if there is one
 struct SpanOut {
@@ -327,8 +349,22 @@ void rasterExtent(const Raster &ras, int y0, int y1, const Extent &ext,
   const SpanOut out = {ras, p, wedge};
   int l = 0, r = 0;
   if (!outline) {
+    int hl = 0, hr = 0;
     for (int y = y0; y < y1; y++) {
-      if (ext(y, l, r)) out(y, l, r + 1);
+      if (!ext(y, l, r)) continue;
+      if (holeRow(ext, y, hl, hr)) {
+        // The row minus the hole (which lies within it, up to rounding)
+        hl = std::max(hl, l);
+        hr = std::min(hr, r);
+        if (hl > hr) {
+          out(y, l, r + 1);
+          continue;
+        }
+        if (l < hl) out(y, l, hl);
+        if (hr < r) out(y, hr + 1, r + 1);
+        continue;
+      }
+      out(y, l, r + 1);
     }
     return;
   }
@@ -342,7 +378,7 @@ void rasterExtent(const Raster &ras, int y0, int y1, const Extent &ext,
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Ellipses, arcs and sectors
+// Ellipses, arcs, sectors and rings
 
 namespace {
 
@@ -354,7 +390,18 @@ struct EllipseCall {
   bool outline;
   bool wedge;
   float start, end;
+  // A ring: the ellipse inscribed in the rectangle inset by the thickness is
+  // left out (ti for an integer rectangle, tf for a continuous one; 0: none)
+  int ti = 0;
+  float tf = 0.0f;
 };
+
+Rect insetRect(const Rect &r, int t) {
+  return {r.x + t, r.y + t, r.width - 2 * t, r.height - 2 * t};
+}
+RectF insetRect(const RectF &r, float t) {
+  return {r.x + t, r.y + t, r.width - 2.0f * t, r.height - 2.0f * t};
+}
 
 void ellipseShape(Graphics2D &g, const EllipseCall &e, Color c) {
   if (!g.hasTarget()) return;
@@ -364,20 +411,32 @@ void ellipseShape(Graphics2D &g, const EllipseCall &e, Color c) {
   const TransformKind kind = G2Impl::kind(g);
   const affine2f &m = G2Impl::matrix(g);
 
+  // The rectangle of the hole of a ring (normalized; empty: no hole), in the
+  // coordinates of the call
+  const bool ring = e.ri ? e.ti > 0 : e.tf > 0.0f;
+  const Rect holeI = e.ri ? insetRect(e.ri->normalized(), e.ti) : Rect{};
+  const RectF holeF =
+      e.ri ? RectF(holeI) : insetRect(e.rf->normalized(), e.tf);
+
   if (!TRANSFORM || kind <= TransformKind::SCALE) {
-    // Still an ellipse inscribed in a rectangle of whole pixels
-    Rect r;
+    // Still an ellipse inscribed in a rectangle of whole pixels, and so is
+    // the hole: both go the way fillEllipse() takes them
+    Rect r, hole = {0, 0, 0, 0};
     int sgx = 1, sgy = 1;
     if (e.ri && kind <= TransformKind::TRANSLATE) {
       r = e.ri->normalized().offset(G2Impl::offsetX(g), G2Impl::offsetY(g));
+      if (ring) hole = holeI.offset(G2Impl::offsetX(g), G2Impl::offsetY(g));
     } else {
       r = G2Impl::mapRectSigned(g, (e.ri ? RectF(*e.ri) : *e.rf).normalized());
       if (r.width < 0) sgx = -1;
       if (r.height < 0) sgy = -1;
       r = r.normalized();
+      if (ring) hole = G2Impl::mapRectSigned(g, holeF).normalized();
     }
     if (r.isEmpty()) return;
-    const EllipseExtent ext(r);
+    const bool hasHole = ring && !hole.isEmpty();
+    const RingExtent<EllipseExtent> ext = {
+        EllipseExtent(r), EllipseExtent(hasHole ? hole : r), hasHole};
     if (!e.wedge) {
       rasterExtent(ras, r.y, r.bottom(), ext, e.outline, nullptr, p);
       return;
@@ -412,18 +471,27 @@ void ellipseShape(Graphics2D &g, const EllipseCall &e, Color c) {
   };
   const vec2f u = shorten(m.applyLinear({f.width * 0.5f, 0.0f}));
   const vec2f v = shorten(m.applyLinear({0.0f, f.height * 0.5f}));
-  ConicExtent ext;
-  if (!ext.init({center.x - 0.5f, center.y - 0.5f}, u, v)) return;
+  RingExtent<ConicExtent> ext;
+  if (!ext.outer.init({center.x - 0.5f, center.y - 0.5f}, u, v)) return;
+  // The hole is the same ellipse fillEllipse() makes of its rectangle
+  ext.hasInner = false;
+  if (ring && !holeF.isEmpty()) {
+    const vec2f hu = shorten(m.applyLinear({holeF.width * 0.5f, 0.0f}));
+    const vec2f hv = shorten(m.applyLinear({0.0f, holeF.height * 0.5f}));
+    ext.hasInner = ext.inner.init({center.x - 0.5f, center.y - 0.5f}, hu, hv);
+  }
   if (!e.wedge) {
-    rasterExtent(ras, ext.yLo, ext.yHi + 1, ext, e.outline, nullptr, p);
+    rasterExtent(ras, ext.outer.yLo, ext.outer.yHi + 1, ext, e.outline,
+                 nullptr, p);
     return;
   }
-  const float hy = (float)(ext.yHi - ext.yLo) * 0.5f + 1.0f;
-  const float size = 2.0f * std::max(ext.hx, hy) + 2.0f;
-  if (!(std::fabs(ext.cx) < (float)WEDGE_MAX) ||
-      !(std::fabs(ext.cy) < (float)WEDGE_MAX) || !(size < (float)WEDGE_MAX))
+  const ConicExtent &o = ext.outer;
+  const float hy = (float)(o.yHi - o.yLo) * 0.5f + 1.0f;
+  const float size = 2.0f * std::max(o.hx, hy) + 2.0f;
+  if (!(std::fabs(o.cx) < (float)WEDGE_MAX) ||
+      !(std::fabs(o.cy) < (float)WEDGE_MAX) || !(size < (float)WEDGE_MAX))
     return;
-  const Wedge w(roundToInt(ext.cx * Wedge::S), roundToInt(ext.cy * Wedge::S),
+  const Wedge w(roundToInt(o.cx * Wedge::S), roundToInt(o.cy * Wedge::S),
                 (int)size, e.start, e.end, m.determinant() < 0.0f,
                 [&](float t, float &dx, float &dy) {
                   const float cs = std::cos(t), sn = std::sin(t);
@@ -431,7 +499,7 @@ void ellipseShape(Graphics2D &g, const EllipseCall &e, Color c) {
                   dy = u.y * cs + v.y * sn;
                 });
   if (w.empty) return;
-  rasterExtent(ras, ext.yLo, ext.yHi + 1, ext, e.outline, &w, p);
+  rasterExtent(ras, o.yLo, o.yHi + 1, ext, e.outline, &w, p);
 }
 
 }  // namespace
@@ -491,6 +559,37 @@ void Graphics2D::fillSector(const RectF &r, float a0, float a1, Color c) {
     return;
   }
   ellipseShape(*this, {nullptr, &r, false, true, a0, a1}, c);
+}
+
+void Graphics2D::fillRing(const Rect &r, int thickness, Color c) {
+  if (G2Impl::wantsAntialias(*this)) {
+    G2Impl::fillRingAA(*this, RectF(r), (float)thickness, c);
+    return;
+  }
+  ellipseShape(*this, {&r, nullptr, false, false, 0, 0, thickness, 0.0f}, c);
+}
+void Graphics2D::fillRing(const RectF &r, float thickness, Color c) {
+  if (G2Impl::wantsAntialias(*this)) {
+    G2Impl::fillRingAA(*this, r, thickness, c);
+    return;
+  }
+  ellipseShape(*this, {nullptr, &r, false, false, 0, 0, 0, thickness}, c);
+}
+void Graphics2D::fillRingSector(const Rect &r, int thickness, float a0,
+                                float a1, Color c) {
+  if (G2Impl::wantsAntialias(*this)) {
+    G2Impl::fillRingSectorAA(*this, RectF(r), (float)thickness, a0, a1, c);
+    return;
+  }
+  ellipseShape(*this, {&r, nullptr, false, true, a0, a1, thickness, 0.0f}, c);
+}
+void Graphics2D::fillRingSector(const RectF &r, float thickness, float a0,
+                                float a1, Color c) {
+  if (G2Impl::wantsAntialias(*this)) {
+    G2Impl::fillRingSectorAA(*this, r, thickness, a0, a1, c);
+    return;
+  }
+  ellipseShape(*this, {nullptr, &r, false, true, a0, a1, 0, thickness}, c);
 }
 
 // ---------------------------------------------------------------------------

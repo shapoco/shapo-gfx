@@ -1792,6 +1792,226 @@ static void testArcs() {
 }
 
 // ---------------------------------------------------------------------------
+// Rings
+
+static void testRings() {
+  const int W = 48, H = 40;
+  static bool whole[W * H], hole[W * H], ring[W * H], part[W * H],
+      cover[W * H], sector[W * H];
+  auto drawn = [&](auto fn, bool *mask) {
+    OwnedSurface s = createSurface(PixelFormat::RGB565_SWAPPED, W, H);
+    Graphics2D g(s);
+    g.clear(Colors::BLACK);
+    fn(g);
+    return litMask(s, mask);
+  };
+  auto same = [&](const bool *a, const bool *b) {
+    return std::memcmp(a, b, sizeof(bool) * W * H) == 0;
+  };
+  const Rect rects[] = {{3, 2, 41, 35}, {4, 4, 40, 34},    {10, 12, 30, 9},
+                        {20, 3, 1, 30}, {-10, -8, 50, 44}, {5, 5, 3, 3},
+                        {44, 37, -41, -35}};
+  const int thicknesses[] = {1, 2, 5, 9};
+  const float cuts[][4] = {{0.0f, 1.0f, 2.5f, 4.0f},
+                           {-0.3f, 0.9f, 3.3f, 3.4f},
+                           {PI / 4, PI / 2, PI, 3 * PI / 2}};
+  for (const Rect &r : rects) {
+    const int total =
+        drawn([&](Graphics2D &g) { g.fillEllipse(r, Colors::WHITE); }, whole);
+    // No thickness, or one that leaves no hole: the whole ellipse
+    const Rect n = r.normalized();
+    for (int t : {0, -3, (std::min(n.width, n.height) + 1) / 2, 1000}) {
+      drawn([&](Graphics2D &g) { g.fillRing(r, t, Colors::WHITE); }, part);
+      CHECK(same(part, whole));
+    }
+    for (int t : thicknesses) {
+      const Rect in = {n.x + t, n.y + t, n.width - 2 * t, n.height - 2 * t};
+      if (in.isEmpty()) {  // too thick for a hole: the whole ellipse
+        drawn([&](Graphics2D &g) { g.fillRing(r, t, Colors::WHITE); }, part);
+        CHECK(same(part, whole));
+        continue;
+      }
+      // The ring and the inner ellipse make up the ellipse exactly
+      const int nHole = drawn(
+          [&](Graphics2D &g) { g.fillEllipse(in, Colors::WHITE); }, hole);
+      const int nRing =
+          drawn([&](Graphics2D &g) { g.fillRing(r, t, Colors::WHITE); }, ring);
+      CHECK_EQ(nRing + nHole, total);
+      for (int k = 0; k < W * H; k++) {
+        CHECK(!(ring[k] && hole[k]));
+        CHECK_EQ(ring[k] || hole[k], whole[k]);
+      }
+      // The float rectangle agrees
+      drawn([&](Graphics2D &g) {
+        g.fillRing(RectF(r), (float)t, Colors::WHITE);
+      }, part);
+      CHECK(same(part, ring));
+      // A full turn is the ring, no turn nothing, and the sectors between
+      // consecutive cuts cover the ring exactly once; each is the sector of
+      // the ellipse minus the hole
+      drawn([&](Graphics2D &g) {
+        g.fillRingSector(r, t, 1.0f, 1.0f + 2 * PI, Colors::WHITE);
+      }, part);
+      CHECK(same(part, ring));
+      CHECK_EQ(drawn([&](Graphics2D &g) {
+        g.fillRingSector(r, t, 1.0f, 1.0f, Colors::WHITE);
+      }, part), 0);
+      for (const auto &c : cuts) {
+        std::memset(cover, 0, sizeof(cover));
+        int sum = 0, overlap = 0;
+        for (int i = 0; i < 4; i++) {
+          const float a0 = c[i], a1 = i == 3 ? c[0] : c[i + 1];
+          sum += drawn([&](Graphics2D &g) {
+            g.fillRingSector(r, t, a0, a1, Colors::WHITE);
+          }, part);
+          drawn([&](Graphics2D &g) {
+            g.fillSector(r, a0, a1, Colors::WHITE);
+          }, sector);
+          for (int k = 0; k < W * H; k++) {
+            overlap += part[k] && cover[k];
+            cover[k] = cover[k] || part[k];
+            CHECK(!part[k] || ring[k]);
+            CHECK_EQ(part[k], sector[k] && !hole[k]);
+          }
+        }
+        CHECK_EQ(overlap, 0);
+        CHECK_EQ(sum, nRing);
+      }
+    }
+  }
+
+  // Circles: the hole has radius - thickness
+  const int nc = drawn([](Graphics2D &g) {
+    g.fillCircle(20, 20, 12, Colors::WHITE);
+  }, whole);
+  const int nh = drawn([](Graphics2D &g) {
+    g.fillCircle(20, 20, 8, Colors::WHITE);
+  }, hole);
+  const int nr = drawn([](Graphics2D &g) {
+    g.fillCircleRing(20, 20, 12, 4, Colors::WHITE);
+  }, ring);
+  CHECK_EQ(nr + nh, nc);
+  for (int k = 0; k < W * H; k++) CHECK_EQ(ring[k], whole[k] && !hole[k]);
+  CHECK(!ring[20 * W + 20] && ring[20 * W + 30] && !ring[20 * W + 33]);
+  // The quarter of a ring: right of and below the center
+  drawn([](Graphics2D &g) {
+    g.fillCircleRingSector(20, 20, 12, 4, 0, PI / 2, Colors::WHITE);
+  }, part);
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      if (x > 20 && y > 20) CHECK_EQ(part[y * W + x], ring[y * W + x]);
+      if (x < 20 || y < 20) CHECK(!part[y * W + x]);
+    }
+  drawn([](Graphics2D &g) {
+    g.fillCircleRing(vec2f{20.0f, 20.0f}, 12.0f, 4.0f, Colors::WHITE);
+  }, part);
+  CHECK(same(part, ring));
+
+#if SHAPOGFX2D_TRANSFORM
+  // Scaled and turned: the ring and the hole still make up the ellipse, and
+  // the slices the ring
+  const affine2f ms[] = {
+      affine2f::translation(3.5f, 2.0f).scale(1.2f, 0.9f),
+      affine2f::placement(24, 20, 0.6f, -1.4f, 0.8f, 12, 10).shear(0.3f, 0.1f)};
+  for (const affine2f &m : ms) {
+    const Rect r = {0, 0, 30, 24}, in = {4, 4, 22, 16};
+    auto drawnT = [&](auto fn, bool *mask) {
+      return drawn([&](Graphics2D &g) { g.setTransform(m); fn(g); }, mask);
+    };
+    const int total = drawnT([&](Graphics2D &g) {
+      g.fillEllipse(r, Colors::WHITE);
+    }, whole);
+    const int nHole = drawnT([&](Graphics2D &g) {
+      g.fillEllipse(in, Colors::WHITE);
+    }, hole);
+    const int nRing = drawnT([&](Graphics2D &g) {
+      g.fillRing(r, 4, Colors::WHITE);
+    }, ring);
+    CHECK(total > 200 && nHole > 50);
+    CHECK_EQ(nRing + nHole, total);
+    for (int k = 0; k < W * H; k++) CHECK_EQ(ring[k], whole[k] && !hole[k]);
+    const float c[4] = {0.2f, 1.9f, 3.0f, 4.4f};
+    std::memset(cover, 0, sizeof(cover));
+    int sum = 0, overlap = 0;
+    for (int i = 0; i < 4; i++) {
+      sum += drawnT([&](Graphics2D &g) {
+        g.fillRingSector(r, 4, c[i], i == 3 ? c[0] : c[i + 1], Colors::WHITE);
+      }, part);
+      for (int k = 0; k < W * H; k++) {
+        overlap += part[k] && cover[k];
+        cover[k] = cover[k] || part[k];
+        CHECK(!part[k] || ring[k]);
+      }
+    }
+    CHECK_EQ(overlap, 0);
+    CHECK_EQ(sum, nRing);
+  }
+#endif
+
+#if SHAPOGFX2D_ANTIALIAS
+  // Antialiased: the hole stays clear, the ring is covered, the sum of the
+  // slices' coverage is that of the ring, and the ring plus the hole that of
+  // the ellipse (both to the rounding of the coverage)
+  {
+    auto coverage = [&](auto fn) {
+      OwnedSurface s = createSurface(PixelFormat::RGB565_SWAPPED, W, H);
+      Graphics2D g(s);
+      g.clear(Colors::BLACK);
+      g.setAntialias(true);
+      fn(g);
+      long sum = 0;
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) sum += colorR(g.getPixel(x, y));
+      return sum;
+    };
+    OwnedSurface s = createSurface(PixelFormat::RGB565_SWAPPED, W, H);
+    Graphics2D g(s);
+    g.clear(Colors::BLACK);
+    g.setAntialias(true);
+    g.fillCircleRing(20, 20, 14, 5, Colors::WHITE);
+    CHECK_EQ(g.getPixel(20, 20), Colors::BLACK);
+    CHECK_EQ(g.getPixel(26, 20), Colors::BLACK);  // inside the hole
+    CHECK_EQ(g.getPixel(31, 20), Colors::WHITE);  // mid ring
+    CHECK_EQ(g.getPixel(37, 20), Colors::BLACK);  // outside
+    const long ringCov = coverage([](Graphics2D &g) {
+      g.fillCircleRing(20, 20, 14, 5, Colors::WHITE);
+    });
+    const long holeCov = coverage([](Graphics2D &g) {
+      g.fillCircle(20, 20, 9, Colors::WHITE);
+    });
+    const long allCov = coverage([](Graphics2D &g) {
+      g.fillCircle(20, 20, 14, Colors::WHITE);
+    });
+    CHECK(std::labs(ringCov + holeCov - allCov) < allCov / 100);
+    long slices = 0;
+    const float c[4] = {0.2f, 1.9f, 3.0f, 4.4f};
+    for (int i = 0; i < 4; i++) {
+      slices += coverage([&](Graphics2D &g) {
+        g.fillCircleRingSector(20, 20, 14, 5, c[i], i == 3 ? c[0] : c[i + 1],
+                               Colors::WHITE);
+      });
+    }
+    CHECK(std::labs(slices - ringCov) < ringCov / 50);
+    // A half ring keeps the other half dark, on a flat ellipse too
+    const long half = coverage([](Graphics2D &g) {
+      g.fillRingSector(RectF{4, 10, 40, 20}, 6.0f, 0.0f, PI, Colors::WHITE);
+    });
+    const long fullF = coverage([](Graphics2D &g) {
+      g.fillRing(RectF{4, 10, 40, 20}, 6.0f, Colors::WHITE);
+    });
+    CHECK(std::labs(2 * half - fullF) < fullF / 50);
+    OwnedSurface s2 = createSurface(PixelFormat::RGB565_SWAPPED, W, H);
+    Graphics2D g2(s2);
+    g2.clear(Colors::BLACK);
+    g2.setAntialias(true);
+    g2.fillRingSector(RectF{4, 10, 40, 20}, 6.0f, 0.0f, PI, Colors::WHITE);
+    for (int x = 0; x < W; x++) CHECK_EQ(g2.getPixel(x, 12), Colors::BLACK);
+    CHECK_EQ(g2.getPixel(24, 27), Colors::WHITE);
+  }
+#endif
+}
+
+// ---------------------------------------------------------------------------
 // Raw pixel operations
 
 // The native value of pixel (x, y), read straight from memory
@@ -1927,6 +2147,7 @@ void testGraphics2D() {
   testPolygons();
   testFloatApi();
   testArcs();
+  testRings();
   testRawOps();
 #endif
   testOwnedSurface();

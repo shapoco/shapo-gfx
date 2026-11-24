@@ -101,6 +101,28 @@ PathBuilder &PathBuilder::ellipse(float cx, float cy, float rx, float ry) {
   return close();
 }
 
+// The cubics of the arc from the current point (at the angle a0) sweeping
+// `sweep` radians, either way round, at most a quarter turn per cubic
+static void arcCubics(PathBuilder &pb, float cx, float cy, float rx, float ry,
+                      float a0, float sweep) {
+  constexpr float TWO_PI = 6.2831853f;
+  if (!(sweep != 0.0f)) return;
+  const int n = std::max(
+      (int)std::ceil(std::fabs(sweep) / (TWO_PI / 4.0f) - 1e-4f), 1);
+  const float step = sweep / (float)n;
+  const float k = 4.0f / 3.0f * std::tan(step / 4.0f);
+  float a = a0;
+  for (int i = 0; i < n; i++) {
+    const float b = a + step;
+    const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b),
+                sb = std::sin(b);
+    pb.cubicTo(cx + rx * (ca - k * sa), cy + ry * (sa + k * ca),
+               cx + rx * (cb + k * sb), cy + ry * (sb - k * cb), cx + rx * cb,
+               cy + ry * sb);
+    a = b;
+  }
+}
+
 PathBuilder &PathBuilder::arc(float cx, float cy, float rx, float ry,
                               float a0, float a1) {
   constexpr float TWO_PI = 6.2831853f;
@@ -114,21 +136,7 @@ PathBuilder &PathBuilder::arc(float cx, float cy, float rx, float ry,
   const float sx = cx + rx * std::cos(a0), sy = cy + ry * std::sin(a0);
   if (nOps_ == 0) moveTo(sx, sy);
   else lineTo(sx, sy);
-  if (!(sweep > 0.0f)) return *this;
-  // Quarter turns at most per cubic
-  const int n = (int)std::ceil(sweep / (TWO_PI / 4.0f) - 1e-4f);
-  const float step = sweep / (float)std::max(n, 1);
-  const float k = 4.0f / 3.0f * std::tan(step / 4.0f);
-  float a = a0;
-  for (int i = 0; i < std::max(n, 1); i++) {
-    const float b = a + step;
-    const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b),
-                sb = std::sin(b);
-    cubicTo(cx + rx * (ca - k * sa), cy + ry * (sa + k * ca),
-            cx + rx * (cb + k * sb), cy + ry * (sb - k * cb), cx + rx * cb,
-            cy + ry * sb);
-    a = b;
-  }
+  if (sweep > 0.0f) arcCubics(*this, cx, cy, rx, ry, a0, sweep);
   return *this;
 }
 
@@ -549,6 +557,10 @@ struct EdgeSink {
   int16_t *active;
   int capacity, count = 0;
   int sign = 1;  // multiplies the direction (a loop turned the other way)
+  // The whole path fits the buffer: its loops are kept together until
+  // finish(), so that they cut one another (a hole, even-odd); otherwise a
+  // loop starts with a flush when little room is left
+  bool keepLoops = false;
   bool open = false;
   int32_t firstX = 0, firstY = 0, lastX = 0, lastY = 0;
 
@@ -556,7 +568,7 @@ struct EdgeSink {
   void moveTo(float x, float y) {
     closeLoop();
     // Room for the loop, so that it is not cut (see edge())
-    if (count > capacity - LOOP_RESERVE) flush();
+    if (!keepLoops && count > capacity - LOOP_RESERVE) flush();
     firstX = lastX = subX(x);
     firstY = lastY = subY(y);
     open = true;
@@ -1080,10 +1092,21 @@ static void drawPathImpl(Graphics2D &g, const Path &path, const affine2f &m,
   // Only for fills: a stroke's loops are convex, so cutting them when the
   // buffer is full (EdgeSink::edge) loses nothing but time
   float quality = 1.0f;
-  const int est = stroke ? 0 : estimateEdges(path, scale, 1.0f, false);
-  if (est > es.capacity) {
-    const float r = (float)es.capacity / (float)est;
-    quality = std::max(r * r * 0.9f, 1e-4f);
+  if (!stroke) {
+    int est = estimateEdges(path, scale, 1.0f, false);
+    if (est > es.capacity) {
+      const float r = (float)es.capacity / (float)est;
+      quality = std::max(r * r * 0.9f, 1e-4f);
+      // The rounding of the segment counts can leave it over: coarser still
+      for (int i = 0; i < 4 && quality > 1e-4f; i++) {
+        est = estimateEdges(path, scale, quality, false);
+        if (est <= es.capacity) break;
+        quality = std::max(quality * 0.7f, 1e-4f);
+      }
+    }
+    // Every loop in memory at once: the fill rule sees them all (a ring
+    // keeps its hole without an arena, coarser)
+    es.keepLoops = est <= es.capacity;
   }
   if (stroke) {
     Stroker s(es, m, *stroke, scale);
@@ -1444,6 +1467,69 @@ void G2Impl::fillSectorAA(Graphics2D &g, const RectF &r, float a0, float a1,
     pb.arc(cx, cy, n.width * 0.5f, n.height * 0.5f, a0, a1);
     pb.close();
   }
+  fillPathColor(g, pb.path(), c);
+}
+
+void G2Impl::fillRingAA(Graphics2D &g, const RectF &r, float thickness,
+                        Color c) {
+  const RectF n = r.normalized();
+  const float iw = n.width - 2.0f * thickness, ih = n.height - 2.0f * thickness;
+  if (!(thickness > 0.0f) || !(iw > 0.0f) || !(ih > 0.0f)) {
+    fillEllipseAA(g, r, c);  // nothing to cut out
+    return;
+  }
+  const float cx = n.x + n.width * 0.5f, cy = n.y + n.height * 0.5f;
+  uint8_t ops[12];
+  float co[52];
+  vg::PathBuilder pb(ops, 12, co, 52);
+  pb.ellipse(cx, cy, n.width * 0.5f, n.height * 0.5f);
+  pb.ellipse(cx, cy, iw * 0.5f, ih * 0.5f);
+  fillPathColor(g, pb.path(vg::FillRule::EVEN_ODD), c);
+}
+
+void G2Impl::fillRingSectorAA(Graphics2D &g, const RectF &r, float thickness,
+                              float a0, float a1, Color c) {
+  constexpr float TWO_PI = 6.2831853f, PI = 3.14159265f;
+  const RectF n = r.normalized();
+  const float iw = n.width - 2.0f * thickness, ih = n.height - 2.0f * thickness;
+  if (!(thickness > 0.0f) || !(iw > 0.0f) || !(ih > 0.0f)) {
+    fillSectorAA(g, r, a0, a1, c);
+    return;
+  }
+  if (a1 - a0 >= TWO_PI) {
+    fillRingAA(g, r, thickness, c);
+    return;
+  }
+  float sweep = std::fmod(a1 - a0, TWO_PI);
+  if (sweep < 0.0f) sweep += TWO_PI;
+  if (!(sweep > 0.0f)) return;
+  const float cx = n.x + n.width * 0.5f, cy = n.y + n.height * 0.5f;
+  const float rx = n.width * 0.5f, ry = n.height * 0.5f;
+  const float rxi = iw * 0.5f, ryi = ih * 0.5f;
+  // The cuts run straight from the center: the inner ellipse is met along
+  // the same ray as the outer one, at its own parametric angle
+  auto innerAngle = [&](float t) {
+    return std::atan2(ry * std::sin(t) / ryi, rx * std::cos(t) / rxi);
+  };
+  const float t0 = innerAngle(a0), t1 = innerAngle(a0 + sweep);
+  // The inner arc spans the same side of a half turn as the outer one (the
+  // cuts bound a half-plane or more for both, and exactly a half turn for
+  // both at once): rounding at the wrap decides otherwise only for sweeps
+  // next to 0 or 2 pi, where the inner span comes out next to 2 pi or 0
+  float si = std::fmod(t1 - t0, TWO_PI);
+  if (si < 0.0f) si += TWO_PI;
+  if (sweep > PI) {
+    if (si < PI - 1e-3f) si += TWO_PI;
+  } else if (si > PI + 1e-3f) {
+    si = 0.0f;
+  }
+  uint8_t ops[12];
+  float co[52];
+  vg::PathBuilder pb(ops, 12, co, 52);
+  pb.arc(cx, cy, rx, ry, a0, a0 + sweep);
+  pb.lineTo(cx + rxi * std::cos(t1), cy + ryi * std::sin(t1));
+  arcCubics(pb, cx, cy, rxi, ryi, t1, -si);
+  pb.close();
   fillPathColor(g, pb.path(), c);
 }
 

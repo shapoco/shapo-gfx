@@ -22,7 +22,7 @@ src/gfx2d/, src/gfx3d/   implementation
 src/common/              internal helpers of both renderers (integer math, target detection)
 src/gfx2d/internal.hpp   internal declarations of the 2D renderer (options, spans, access)
 src/gfx2d/graphics2d.cpp 2D row operations, state, rectangles, lines, text
-src/gfx2d/shapes.cpp     2D ellipses, arcs, rounded rectangles, polygons
+src/gfx2d/shapes.cpp     2D ellipses, arcs, rings, rounded rectangles, polygons
 src/gfx2d/images.cpp     2D images and 1-bit masks (bitmaps, glyphs)
 src/gfx2d/lvfont.cpp     2D LVGL fonts (glyph lookup, kerning, RLE decoder, coverage glyphs)
 src/gfx2d/font/*.cpp     the bundled LVGL fonts (generated, assets/2d/lvfont/make_fonts.py)
@@ -418,6 +418,12 @@ class Graphics2D {
   void drawCircleArc(int cx, int cy, int r, float start, float end, Color);   // and vec2f, float
   void fillCircleSector(int cx, int cy, int r, float start, float end, Color);
 
+  // rings: the ellipse minus the ellipse inscribed in the rectangle inset by the thickness
+  void fillRing(const Rect &, int thickness, Color);  void fillRing(const RectF &, float thickness, Color);
+  void fillRingSector(const Rect &, int thickness, float start, float end, Color);  // and RectF, float
+  void fillCircleRing(int cx, int cy, int r, int thickness, Color);                 // and vec2f, float
+  void fillCircleRingSector(int cx, int cy, int r, int thickness, float start, float end, Color);
+
   // lines and polygons (each also with vec2f)
   void drawLine(int x0, int y0, int x1, int y1, Color); void drawLine(const vec2f &, const vec2f &, Color);
   void drawPolyline(const vec2i *, int n, Color); void drawPolygon(const vec2i *, int n, Color);
@@ -564,8 +570,11 @@ Semantics:
   a pixel (half a pixel of the target along each axis of the transform),
   flattened like a path, so that the outline stays within the fill; `fillSector()` is
   the path of the pie (the arc as cubics of at most a quarter turn each,
-  `vg::PathBuilder::arc()`) and `drawRect()` the even-odd path of its outer and
-  inner rectangles (an integer frame under a translation stays plain).
+  `vg::PathBuilder::arc()`), `fillRing()` the even-odd path of the outer and the
+  inner ellipse, `fillRingSector()` one loop (the outer arc, the cut to the inner
+  ellipse along the same ray, the inner arc backwards, the cut back) and
+  `drawRect()` the even-odd path of its outer and inner rectangles (an integer frame
+  under a translation stays plain).
   `drawHLine()` / `drawVLine()` under a translation are whole pixels and stay
   plain. Text and bitmaps under a transform (`SCALE` or `AFFINE`) sample the
   mask at four points per target pixel (a 2 x 2 grid half a pixel apart, through
@@ -640,6 +649,20 @@ Semantics:
   pixel lies on an edge: sectors that share an angle neither overlap nor leave a gap,
   and the center pixel belongs to exactly one of them. Arcs and sectors whose center
   or size exceeds 2^24 pixels draw nothing.
+- **Rings** (`fillRing()`, `fillRingSector()`, the `Circle` forms) are the pixels of
+  `fillEllipse()` of the rectangle that are not pixels of `fillEllipse()` of the
+  rectangle inset by the thickness on every side (same center; the thickness is in
+  the coordinates of the rectangle, so it scales with the transform): the ring and
+  that inner ellipse make up the outer one exactly, whatever the transform, since
+  the hole is computed the way `fillEllipse()` computes that ellipse (the row extents
+  of the two ellipses, the hole's cut out of the outer one's; under a turn or shear
+  two conics). A thickness of 0 or less, or one that leaves the inset rectangle
+  empty, gives the whole ellipse. A ring sector is the ring within the angle range
+  of `fillSector()` -- the same wedge from the same center cuts the two spans of a
+  row -- so ring sectors sharing an angle tile the ring, and a ring sector is the
+  sector minus the inner ellipse. Angles are parametric on the outer ellipse; on an
+  ellipse the inner edge is cut along the same straight ray, not at the same
+  parametric angle of the inner ellipse.
 - **Lines** walk the major axis with a 16.16 fixed-point minor coordinate and are
   clipped along the major axis before stepping; runs of pixels on the same row are
   filled as spans, steep lines pixel by pixel through the format's cursor, stepping
@@ -1020,10 +1043,15 @@ struct Picture { const Shape *shapes; uint16_t shapeCount, features; RectF bound
   root of the length, so by the square of the shortfall; strokes are not coarsened,
   since their loops are convex and may be cut); a loop that still does not fit is cut
   and both parts closed with the chord to its first point, which is exact for a convex
-  loop (every loop of a stroke) and may show the chord on a concave fill; the parts of
-  a path are drawn one after the other, which can show where translucent parts meet.
-  Without an arena a buffer of 24 edges on the stack is used the same way. The fill
-  brush, blend mode and opacity of the state apply; `NONE` copies.
+  loop (every loop of a stroke) and may show the chord on a concave fill. A fill whose
+  edges (after the coarsening, which is repeated until the estimate fits) all fit the
+  memory keeps its loops together until the end, so that they cut one another as the
+  fill rule says (the hole of a ring or of a letter); otherwise, and for strokes, a
+  loop is flushed before the next one when fewer than 40 edges are free, and the
+  parts of the path are drawn one after the other, which can show where translucent
+  parts meet. Without an arena a buffer of 24 edges on the stack is used the same
+  way (a ring then keeps its hole, coarser). The fill brush, blend mode and opacity
+  of the state apply; `NONE` copies.
 - **Antialiasing** (`setAntialias()`, off by default; `SHAPOGFX2D_ANTIALIAS`): the
   path is scanned on 4 sub-rows per pixel row, each sampled at its center, and the
   1/16 columns inside on each sub-row are summed into the coverage of the pixel,
@@ -1061,7 +1089,8 @@ Cost: `src/gfx2d/vg.cpp` is 26.0 KB on a Cortex-M33 and 31.4 KB on a Cortex-M0+
 The fills, lines and outlines reference it (for their antialiased path), so a
 program using `Graphics2D` links it; the sampled masks and the bilinear images add
 11.4 KB to `images.cpp` (a sampler per source format), and the routing about
-1.5 KB to `graphics2d.cpp` and `shapes.cpp`. With antialiasing on, the fills
+1.5 KB to `graphics2d.cpp` and `shapes.cpp`; the rings add about 1 KB to each of
+`shapes.cpp` and `vg.cpp` (`-Os`, Cortex-M33). With antialiasing on, the fills
 and the Wu lines of demorig's stars, ring and buttons cost about twice the plain
 ones on the host; the bilinear images dominate the frame (see "Antialiasing"
 under `Graphics2D`). Off, only a flag is tested per call. A stroked segment
@@ -2239,7 +2268,7 @@ served as a static site.
   background color, an RGB444 off-screen surface drawn with a second `Graphics2D` and
   blitted (whole and partial), rounded rectangles, circles, ellipses, triangles, lines,
   pixels, clipping and text in several fonts including measurement and text enlarged
-  by a transform, a pie chart (`fillSector`) and a progress ring (`drawCircleArc`),
+  by a transform, a pie chart (`fillSector`) and a progress ring (`fillCircleRingSector`),
   a partial copy of the panel with its background keyed out (color key), and the
   panel scaled, mirrored and rotated (with a frame and a caption turning with it,
   under `pushState()`) next to a squashed, spinning sprite. It runs with an arena of
@@ -2369,7 +2398,12 @@ shear still partition the ellipse; turned rounded rectangles and frames), polygo
 quadrilateral, the scratch-memory and the per-row paths agree, clipping above the
 top), the float API against the integer one, `affine2f`, arcs and sectors (a full
 turn equals the ellipse, sectors between consecutive cuts cover it exactly once,
-parametric angles, wrap-around, mirrored quarters), cursor
+parametric angles, wrap-around, mirrored quarters), rings (the ring and the inner
+ellipse make up the ellipse exactly, for every rectangle, thickness and transform
+of the arc tests, the float rectangle and the circle forms agreeing; ring sectors
+between consecutive cuts cover the ring once and equal the sector minus the hole;
+no hole for a thickness of 0 or one too large; antialiased, the hole stays clear
+and the coverages of the slices, and of the ring plus the hole, add up), cursor
 `skip()`, consistency between RGB565_SWAPPED and RGB444 targets (and RGB565
 holding exactly the byte-swapped RGB565_SWAPPED pixels, drawn or blitted), and for
 the 3D renderer: banded versus whole-frame rendering (byte identical), offset

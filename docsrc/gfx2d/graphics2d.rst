@@ -195,6 +195,45 @@ Graphics2D
      a += sweep;
    }
 
+リング (ドーナツ)
+================================================================================
+
+楕円から、矩形を四辺とも ``thickness`` だけ内側に寄せた矩形に内接する楕円 (同じ中心) を除いたものを塗ります。
+``fillRing(r, t)`` と内側の矩形の ``fillEllipse()`` を重ねると ``fillEllipse(r)`` と完全に一致し、重なりも隙間もありません
+(変換行列の下でも同じ)。ドーナツ中央に別の色の円や文字の背景を置くときにそのまま使えます。
+
+.. csv-table::
+   :header: "メンバー", "説明"
+
+   "``void fillRing(const Rect &, int thickness, Color)`` / ``fillRing(x, y, w, h, thickness, Color)`` / ``fillRing(const RectF &, float thickness, Color)``", "リング (楕円から内側の楕円を除いたもの)"
+   "``void fillRingSector(const Rect &, int thickness, float startAngle, float endAngle, Color)`` / ``fillRingSector(x, y, w, h, thickness, ...)`` / ``fillRingSector(const RectF &, float thickness, ...)``", "リングの扇形 (ドーナツグラフの 1 片)"
+   "``void fillCircleRing(int cx, int cy, int radius, int thickness, Color)`` / ``fillCircleRing(const vec2f &, float radius, float thickness, Color)``", "円のリング。``radius`` は外側の半径で、穴の半径は ``radius - thickness``"
+   "``void fillCircleRingSector(...)``", "円のリングの扇形"
+
+- ``thickness`` は矩形と同じ変換前の座標で、``scale(2)`` の下では厚さも 2 倍になります。
+- ``thickness <= 0`` か、``2 * thickness`` が矩形の短辺以上 (内側の矩形が空) なら楕円全体を塗ります。
+- 角度は ``fillSector()`` と同じく外側の楕円の媒介変数の角度です。切り口は中心からの直線なので、
+  角度を共有するリングの扇形同士は重ならず隙間もできません。``fillRingSector()`` は
+  ``fillSector()`` から内側の楕円を除いたものと一致します。
+- ``setAntialias(true)`` では外側と内側の楕円の even-odd のパス (扇形は外側の弧・切り口・内側の弧を逆向きに辿る 1 つのループ)
+  として塗られます。アリーナがなくても穴は残りますが、曲線が粗くなります。
+
+.. code-block:: cpp
+
+   // ドーナツグラフと、中央のラベル
+   float a = 0;
+   for (int i = 0; i < n; i++) {
+     const float sweep = values[i] * (2 * PI / total);
+     g.fillRingSector(40, 40, 120, 80, 14, a, a + sweep, colors[i]);
+     a += sweep;
+   }
+   g.fillEllipse(54, 54, 92, 52, g2::Colors::WHITE);   // 内側の矩形: 穴とぴったり合う
+
+   // 進捗リング
+   g.fillCircleRing(cx, cy, 20, 4, g2::makeColor(40, 40, 70, 80));
+   g.fillCircleRingSector(cx, cy, 20, 4, -PI / 2, -PI / 2 + progress * 2 * PI,
+                          g2::makeColor(230, 90, 40));
+
 線と多角形
 ================================================================================
 
@@ -399,7 +438,7 @@ Latin-1 の文字として扱うので、ASCII や Latin-1 の文字列はその
 ``setAntialias()`` など) は :doc:`vg` を参照してください。``setAntialias(true)`` にすると、面の塗りつぶし
 (``fillRect()``、``fillEllipse()``、``fillRoundRect()``、``fillPolygon()`` とそれらに基づく円・三角形)、
 線と輪郭 (``drawLine()`` 系、``drawEllipse()`` / ``drawArc()`` / ``drawRoundRect()``、``drawRect()`` の枠、
-``fillSector()``) も同じラスタライザでアンチエイリアスされ、変換行列のかかった文字とビットマップは
+``fillSector()``、``fillRing()`` / ``fillRingSector()``) も同じラスタライザでアンチエイリアスされ、変換行列のかかった文字とビットマップは
 2×2 のサンプリングで縁が滑らかになり、変換行列のかかった画像はバイリニア補間と輪郭の被覆率で描かれます。
 
 GraphicsState2D / TextState

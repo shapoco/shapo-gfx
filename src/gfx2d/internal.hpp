@@ -552,6 +552,12 @@ struct G2Impl {
                         Color c);
   static void fillSectorAA(Graphics2D &g, const RectF &r, float a0, float a1,
                            Color c);
+  // Rings: the outer and the inner ellipse even-odd, and the ring sector as
+  // one path (outer arc, cut, inner arc backwards, cut)
+  static void fillRingAA(Graphics2D &g, const RectF &r, float thickness,
+                         Color c);
+  static void fillRingSectorAA(Graphics2D &g, const RectF &r, float thickness,
+                               float a0, float a1, Color c);
   static void drawRoundRectAA(Graphics2D &g, const RectF &r, float radius,
                               Color c);
   static void drawRectAA(Graphics2D &g, const RectF &r, float thickness,

@@ -367,14 +367,14 @@ static void drawCharts(g2::Graphics2D &g, float t) {
     a += sweep;
   }
   g.drawEllipse(pie, g2::makeColor(40, 40, 70));
-  // Progress ring: two concentric arcs
-  const int cx = lay->ringX, cy = lay->ringY, r = 20;
+  // Progress ring: a translucent track and the ring sector of the progress
+  // over it, 3 pixels thick (the hole stays clear for the label)
+  const int cx = lay->ringX, cy = lay->ringY, r = 20, thick = 3;
   const float progress = std::fmod(t * 0.25f, 1.0f);
-  g.drawCircle(cx, cy, r, g2::makeColor(40, 40, 70, 80));
-  for (int k = 0; k < 3; k++) {
-    g.drawCircleArc(cx, cy, r - k, -PI / 2, -PI / 2 + progress * 2 * PI,
-                    g2::makeColor(230, 90, 40));
-  }
+  g.fillCircleRing(cx, cy, r, thick, g2::makeColor(40, 40, 70, 80));
+  g.fillCircleRingSector(cx, cy, r, thick, -PI / 2,
+                         -PI / 2 + progress * 2 * PI,
+                         g2::makeColor(230, 90, 40));
   char buf[8];
   std::snprintf(buf, sizeof(buf), "%d%%", (int)(progress * 100));
   g.setFont(&g2::ShapoSansP_s08c07);

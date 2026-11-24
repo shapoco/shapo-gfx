@@ -323,6 +323,52 @@ class Graphics2D {
     fillSector(circleRect(center, radius), startAngle, endAngle, c);
   }
 
+  // --- Rings ----------------------------------------------------------------
+  // The ellipse inscribed in the rectangle minus the ellipse inscribed in the
+  // rectangle inset by `thickness` on every side (around the same center).
+  // fillRing(r, t) and fillEllipse() of the inset rectangle together are the
+  // pixels of fillEllipse(r), without overlap or gap. thickness <= 0, or
+  // 2 * thickness >= the smaller side of the rectangle, fills the whole
+  // ellipse. The thickness is in the coordinates of the rectangle (before
+  // the transform).
+  void fillRing(const Rect &r, int thickness, Color c);
+  void fillRing(int x, int y, int w, int h, int thickness, Color c) {
+    fillRing(Rect{x, y, w, h}, thickness, c);
+  }
+  void fillRing(const RectF &r, float thickness, Color c);
+  // fillRingSector: the pixels of fillRing() within the angle range, the
+  // angles those of fillSector() (parametric on the outer ellipse). The cuts
+  // run straight from the center, so ring sectors sharing an angle neither
+  // overlap nor leave a gap, like sectors (a donut chart).
+  void fillRingSector(const Rect &r, int thickness, float startAngle,
+                      float endAngle, Color c);
+  void fillRingSector(int x, int y, int w, int h, int thickness,
+                      float startAngle, float endAngle, Color c) {
+    fillRingSector(Rect{x, y, w, h}, thickness, startAngle, endAngle, c);
+  }
+  void fillRingSector(const RectF &r, float thickness, float startAngle,
+                      float endAngle, Color c);
+  // Circles: the outer radius as for fillCircle(), the hole has
+  // radius - thickness
+  void fillCircleRing(int cx, int cy, int radius, int thickness, Color c) {
+    fillRing(cx - radius, cy - radius, radius * 2 + 1, radius * 2 + 1,
+             thickness, c);
+  }
+  void fillCircleRingSector(int cx, int cy, int radius, int thickness,
+                            float startAngle, float endAngle, Color c) {
+    fillRingSector(cx - radius, cy - radius, radius * 2 + 1, radius * 2 + 1,
+                   thickness, startAngle, endAngle, c);
+  }
+  void fillCircleRing(const vec2f &center, float radius, float thickness,
+                      Color c) {
+    fillRing(circleRect(center, radius), thickness, c);
+  }
+  void fillCircleRingSector(const vec2f &center, float radius, float thickness,
+                            float startAngle, float endAngle, Color c) {
+    fillRingSector(circleRect(center, radius), thickness, startAngle, endAngle,
+                   c);
+  }
+
   // --- Lines and polygons --------------------------------------------------
   // Lines are one pixel wide and go from the pixel at one end point to the
   // pixel at the other, both included. Polygons are filled with the even-odd
