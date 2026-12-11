@@ -26,8 +26,37 @@
   (``setCustomPaint()``)、``rig::SlotPainter`` が画像の代わりに ``drawSilhouette()`` でシルエットを描きます。
   URL に ``?screen=WxH`` を付けると画面サイズを変えられます (例: `320x240 <../example/demorig/?screen=320x240>`__、
   既定は 480x320)。
+- `grassland3d <../example/grassland3d/>`__: 夏空の下の草原。M5Stack CoreP4X (480x480) 向けに作ったデモで、
+  世界は全て手続き的に生成します (``world.cpp``: 丘・花畑・雲の濃さはバリューノイズ、木と岩はシード付きの配置)。
+  地形 (``terrain.cpp``) はカメラを中心にした 4 重のリング (セル 0.5 / 2 / 8 / 32 m、各リングはグリッドにスナップ) で、
+  高さ・法線・基本色をリングごとにキャッシュし、スナップ位置が動いたときだけ作り直します。内側 2 つのリングは
+  テクスチャ付き・ライティングなし・白の頂点色で、ラスタライザのコピー経路 (後述) に乗ります。
+  草 (``grass.cpp``) は近くでは 1 本ずつの三角形 (1 m セルあたり 11 本、セル単位で計算した風に揺れる)、
+  遠くではテクスチャの房で、三角形の密度はフレーム時間の目標に合わせて増減します。
+  木と岩 (``flora.cpp``) は起動時にメッシュを描いたテクスチャのビルボードで、近いものだけメッシュそのものになります
+  (広葉樹は幹が樹冠の下で 4 本の枝に分かれ、樹冠はでこぼこした楕円体の中にばらまいた 400 枚の三角形。
+  中心付近は大きな三角形をまばらに置いて内側を安く覆い、外側ほど小さな三角形を密に散らしてシルエットに
+  ディテールを出します。内側と下側は暗く、上と外側は明るく、ランダム性を加え、樹冠の外向きの法線で照らします。
+  岩はノイズで凸凹させた正二十面体球)。花は茎 (線分) の上で思い思いの向きに
+  傾いた円盤です。
+  空 (``sky.cpp``) のグラデーションは ``Graphics2D`` が 1 行ごとの色で描き、その上に背景クリアなしで 3D を重ねます。
+  雲は α 付きテクスチャの板、太陽はグローとレンズフレアで、フレアの強さは太陽方向の雲の濃さで変わり、
+  キューブの面に映った太陽の像の位置にも小さなフレアが出ます (面は平面鏡なので、太陽の方向を面で鏡映した
+  向きに目から視線を飛ばし、面の平面と交わる点が像。像が面の内側にある間だけ出て、面から外れた瞬間に消えます。
+  キューブが太陽を隠している間は太陽のフレアは出ません)。白い蝶 (``butterflies.cpp``) は
+  6 角形の羽根を羽ばたかせながら加算合成の 1 ピクセルの鱗粉を落とします。一辺 88 m の鏡面キューブ 8 個 (``cubes.cpp``) が
+  200 m 上空でゆっくり回っていて (1 個ずつ順に 4 分の 1 回転)、起動時に周囲の世界をキューブマップ (面 128x128、
+  もやを強めにして少しぼかしたもの。地形メッシュは ±256 m しかなく 200 m 上空からは縁が水平線よりかなり下に
+  見えるので、メッシュの下に遠くまで続く地面の円盤を置いて水平線まで地面をつなげています) に描いてから ``ENV_MAP`` 用の 128x128 のスフィアマップに畳み込み、
+  毎フレーム (1 行おきに) ビュー空間へ再投影します。環境マップの座標は頂点間で線形補間されるため、画面を覆うほど
+  近い面では補間の誤差が見えてしまいます (マップの中で地平線は曲線なので、面を横切る座標の直線が空→地面→空と
+  通ることがある)。そこでカメラに向いた面は近いほど細かく最大 6x6 の格子に分割して投入し、裏向きの面は投入しません。ディレクタ (``director.cpp``) は 20 秒ごとにカットを切り替えます
+  (キューブ・木・岩・花・蝶・風景を画面の中央から外して構図を取り、パン・ドリー・ズーム・ティルト・
+  オービット・上昇のいずれかで動かし、白にフェードアウト / フェードイン)。タップまたはクリックですぐに
+  フェードアウトに入ります (カメラの動きは白くなるまで続き、飛びません)。右上に薄くフレームレートを表示します。
+  ``?screen=WxH`` で画面サイズを変えられます (例: `480x480 <../example/grassland3d/?screen=480x480>`__、既定は 480x320)。
 
-いずれも 480x320 (demorig は指定したサイズ) の RGB565_SWAPPED バッファに描画し、``docs/example/viewer.js`` が RGB565_SWAPPED をキャンバスに展開しています。
+いずれも 480x320 (demorig と grassland3d は指定したサイズ) の RGB565_SWAPPED バッファに描画し、``docs/example/viewer.js`` が RGB565_SWAPPED をキャンバスに展開しています。
 
 ソース
 ================================================================================
@@ -41,8 +70,11 @@
    "``example/common/demo3d/``", "demo3d のシーンと 2D の背景 (``scene.cpp``)、タッチ端末向けのカメラ操作・ボタン・FPS 表示 (``demo3d.cpp``)。``model/`` に風車の生成スクリプト、``.glb``、生成ヘッダ"
    "``example/wasm/demorig/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
    "``example/common/demorig/``", "demorig のシーン (``scene.cpp``) とビュー・ボタン・FPS 表示 (``demorig.cpp``)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有。``model/rgb_chan.hpp`` と ``model/pop_star.hpp`` は ``make -C example/wasm/demorig model`` で ``assets/2d/`` から生成"
+   "``example/wasm/grassland3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
+   "``example/common/grassland3d/``", "grassland3d のシーン (``grassland3d.cpp`` と、地形・草・花木岩・空・蝶・キューブ・ディレクタの各ファイル)。ShapoGFX だけに依存し、WASM 版と CoreP4X 版で共有"
    "``example/m5cores3/demorig/`` ほか", "M5Stack 版 demorig の ESP-IDF プロジェクト (下記)"
-   "``example/m5common/``", "M5Stack 版の共通コンポーネント (ShapoGFX、demorig の共通コード、M5Unified を使うフロントエンド)"
+   "``example/m5corep4x/grassland3d/``", "M5Stack CoreP4X 版 grassland3d の ESP-IDF プロジェクト (下記)"
+   "``example/m5common/``", "M5Stack 版の共通コンポーネント (ShapoGFX、demorig / grassland3d の共通コード、M5Unified を使うフロントエンド)"
    "``example/rp2350-touch-lcd-2/``", "Waveshare RP2350-Touch-LCD-2 版の demo2d / demo3d / demorig (Pico SDK のプロジェクト、下記)"
    "``example/rp2common/``", "RP2350 版の共通部分 (ボード定義、クロック設定、パネル・タッチのドライバ、2 コアのフレームループ)"
    "``docs/example/``", "``viewer.js`` (共通ビューア)、``style.css``、各デモの ``index.html`` と ``.wasm``"
@@ -58,6 +90,10 @@
    # demorig: 経過秒、画面サイズ、倍率、画面中央に来るシーン上の点、バンド数、アンチエイリアス (1)、
    # ポインタの画面座標 (その下のパーツが光る)
    ./build/example/wasm/demorig/demorig frame.ppm 1.5 320x240 16 160 120 5 1 200 100
+   # grassland3d: 経過秒、画面サイズ、フレーム数、フレーム間隔 (秒)、環境マップの書き出し先 (省略可)。
+   # 複数フレームは frame-000.ppm, frame-001.ppm, ... に。書き出し先にはキューブマップの 6 面 (face0..5.ppm、
+   # +X -X +Y -Y +Z -Z) と最後のフレームのスフィアマップ (sphere.ppm) が書かれる
+   ./build/example/wasm/grassland3d/grassland3d frame.ppm 3 480x480 6 10 envmap_dir
 
 WASM のビルド
 ================================================================================
@@ -69,6 +105,7 @@ WASM のビルド
    (cd example/wasm/demo2d && make)   # docs/example/demo2d/demo2d.wasm
    (cd example/wasm/demo3d && make)   # docs/example/demo3d/demo3d.wasm
    (cd example/wasm/demorig && make)  # docs/example/demorig/demorig.wasm
+   (cd example/wasm/grassland3d && make)  # docs/example/grassland3d/grassland3d.wasm
    ./launch_web_server.sh             # docs/ を http://localhost:52880/ で配信
 
 ``fetch()`` を使うため ``file://`` では動きません。WASM バイナリはリポジトリにコミットされており、
@@ -111,6 +148,29 @@ CoreS3 27 fps / Tab5 56 fps になりましたが、縁の画質が落ちすぎ�
 Tab5 の伸びが大きいのは、パーツ全体が L2 キャッシュ (256 KB) に収まるかどうかで決まっているためです。
 オプションの効き方は :doc:`../tools/dbones2cpp` の「性能のためのオプションの選び方」を参照してください。キャラクタを拡大すると、重なったパーツの描画面積が増えるため描画が重くなります
 (320x240、x86-64 の実行命令数で、等倍の約 380 万に対して 2 倍以上では約 840 万)。
+
+M5Stack CoreP4X 版 grassland3d
+================================================================================
+
+grassland3d は M5Stack CoreP4X (ESP32-P4 400 MHz、480x480 の MIPI-DSI パネル、タッチ) で動きます。
+demorig と同じく ESP-IDF 5.5 のプロジェクトで、``example/m5common/components/`` の ``grassland3d`` (シーン) と
+``m5grassland3d`` (M5Unified を使うフロントエンド。Tab5 版の PPA 出力を回転 0 と中央寄せに一般化したもの) を使い、
+M5GFX / M5Unified は 0.3.1 に固定しています。
+
+.. code-block:: sh
+
+   cd example/m5corep4x/grassland3d
+   ./build.sh          # ビルド
+   ./run.sh [PORT]     # ビルドして書き込み
+   ./monitor.sh [PORT] # シリアルログ
+
+フレームは 40 行のストリップ単位で、上半分をコア 0、下半分をコア 1 が (コアごとのレンダーコンテキストで)
+内部 RAM の 2 つのバッファに描き、描き終えたストリップを PPA で DSI のフレームバッファへ転送する間に次のストリップを描きます。
+デモのプール (1 MB) とアリーナ (512 KB) は PSRAM にあります (256 KB の L2 キャッシュのおかげで内部 RAM と速度が変わりません)。
+コードはフラッシュ (QIO 80 MHz) と PSRAM (XIP) から実行します。草の密度は 1/20 秒のフレーム時間を目標に増減します。
+シリアルログには 2 秒ごとにフレームレート、更新と各コアの描画時間、三角形・草・線分の数、更新の段階ごとの時間が出ます。
+実測 (2026-12-12) は更新 14〜23 ms、描画 11〜23 ms/コアで、多くのカットで 30〜39 fps、
+木や岩がメッシュで描かれるほど近いカットやキューブが画面を覆うカットで 21〜28 fps です。
 
 RP2350 版 (Waveshare RP2350-Touch-LCD-2)
 ================================================================================

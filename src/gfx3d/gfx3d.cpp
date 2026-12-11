@@ -477,11 +477,15 @@ static_assert(RecLayoutCheck<false, false, false>::ok &&
 #pragma GCC diagnostic pop
 #endif
 
-// Records are addressed by a 4-byte-unit offset from the start of the region,
-// which is what limits the triangle buffer to 256 KB.
+// Records are addressed by a 16-bit offset from the start of the region in
+// units of 4, 8 or 16 bytes (Graphics3D::recShift_, chosen by init() from the
+// size of the region), so the triangle buffer holds up to 256 KB, 512 KB or
+// 1 MB; a region of 256 KB or less keeps the 4-byte unit, where no record
+// needs padding.
 static constexpr size_t REC_ALIGN = alignof(TriHead) > 4 ? alignof(TriHead) : 4;
-static constexpr size_t REC_UNIT = 4;
-static constexpr size_t REC_REGION_MAX = 0xFFFFu * REC_UNIT;
+static constexpr unsigned REC_SHIFT_MIN = 2, REC_SHIFT_MAX = 4;
+static constexpr size_t REC_REGION_MAX = (size_t)0xFFFFu << REC_SHIFT_MAX;
+static_assert(REC_ALIGN <= ((size_t)1 << REC_SHIFT_MIN), "record alignment");
 
 // Size of each record layout, indexed by recIndex()
 static constexpr size_t TRI_REC_SIZE[8] = {
@@ -845,6 +849,20 @@ static inline TexFmt texFmtOf(const Texture *tex) {
 }
 
 // True for a texture format with per-texel alpha (none, without texturing)
+// The texture format whose texels are a target format's pixels, if any
+static constexpr TexFmt texFmtOf(PixelFormat f) {
+#if SHAPOGFX3D_TEXTURE
+#if SHAPOGFX_FORMAT_RGB565_SWAPPED
+  if (f == PixelFormat::RGB565_SWAPPED) return TexFmt::RGB565_SWAPPED;
+#endif
+#if SHAPOGFX_FORMAT_RGB565
+  if (f == PixelFormat::RGB565) return TexFmt::RGB565;
+#endif
+#endif
+  (void)f;
+  return TexFmt::NONE;
+}
+
 static constexpr bool texFmtHasAlpha(TexFmt f) {
 #if SHAPOGFX3D_TEXTURE
   return f == TexFmt::ARGB4444;
@@ -941,7 +959,11 @@ void Graphics3D::init(const Config &cfg) {
   // start and records down from its end
   size_t region = avail();
   if (region > REC_REGION_MAX) region = REC_REGION_MAX;
-  region &= ~(size_t)(REC_ALIGN - 1);
+  // The smallest unit whose 16-bit offset reaches the whole region
+  unsigned shift = REC_SHIFT_MIN;
+  while (region > ((size_t)0xFFFFu << shift)) shift++;
+  recShift_ = (uint8_t)shift;
+  region &= ~((size_t)(1u << shift) - 1);
   recBase_ = (uint8_t *)p;
   entries_ = (TriEntry *)p;
   entryBytes_ = (int)sizeof(TriEntry) + nctx * (int)sizeof(uint16_t);
@@ -1012,12 +1034,14 @@ uint8_t Graphics3D::layerByte() {
 // of every render context, which beginRender() places there.
 uint8_t *Graphics3D::allocRecord(size_t size) {
   if (!recBase_ || triCount_ >= (int)NONE) return nullptr;
+  const size_t unit = (size_t)1 << recShift_;
+  size = (size + unit - 1) & ~(unit - 1);
   uint8_t *rec = recTop_ - size;
   if (rec < recBase_ + (size_t)(triCount_ + 1) * (size_t)entryBytes_) {
     return nullptr;
   }
   recTop_ = rec;
-  entries_[triCount_] = (TriEntry)((size_t)(rec - recBase_) / REC_UNIT);
+  entries_[triCount_] = (TriEntry)((size_t)(rec - recBase_) >> recShift_);
   return rec;
 }
 
@@ -2905,8 +2929,9 @@ void Graphics3D::putCube(const vec3f &center, const vec3f &size, int divs) {
 // Rendering
 
 // Header of the record an entry points to
-static inline const TriHead *recOf(const uint8_t *base, TriEntry e) {
-  return (const TriHead *)(base + (size_t)e * REC_UNIT);
+static inline const TriHead *recOf(const uint8_t *base, unsigned shift,
+                                   TriEntry e) {
+  return (const TriHead *)(base + ((size_t)e << shift));
 }
 
 // Sort n entries by the sort keys of their records, ascending, keeping the
@@ -2916,10 +2941,10 @@ static inline const TriHead *recOf(const uint8_t *base, TriEntry e) {
 // which leaves a copy back instead. Two to four sequential passes over the
 // entries, against the n log n key fetches of a comparison sort.
 static void sortEntries(TriEntry *e, int n, TriEntry *tmp, uint16_t *count,
-                        const uint8_t *base) {
+                        const uint8_t *base, unsigned shift) {
   if (n < 2) return;
-  auto key = [base](TriEntry a) -> uint32_t {
-    return (uint16_t)((uint16_t)recOf(base, a)->sortKey ^ 0x8000u);
+  auto key = [base, shift](TriEntry a) -> uint32_t {
+    return (uint16_t)((uint16_t)recOf(base, shift, a)->sortKey ^ 0x8000u);
   };
   // Pass 1: the low byte, and the range of the high byte
   std::memset(count, 0, 256 * sizeof(uint16_t));
@@ -2979,7 +3004,7 @@ void Graphics3D::beginRender() {
     if (layers_[i].id & LayerId::NO_DEPTH) continue;  // kept in the order added
     const int first = layers_[i].first;
     const int last = (i + 1 < layerCount_) ? layers_[i + 1].first : triCount_;
-    sortEntries(entries_ + first, last - first, link, count, base);
+    sortEntries(entries_ + first, last - first, link, count, base, recShift_);
   }
 }
 
@@ -3416,6 +3441,15 @@ struct SoftTex {
     v += dv;
     return texel;
   }
+  // The current 16-bit texel as stored (no conversion), then advance
+  inline uint16_t fetchRawNext() {
+    const uint8_t *row =
+        tp + (size_t)((uint32_t)(v >> FIX_SHIFT) & vMask) * tstride;
+    const uint16_t texel = ((const uint16_t *)row)[(uint32_t)(u >> FIX_SHIFT) & uMask];
+    u += du;
+    v += dv;
+    return texel;
+  }
 };
 
 // Output format: pixel cursor, packing from 5/6/5 components, blending
@@ -3817,6 +3851,21 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
     const int32_t u0 = 0, v0 = 0, du0 = 0, dv0 = 0;  // set per sub-span
 #else
     const int32_t u0 = st.u, v0 = st.v, du0 = st.du, dv0 = st.dv;
+    // An opaque span of a texture in the target's own format under a white
+    // flat color (unlit, white vertices) is the texels themselves: copied
+    // without the unpacking and the color multiply of the general loop
+    if constexpr (B == BlendMode::NONE && FLAT && !texFmtHasAlpha(T) &&
+                  texFmtOf(OUT) == T) {
+      if (col.r8() == 255 && col.g8() == 255 && col.b8() == 255) {
+        SoftTex<T> tx;
+        tx.init(tex, st.log2w, st.log2h, u0, v0, du0, dv0);
+        uint16_t *out = (uint16_t *)line + x;
+        for (int i = 0; i < n; i++) {
+          out[i] = tx.fetchRawNext();
+        }
+        return;
+      }
+    }
 #endif
 #if SHAPOGFX3D_RP2_INTERP
     if constexpr (T == TexFmt::RGB565_SWAPPED || T == TexFmt::RGB565 ||
@@ -4112,6 +4161,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   uint16_t *const link = rc.link;
   uint16_t *const bucketHead = rc.bucketHead, *const bucketTail = rc.bucketTail;
   const uint8_t *const base = recBase_;
+  const unsigned shift = recShift_;
 
   arch::RenderState archState;  // e.g. the RP2 interpolator the caller uses
   archState.begin();
@@ -4120,7 +4170,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   // intersecting at that line (linked by entry position, i.e. by depth)
   for (int i = y0; i < y1; i++) bucketHead[i] = bucketTail[i] = NONE;
   for (int p = 0; p < triCount_; p++) {
-    const TriHead &t = *recOf(base, ent[p]);
+    const TriHead &t = *recOf(base, shift, ent[p]);
     if (t.yMax < y0 || t.yMin >= y1) continue;
     int line = std::max((int)t.yMin, y0);
     link[p] = NONE;
@@ -4144,7 +4194,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     uint16_t *pp = &active;
     while (*pp != NONE) {
       const uint16_t p = *pp;
-      const TriHead &t = *recOf(base, ent[p]);
+      const TriHead &t = *recOf(base, shift, ent[p]);
       if (yi > t.yMax) {
         *pp = link[p];  // passed: remove from the active list
         continue;
@@ -4202,7 +4252,9 @@ size_t Graphics3D::primitiveBytes(bool depth, bool smooth,
 #if !SHAPOGFX3D_TEXTURE
   textured = false;
 #endif
-  return TRI_REC_SIZE[recIndex(depth, smooth, textured)] + (size_t)entryBytes_;
+  const size_t unit = (size_t)1 << recShift_;
+  const size_t rec = TRI_REC_SIZE[recIndex(depth, smooth, textured)];
+  return ((rec + unit - 1) & ~(unit - 1)) + (size_t)entryBytes_;
 }
 
 Stats Graphics3D::getStats() const {

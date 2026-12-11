@@ -1749,6 +1749,15 @@ per-texel alpha `a4` (0..15); the triangle becomes translucent, and a material w
 `BlendMode::NONE` is rasterized as `ALPHA` with `opacity = a4 / 15`, while `ALPHA`
 and `ADD` multiply their opacity by `a4 / 15`. Texel alpha 0 skips the pixel.
 
+An opaque flat span (`BlendMode::NONE`, equal vertex colors) whose color is white
+and whose texture has the target's own format (RGB565_SWAPPED into an RGB565_SWAPPED
+buffer, RGB565 into RGB565) is the texels themselves: the rasterizer copies them
+(`SoftTex::fetchRawNext()`) without the unpacking and the color multiply of the
+general loop. An unlit textured ground with white vertices takes this path (the
+terrain of grassland3d, whose cloud shadow is folded into the material's diffuse
+color only where it darkens). It is not taken at perspective correction level 2,
+whose texture coordinates are evaluated per sub-span.
+
 ## Memory management
 
 `init()` aligns the arena to 8 bytes and carves it as follows:
@@ -1773,8 +1782,12 @@ from its start, and the buffer is full when the two meet. The entries are
 contiguous; `beginRender()` places the links of every context in the space
 between them and the records, which the entry size reserves.
 `Stats::triBytes` and `Stats::triBytesTotal` report both ends of it. Records are
-addressed by a 4-byte-unit offset, which caps the region at 256 KB; a larger arena
-leaves the excess unused. `primitiveBytes(depth, smooth, textured)` returns what one
+addressed by a 16-bit offset in units of 4, 8 or 16 bytes, the unit chosen by
+`init()` as the smallest that reaches the whole region: a region of 256 KB or
+less keeps the 4-byte unit (no record needs padding, every record size being a
+multiple of 4), up to 512 KB records are padded to 8 bytes (the 60- and 76-byte
+layouts cost 4 bytes more) and up to 1 MB to 16 bytes; a larger arena leaves
+the excess unused. `primitiveBytes(depth, smooth, textured)` returns what one
 primitive takes (its record and its entry) in the build and configuration at hand,
 for applications that size their arena from a scene budget.
 
@@ -2344,6 +2357,68 @@ served as a static site.
   optional `pointer_hover` / `pointer_leave` exports); the native build takes the
   time, the size, the zoom, the view center, a band count, antialiasing and a
   pointer position on the command line.
+- `example/wasm/grassland3d/` (scene: `example/common/grassland3d/`): a grassland
+  under a summer sky, made for the M5Stack CoreP4X (480 x 480) and the browser. The
+  world is procedural (`world.cpp`: value noise for the hills, the flower patches and
+  the cloud cover; seeded placement of the trees and rocks). The terrain
+  (`terrain.cpp`) is four rings of quads around the camera (cells of 0.5, 2, 8 and
+  32 m, each ring snapped to its grid so the mesh does not crawl; the innermost ring
+  is that fine because triangles crossing the near plane are dropped, not clipped),
+  whose heights, normals and base colors are cached per ring and rebuilt only when
+  the snapped center moves; the two inner rings are textured and unlit with white
+  vertices, so their spans take the rasterizer's copy path, and only the vertices in
+  view are recolored each frame (the outer rings every second or fourth frame). The
+  grass (`grass.cpp`) is individual blades near the camera (triangles, 11 per 1 m
+  cell, swaying in a wind evaluated once per cell) and textured tufts beyond; the
+  blade density adapts to a frame budget. Trees and rocks (`flora.cpp`) are
+  billboards from pictures of their meshes drawn at startup, and the meshes
+  themselves when near: a broadleaf tree is a trunk forking into four limbs under a
+  crown of 400 loose triangles in a lumpy ellipsoid, large and sparse at the heart
+  (covering the inside cheaply), small and dense towards the edge (where the
+  silhouette gets its detail), dark inside and underneath, light on top and at the
+  edge with some randomness, and lit by normals pointing out of the crown (two
+  shapes, built at startup); a rock is a noise-roughened icosphere. The flowers are tilted discs, each
+  leaning its own way on a stem (a line), visited by 4 m blocks skipped by the noise
+  and the view; the cards collected in a frame go out as one primitive per material.
+  The sky
+  (`sky.cpp`): the gradient is written per row by `Graphics2D` (one color per row
+  from the camera's pitch and field of view) before the scene is rendered with the
+  clear disabled; the clouds are alpha-textured quads cropped to their picture; the
+  sun is a glow with a lens flare whose strength follows the cloud cover in its
+  direction, and a smaller flare appears at the sun's image in each cube face turned
+  towards the camera: a face is a plane mirror, so the image is where the sun's
+  direction mirrored in the face, cast from the eye, meets the face's plane; the
+  flare is there while the image lies within the face and gone as soon as it leaves
+  it (the native build reports the frames that have one). The
+  butterflies (`butterflies.cpp`) are flapping white quads shedding additive 1-pixel
+  points (each wing a six-cornered fan). The cubes (`cubes.cpp`) are eight mirror
+  cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
+  rolls a quarter turn: at startup the scene renders a cube map of the world around
+  them (128 x 128 faces, hazier than the view and blurred a little, as a brushed
+  surface reflects; a sky dome stands in for the per-row sky there, the two fine
+  terrain rings are left out, and a disc of hazed ground far below the mesh carries
+  the ground to the horizon, since from 200 m up the mesh's edge is well under it and
+  the haze there, the color of the low sky, made the mesh a band of ground inside the
+  sky of the reflections) and folds it into
+  the 128 x 128 sphere map that `ENV_MAP` samples, re-projected into view space
+  every other row per frame. The renderer interpolates the map's coordinates
+  linearly between vertices, which a face filling the screen cannot hide (the horizon
+  is a curve in the map, so a straight run of coordinates across a face can pass from
+  sky through ground to sky): the faces turned towards the camera are put as grids of
+  up to 6 x 6 quads, finer the nearer the cube, and the faces turned away are not put
+  at all. The lens flare of the sun is withheld while a cube hides it. The director
+  (`director.cpp`) cuts every 20 seconds to a new shot (the cubes, a tree, a rock,
+  flowers, butterflies or the landscape, framed off center and panning, dollying,
+  zooming, tilting, orbiting or rising, with a lens of 36 to 55 degrees), fading to
+  white and back; a tap or a click fades out at once while the move goes on, so the
+  camera never jumps. The frame rate is drawn faintly in the top right corner.
+  `Demo::drawBand()` draws any band of rows, so two cores can share a frame, and
+  `stageUs()` reports the time of each stage of the update for the device's log. The
+  browser page takes `?screen=WxH` (default 480 x 320); the native build takes the
+  time, the size, a frame count, the interval between frames (one file per frame,
+  each preceded by a warm-up frame one second earlier so that a frame is not caught
+  in a cut's fade) and a directory to write the cubes' environment maps into (the six
+  faces of the cube map and the sphere map of the last frame, as PPM files).
 - `example/m5cores3/demorig/`, `example/m5tab5/demorig/`: demorig on M5Stack
   CoreS3 (320 x 240, touch) and Tab5 (a 640 x 360 frame scaled twice by the PPA,
   touch), ESP-IDF 5.5 projects sharing the components of
@@ -2357,6 +2432,22 @@ served as a static site.
   (`rgb_chan_sep.hpp`): the parts come from flash through the cache, and the
   padding of the atlas rows would cost a third more cache lines per frame
   (rgb_chan: 5133 lines of 64 bytes against 3464).
+- `example/m5corep4x/grassland3d/`: grassland3d on the M5Stack CoreP4X (ESP32-P4 at
+  400 MHz, 480 x 480 MIPI-DSI panel, touch), an ESP-IDF 5.5 project with M5GFX and
+  M5Unified 0.3.1 and the components `grassland3d` (the scene) and `m5grassland3d`
+  (the M5Unified front end, with the Tab5's PPA output generalized to rotation 0 and
+  a frame centered in the panel) of `example/m5common/`. A frame is drawn in strips
+  of 40 rows split between the two cores (one render context each) into two buffers
+  in internal RAM; a strip is pushed into the DSI framebuffer by the PPA while the
+  next one is drawn. The demo's pool and arena are in PSRAM (through the 256 KB L2
+  cache they cost the same as internal RAM here), the code runs from flash (QIO,
+  80 MHz) and PSRAM (XIP), and the blade density adapts to a budget of 1/20 s. The
+  serial console gets, every 2 seconds, the frame rate, the time per frame of the
+  update and of the drawing on each core, the triangle, blade and span counts and the
+  time of each stage of the update. Measured on 2026-12-12: the update takes 14 to
+  23 ms and the drawing 11 to 23 ms per core, 30 to 39 fps in most shots and 21 to 28
+  fps in those with trees or rocks near enough to be drawn as meshes or with the
+  cubes filling the frame.
 - `example/rp2350-touch-lcd-2/demo2d/`, `demo3d/`, `demorig/`: the three demos on the
   Waveshare RP2350-Touch-LCD-2 (RP2350A, 240 x 320 ST7789T3 on SPI used in landscape
   as 320 x 240, CST816D touch), Pico SDK projects sharing `example/rp2common/`: the

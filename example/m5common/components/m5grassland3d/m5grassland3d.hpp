@@ -1,0 +1,29 @@
+#ifndef M5GRASSLAND3D_HPP
+#define M5GRASSLAND3D_HPP
+
+// grassland3d on M5Stack devices: brings the board up with M5Unified and
+// runs the frame loop. The scene is example/common/grassland3d/; each
+// project under example/m5*/grassland3d/ only chooses the configuration.
+//
+// A frame is drawn in strips of rows. Each strip is split between the two
+// cores (core0 the upper half with render context 0, core1 the lower one
+// with context 1), and while the next strip is drawn into the other buffer
+// the previous one goes out to the panel through the PPA. The last strip of
+// a frame is left in flight across the frame boundary.
+
+namespace m5grassland3d {
+
+struct Config {
+  const char *name;      // for the serial log
+  int rotation;          // of M5.Display: 0 or 2 (the PPA output turns the frame)
+  int stripH;            // frame rows per strip
+  bool touchRotate180;   // the touch panel reports coordinates turned by 180 degrees
+  float frameBudget;     // seconds per frame the grass detail adapts to (0: none)
+};
+
+// Never returns
+void run(const Config &cfg);
+
+}  // namespace m5grassland3d
+
+#endif

@@ -928,8 +928,64 @@ static void testSmoothFanRim() {
 }
 #endif
 
+// A triangle buffer beyond 256 KB: the record offsets switch to a wider unit,
+// so a scene whose records fill more than 256 KB is stored (no drops) and the
+// primitive stored last, at the lowest address, still draws where it should.
+// 2 render contexts, so that the entry size differs from the default too.
+static void testLargeTriangleBuffer() {
+  static const g3::Material M_GREEN = {{0.1f, 0.9f, 0.1f, 1},
+                                       {0.1f, 0.9f, 0.1f, 1},
+                                       nullptr,
+                                       g3::BlendMode::NONE,
+                                        0, 0, 0, 0};
+  static uint8_t big[640 * 1024];
+  g3::Graphics3D r;
+  g3::Config cfg = g3::defaultConfig(W, H, big, sizeof(big));
+  cfg.renderContexts = 2;
+  cfg.spanCapacity = 64;
+  r.init(cfg);
+  CHECK(r.isInitialized());
+  CHECK(r.getStats().triBytesTotal > 512 * 1024);
+  const size_t per = r.primitiveBytes(true, false, false);
+  CHECK(per % 8 == 2 * 2 + 2);  // 8-byte unit records + a 6-byte entry
+
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  const float ay = (float)H / W;
+  r.setClearColor({0, 0, 0, 1});
+  r.setOrthographicProjection(-1, 1, -ay, ay, 0.1f, 10);
+  r.beginScene();
+  r.disableParallelLight();
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  // Red cubes stacked at the same place until the records pass 256 KB
+  r.setMaterial(M_RED);
+  int cubes = 0;
+  while (r.getStats().triBytes < 300 * 1024) {
+    r.putCube({-0.5f, 0, -3}, {0.4f, 0.4f, 0.4f});
+    cubes++;
+  }
+  // The green cube is stored last (lowest record address) and nearest
+  r.setMaterial(M_GREEN);
+  r.putCube({0.5f, 0, -1}, {0.4f, 0.4f, 0.4f});
+  r.endScene();
+  const g3::Stats st = r.getStats();
+  CHECK(cubes > 300);
+  CHECK_EQ(st.triDropped, 0);
+  CHECK(st.triBytes > 256 * 1024);
+
+  r.beginRender();
+  r.render(0, 0, 0, W, H / 2, s.surface(), 0, 0);
+  r.render(1, 0, H / 2, W, H - H / 2, s.surface(), 0, H / 2);
+  r.endRender();
+  g2::Graphics2D g(s.surface());
+  const g2::Color left = g.getPixel(W / 4, H / 2);
+  const g2::Color right = g.getPixel(W * 3 / 4, H / 2);
+  CHECK(g2::colorR(left) > 180 && g2::colorG(left) < 60);
+  CHECK(g2::colorG(right) > 180 && g2::colorR(right) < 60);
+}
+
 void testGfx3D() {
   genTextures();
+  testLargeTriangleBuffer();
 #if SHAPOGFX3D_LINES && SHAPOGFX3D_POINTS
   testPointsAndLines();
 #endif

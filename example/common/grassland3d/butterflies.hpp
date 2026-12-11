@@ -1,0 +1,49 @@
+#ifndef GRASSLAND3D_BUTTERFLIES_HPP
+#define GRASSLAND3D_BUTTERFLIES_HPP
+
+// White butterflies wandering near the camera, two flapping wings each (a
+// fore and a hind wing in one six-cornered fan), and
+// the glittering scales they shed: one-pixel additive points that drift down
+// and fade.
+
+#include "common.hpp"
+#include "world.hpp"
+
+namespace grassland3d {
+
+class Butterflies {
+ public:
+  static constexpr int COUNT = 12;
+  static constexpr int SPARKS_MAX = 160;
+
+  bool init(Pool &pool);
+  // Place the butterflies around a point (at a camera cut)
+  void respawn(const vec3f &around, uint32_t seed);
+  void update(const Frame &f);
+  void build(g3::Graphics3D &r, const Frame &f);
+  vec3f position(int i) const { return bf_[i].pos; }
+
+ private:
+  struct Butterfly {
+    vec3f pos;
+    float heading, speed, phase, bob;
+    float emit;  // time to the next spark
+  };
+  struct Spark {
+    vec3f pos, vel;
+    float life;  // seconds left; 0 = free
+  };
+  Butterfly bf_[COUNT];
+  Spark sparks_[SPARKS_MAX];
+  vec3f anchor_ = {0, 0, 0};
+  static constexpr int WING_VERTS = 6, WING_TRIS = 4;
+  g3::Vertex *wingVerts_ = nullptr;   // COUNT x 2 x WING_VERTS
+  uint16_t *wingIdx_ = nullptr;       // COUNT x 2 x WING_TRIS x 3
+  g3::Vertex *sparkVerts_ = nullptr;  // SPARKS_MAX
+  uint16_t *sparkIdx_ = nullptr;
+  Rng rng_{99};
+};
+
+}  // namespace grassland3d
+
+#endif

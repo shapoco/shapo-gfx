@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-KJ53WNQ22G"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-KJ53WNQ22G');
+</script>
+
+<title>ShapoGFX grassland3d</title>
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ShapoGFX">
+<meta property="og:title" content="ShapoGFX grassland3d">
+<meta property="og:description" content="A grassland under a summer sky, rendered in software by a 3D renderer for embedded systems, running in WebAssembly.">
+<meta property="og:url" content="https://shapoco.github.io/shapo-gfx/example/grassland3d/">
+<meta property="og:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<meta property="og:image:width" content="800">
+<meta property="og:image:height" content="450">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<h1>ShapoGFX grassland3d (software 3D renderer for embedded systems, running in WebAssembly)</h1>
+<canvas id="screen"></canvas>
+<div class="help">
+  A rolling grassland: blades of grass near the camera, flowers, trees, white rocks, butterflies
+  shedding glitter, a huge block of metal cubes turning slowly high up that reflects the world, and the
+  sun with its lens flare. The camera cuts to a new view every twenty seconds; tap or click to cut at once.
+  The frame rate is drawn faintly in the top right corner.
+  <code>?screen=WxH</code> in the URL sets the frame buffer size (default 480x320, e.g.
+  <a href="?screen=480x480">480x480</a> as on the M5Stack CoreP4X, <a href="?screen=320x240">320x240</a>,
+  <a href="?screen=640x360">640x360</a>).
+</div>
+<div id="status">Loading...</div>
+<div class="help">
+  <a href="../demo2d/">demo2d</a> &nbsp;|&nbsp;
+  <a href="../demo3d/">demo3d</a> &nbsp;|&nbsp;
+  <a href="../demorig/">demorig</a> &nbsp;|&nbsp;
+  <a href="https://github.com/shapoco/shapo-gfx">github.com/shapoco/shapo-gfx</a>
+</div>
+<script src="../viewer.js"></script>
+<script>
+  startDemoViewer({ wasm: 'grassland3d.wasm', prefix: 'grassland3d', screenQuery: true, pointer: true });
+</script>
+</body>
+</html>
