@@ -1,5 +1,6 @@
 # Build outputs
 build/
+build_release/
 example/wasm/*/demo2d
 example/wasm/*/demo3d
 example/wasm/*/demorig

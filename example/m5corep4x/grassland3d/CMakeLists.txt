@@ -3,6 +3,7 @@
 #   ./build.sh    # or: source $IDF_PATH/export.sh; idf.py build
 #   ./run.sh      # build and flash
 #   ./monitor.sh  # serial log (frame rate and timings every 2 seconds)
+#   ./build_release.sh  # one flash image for M5Burner / esptool in build_release/
 #
 # The scene (example/common/grassland3d/) and the M5Stack front end are
 # components under example/m5common/components/, and ShapoGFX is this
