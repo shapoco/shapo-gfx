@@ -99,6 +99,7 @@ void Grass::build(g3::Graphics3D &r, const Frame &f) {
       const float s = 0.45f + 1.4f * u * u * u;
       const float y = f.groundAt(x, z) - 0.04f * s;
       const float halfW = 1.2f * s, height = 0.4f * s * (0.85f + 0.3f * hash1(h ^ 0x5a5au));
+      if (y + height < f.waterLevel) continue;  // sunk (the water hides the rest of a wet one)
       const vec2f sw = f.sway(x, z);
       const vec3f lean = {sw.x * height * 0.9f, 0, sw.y * height * 0.9f};
       const vec3f base = {x, y, z};

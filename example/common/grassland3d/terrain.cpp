@@ -38,8 +38,8 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 }  // namespace
 
 bool Terrain::init(Pool &pool) {
-  verts_ = pool.array<g3::Vertex>((size_t)RINGS * VERTS * VERTS);
-  indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 6);
+  verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
+  indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 12);
   base_ = pool.array<colorf>((size_t)RINGS * VERTS * VERTS);
   inView_ = pool.array<float>((size_t)VERTS * VERTS);
   groundTex_ = pool.array<uint16_t>((size_t)TEX_N * TEX_N);
@@ -82,7 +82,7 @@ float Terrain::heightAt(float x, float z) const {
     if (u < 0 || v < 0 || u >= CELLS || v >= CELLS) continue;
     const int i = (int)u, j = (int)v;
     const float fu = u - i, fv = v - j;
-    const g3::Vertex *vb = verts_ + (size_t)level * VERTS * VERTS + j * VERTS + i;
+    const g3::Vertex *vb = verts_ + (size_t)level * RING_VERTS + j * VERTS + i;
     const float ha = vb[0].position.y, hb = vb[1].position.y;
     const float hc = vb[VERTS].position.y, hd = vb[VERTS + 1].position.y;
     // On the triangle the cell is drawn with (see buildRing), so that what
@@ -105,7 +105,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   const float cx = snapTo(cam.eye.x, RING_SNAP[level]);
   const float cz = snapTo(cam.eye.z, RING_SNAP[level]);
   const float x0 = cx - half, z0 = cz - half;
-  g3::Vertex *vb = verts_ + (size_t)level * VERTS * VERTS;
+  g3::Vertex *vb = verts_ + (size_t)level * RING_VERTS;
   const bool inner = level <= 1 && textured;
   const bool edgeFit = level < RINGS - 1;  // outer edge follows the coarser ring
   const float cosLimit = cam.cosHalfFovX(0.4f);
@@ -191,6 +191,49 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   }
   const int holeCells = (int)(RING_CELL[level > 0 ? level - 1 : 0] * CELLS / cell + 0.5f);
   int n = 0;
+  // A triangle of the grid, cut at the water level: whole when above it,
+  // left out when under it, otherwise clipped to the plane (the crossing
+  // points go after the grid's vertices; when they run out the triangle
+  // goes in whole and the water's plate has to sort it)
+  const float wl = f.waterLevel;
+  int nExtra = 0;
+  auto tri = [&](int a, int b, int c) {
+    const int ids[3] = {a, b, c};
+    int above = 0;
+    for (int k = 0; k < 3; k++) above += vb[ids[k]].position.y >= wl ? 1 : 0;
+    if (above == 0) return;
+    if (above == 3 || nExtra > EXTRA - 2) {
+      indices_[n++] = (uint16_t)a; indices_[n++] = (uint16_t)b; indices_[n++] = (uint16_t)c;
+      return;
+    }
+    int poly[4], np = 0;
+    for (int e = 0; e < 3; e++) {
+      const int i0 = ids[e], i1 = ids[(e + 1) % 3];
+      const g3::Vertex &v0 = vb[i0], &v1 = vb[i1];
+      const bool in0 = v0.position.y >= wl, in1 = v1.position.y >= wl;
+      if (in0) poly[np++] = i0;
+      if (in0 != in1) {
+        const float t = (wl - v0.position.y) / (v1.position.y - v0.position.y);
+        g3::Vertex &nv = vb[VERTS * VERTS + nExtra];
+        nv.position = g3::lerp(v0.position, v1.position, t);
+        nv.position.y = wl;
+        nv.normal = g3::lerp(v0.normal, v1.normal, t);
+        nv.uv = {lerpf(v0.uv.x, v1.uv.x, t), lerpf(v0.uv.y, v1.uv.y, t)};
+        const int ti = (int)(t * 256.0f);
+        const uint32_t c0 = v0.color, c1 = v1.color;
+        const uint32_t rr = (((c0 >> 16) & 255) * (256 - ti) + ((c1 >> 16) & 255) * ti) >> 8;
+        const uint32_t gg = (((c0 >> 8) & 255) * (256 - ti) + ((c1 >> 8) & 255) * ti) >> 8;
+        const uint32_t bb = ((c0 & 255) * (256 - ti) + (c1 & 255) * ti) >> 8;
+        nv.color = 0xFF000000u | (rr << 16) | (gg << 8) | bb;
+        poly[np++] = VERTS * VERTS + nExtra;
+        nExtra++;
+      }
+    }
+    indices_[n++] = (uint16_t)poly[0]; indices_[n++] = (uint16_t)poly[1]; indices_[n++] = (uint16_t)poly[2];
+    if (np == 4) {
+      indices_[n++] = (uint16_t)poly[0]; indices_[n++] = (uint16_t)poly[2]; indices_[n++] = (uint16_t)poly[3];
+    }
+  };
   for (int j = 0; j < CELLS; j++) {
     for (int i = 0; i < CELLS; i++) {
       if (level > 0 && i >= hole0 && i < hole0 + holeCells && j >= hole1 &&
@@ -206,17 +249,17 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
       }
       // Front faces: seen from above (+Y)
       if ((i + j) & 1) {
-        indices_[n++] = a; indices_[n++] = c; indices_[n++] = b;
-        indices_[n++] = b; indices_[n++] = c; indices_[n++] = d;
+        tri(a, c, b);
+        tri(b, c, d);
       } else {
-        indices_[n++] = a; indices_[n++] = c; indices_[n++] = d;
-        indices_[n++] = a; indices_[n++] = d; indices_[n++] = b;
+        tri(a, c, d);
+        tri(a, d, b);
       }
     }
   }
   if (n == 0) return;
 
-  g3::VertexBuffer vbuf = {(uint16_t)(VERTS * VERTS), vb};
+  g3::VertexBuffer vbuf = {(uint16_t)(VERTS * VERTS + nExtra), vb};
   g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vbuf, indices_,
                         inner ? &matTex_ : &MAT_GROUND_FLAT};
   r.disableParallelLight();

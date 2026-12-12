@@ -387,6 +387,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     const float big = std::fmax(k.size.x, std::fmax(k.size.y, k.size.z));
     if (dist > 4.0f * big && !cam.inHorizontalFov(k.pos, cosLimit)) continue;
     k.pos.y = f.groundAt(k.pos.x, k.pos.z) - k.size.y * 0.35f;
+    if (k.pos.y + k.size.y * 1.3f < f.waterLevel) continue;  // sunk
     if (near3d && dist < ROCK_3D_DIST * big) {
       putRock(r, k);
     } else if (nc < CARDS_MAX && dist < 260.0f) {
@@ -446,6 +447,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
           const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
           const float s = 0.09f + 0.05f * hash1(h ^ 0x999u);
           const float ground = f.groundAt(x, z);
+          if (ground < f.waterLevel + 0.25f) continue;  // no flowers in the water
           const float height = 0.16f + 0.14f * hash1(h ^ 0x4321u);
           // The wind bends the stem: the head moves, the foot stays
           const vec2f sw = f.sway(x, z);

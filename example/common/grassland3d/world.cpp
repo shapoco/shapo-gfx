@@ -2,6 +2,8 @@
 
 namespace grassland3d {
 
+float World::waterLevel_ = -1e9f;
+
 float World::heightAt(float x, float z) {
   return 14.0f * fbm(x / 210.0f, z / 210.0f, 2, 11) +
          4.4f * fbm(x / 62.0f + 3.1f, z / 62.0f, 2, 23) +
@@ -42,7 +44,22 @@ bool World::lineClear(const vec3f &a, const vec3f &b, float step) {
 }
 
 void World::init() {
-  // Trees: a jittered 48 m grid, kept where a noise mask says woods
+  // The water level, from the range of heights over the fields the camera
+  // roams (sampled every 6 m)
+  {
+    float lo = 1e9f, hi = -1e9f;
+    const float reach = WORLD_HALF;
+    for (float z = -reach; z <= reach; z += 6.0f) {
+      for (float x = -reach; x <= reach; x += 6.0f) {
+        const float h = heightAt(x, z);
+        lo = std::fmin(lo, h);
+        hi = std::fmax(hi, h);
+      }
+    }
+    waterLevel_ = lo + 0.2f * (hi - lo);
+  }
+  // Trees: a jittered 48 m grid, kept where a noise mask says woods, never
+  // in the water
   treeCount_ = 0;
   const float cell = 48.0f;
   const int n = (int)(WORLD_HALF * 2 / cell);
@@ -51,8 +68,10 @@ void World::init() {
       const float px = -WORLD_HALF + (ix + 0.15f + 0.7f * hash2(ix, iz, 1)) * cell;
       const float pz = -WORLD_HALF + (iz + 0.15f + 0.7f * hash2(ix, iz, 2)) * cell;
       if (hash2(ix, iz, 3) > 0.62f) continue;
+      const float h = heightAt(px, pz);
+      if (h < waterLevel_ + 1.0f) continue;
       Tree &t = trees_[treeCount_++];
-      t.pos = {px, heightAt(px, pz) - 0.1f, pz};
+      t.pos = {px, h - 0.1f, pz};
       t.scale = 0.7f + 0.8f * hash2(ix, iz, 4);
       t.kind = hash2(ix, iz, 5) < 0.5f ? 0 : 1;
     }

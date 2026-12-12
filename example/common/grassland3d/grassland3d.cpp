@@ -31,7 +31,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   offArena_ = pool_.alloc(offArenaBytes_);
   skyRows_ = pool_.array<uint16_t>((size_t)height);
   if (!offArena_ || !skyRows_) return false;
-  if (!terrain_.init(pool_) || !sky_.init(pool_) || !grass_.init(pool_) ||
+  if (!terrain_.init(pool_) || !water_.init(pool_, width, height) || !sky_.init(pool_) || !grass_.init(pool_) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !cubes_.init(pool_) ||
       !butterflies_.init(pool_)) {
     return false;
@@ -40,6 +40,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   frame_.width = width;
   frame_.height = height;
   frame_.sunDir = SUN_DIR;
+  frame_.waterLevel = World::waterLevel();
   frame_.ground = &terrain_;
   frame_.windDir = {0.8f, 0.6f};
   director_.init(world_, width, height, 20261211u);
@@ -69,6 +70,11 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool ne
   terrain_.build(r, f, near3d);
   if (!withCubes) putFarGround(r, f);
   mark(ST_TERRAIN);
+  // The lakes: in the key color the frame paints over (its row tables for
+  // the painting are made here too), plain in the cube map
+  if (withCubes) water_.update(f);
+  water_.build(r, f, withCubes);
+  mark(ST_WATER);
   flora_.build(r, f, world_, near3d);
   mark(ST_FLORA);
   if (near3d) grass_.build(r, f);
@@ -131,8 +137,8 @@ void Demo::putFarGround(g3::Graphics3D &r, const Frame &f) {
 }
 
 const char *Demo::stageName(int stage) {
-  static const char *const NAMES[STAGE_COUNT] = {"anim",  "envmap", "sky",         "terrain", "flora",
-                                                 "grass", "cubes",  "butterflies", "sort"};
+  static const char *const NAMES[STAGE_COUNT] = {"anim",  "envmap", "sky",   "terrain",     "water",
+                                                 "flora", "grass",  "cubes", "butterflies", "sort"};
   return stage >= 0 && stage < STAGE_COUNT ? NAMES[stage] : "?";
 }
 
@@ -242,6 +248,14 @@ void Demo::computeFlares() {
       addFlare(sx, sy, vis, 1.0f);
     }
   }
+  // Its image in the water
+  float ws, wsx, wsy;
+  if (water_.sunImage(f, wsx, wsy, ws) && !cubes_.occludes(f.cam.eye, {f.sunDir.x, -f.sunDir.y, f.sunDir.z})) {
+    const float margin = 30.0f;
+    if (wsx > -margin && wsy > -margin && wsx < width_ + margin && wsy < height_ + margin) {
+      addFlare(wsx, wsy, ws * (1.0f - 0.85f * f.sunCover) * 0.8f, 0.7f);
+    }
+  }
   // Its reflections in the cubes
   Cubes::Flare refl[Cubes::FLARES_MAX];
   const int n = cubes_.sunFlares(f, refl, Cubes::FLARES_MAX);
@@ -255,6 +269,8 @@ void Demo::drawBand(int ctx, g2::Graphics2D &g, int bandY) {
   const g2::Surface &dst = g.target();
   fillSky(g, bandY);
   r_.render(ctx, 0, (int16_t)bandY, (int16_t)width_, dst.height, dst, 0, 0);
+  water_.fill(dst, bandY);
+  butterflies_.drawSparks(dst, bandY);
   drawOverlay(g, bandY);
 }
 

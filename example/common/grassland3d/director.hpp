@@ -14,7 +14,7 @@ namespace grassland3d {
 
 class Director {
  public:
-  enum class Subject { CUBES, TREE, ROCK, FLOWERS, BUTTERFLIES, LANDSCAPE };
+  enum class Subject { CUBES, TREE, ROCK, FLOWERS, BUTTERFLIES, LANDSCAPE, LAKE };
   enum class Move { PAN, DOLLY, ZOOM, TILT_UP, ORBIT, RISE };
 
   static constexpr float SHOT_SECONDS = 20.0f;
@@ -29,6 +29,8 @@ class Director {
   // True in the first update() of a new shot
   bool shotStarted() const { return started_; }
   Subject subject() const { return shot_.subject; }
+  // Every shot from now on is of this subject (for looking at one thing)
+  void forceSubject(Subject s) { forced_ = s; hasForced_ = true; }
   vec3f subjectPosition() const { return shot_.target; }
   // Where the butterflies should be spawned for this shot
   vec3f interestPoint() const { return shot_.interest; }
@@ -47,11 +49,18 @@ class Director {
   bool frame(const vec3f &subjectPos, float subjectHeight, float distMin, float distMax,
              float eyeHeight, const vec3f &sunDir, bool wantSun, Shot &out, int &scoreOut,
              float fovY = 55.0f * PI / 180.0f);
-  static float groundAt(float x, float z) { return World::heightAt(x, z); }
+  // The ground, or the water where the ground is under it: what the camera
+  // and the subjects stand on
+  static float groundAt(float x, float z) {
+    return std::fmax(World::heightAt(x, z), World::waterLevel() + 0.3f);
+  }
 
   const World *world_ = nullptr;
   int width_ = 0, height_ = 0;
   Rng rng_{1};
+  Subject forced_ = Subject::LANDSCAPE;
+  bool hasForced_ = false;
+  bool onShore_ = false;  // frame(): prefer viewpoints on land (the lake shots)
   Shot shot_ = {};
   float shotStart_ = 0, shotEnd_ = 0;
   float fade_ = 1.0f;

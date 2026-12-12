@@ -136,12 +136,27 @@ int main(int argc, char **argv) {
 
   const auto t0 = std::chrono::steady_clock::now();
   grassland3d_init();
+  // GRASSLAND3D_SUBJECT=n (0 cubes, 1 tree, 2 rock, 3 flowers, 4 butterflies, 5
+  // landscape, 6 lake): every shot of that subject
+  if (const char *subj = std::getenv("GRASSLAND3D_SUBJECT")) demo.forceSubject(std::atoi(subj));
   const auto t1 = std::chrono::steady_clock::now();
   if (!ready) {
     std::fprintf(stderr, "init failed\n");
     return 1;
   }
   demo.setClock(clockUs);
+  {
+    // The lakes: the water level and the share of the camera's range under it
+    int under = 0, total = 0;
+    for (float z = -grassland3d::WORLD_HALF; z <= grassland3d::WORLD_HALF; z += 4.0f) {
+      for (float x = -grassland3d::WORLD_HALF; x <= grassland3d::WORLD_HALF; x += 4.0f) {
+        total++;
+        if (grassland3d::World::heightAt(x, z) < grassland3d::World::waterLevel()) under++;
+      }
+    }
+    std::printf("water level %.2f m, %.1f%% of the fields under it\n",
+                (double)grassland3d::World::waterLevel(), 100.0 * under / total);
+  }
   std::printf("init %.1f ms, pool %zu / %zu bytes\n",
               std::chrono::duration<double, std::milli>(t1 - t0).count(), demo.poolUsed(),
               sizeof(pool));

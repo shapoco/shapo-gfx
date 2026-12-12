@@ -75,7 +75,7 @@ trees or rocks near enough to be drawn as meshes or with the cubes filling the
 frame. The log prints, every 2 seconds,
 the frame rate, the time per frame (update, each core's drawing, the waits), the
 triangle, tuft and span counts and the time of each stage of the update (animation,
-environment map, sky, terrain, flora, grass, cubes, butterflies, sort). Per-span
+environment map, sky, terrain, water, flora, grass, cubes, butterflies, sort). Per-span
 overhead dominates the drawing: the grass tufts, the flowers (a few hundred small
 cards, triangles and points) and the cloud and sky quads cost more than the textured terrain, whose spans take the
 rasterizer's copy path (white unlit vertices, texture in the target's format). Of

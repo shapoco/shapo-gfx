@@ -89,6 +89,8 @@ bool Director::frame(const vec3f &subjectPos, float subjectHeight, float distMin
     pitch += sideY * fovY / 6.0f;
     int score = 0;
     if (world_->lineClear(eye, mid, 3.0f)) score += 4; else score -= 6;
+    // A lake is best seen from its shore, the water in front of the camera
+    if (onShore_) score += World::heightAt(eye.x, eye.z) > World::waterLevel() + 0.2f ? 5 : -2;
     // A ground subject wants a level camera; the horizon stays in frame
     if (pitch > -14 * DEG && pitch < 16 * DEG) score += 2;
     if (pitch < -25 * DEG) score -= 3;
@@ -119,13 +121,15 @@ void Director::nextShot(float t, const vec3f &sunDir) {
   shotIndex_++;
   Shot sh = {};
   const float roll = rng_.uniform();
-  sh.subject = roll < 0.32f   ? Subject::CUBES
-               : roll < 0.52f ? Subject::TREE
-               : roll < 0.67f ? Subject::ROCK
-               : roll < 0.78f ? Subject::FLOWERS
-               : roll < 0.88f ? Subject::BUTTERFLIES
-                              : Subject::LANDSCAPE;
+  sh.subject = roll < 0.28f   ? Subject::CUBES
+               : roll < 0.46f ? Subject::TREE
+               : roll < 0.59f ? Subject::ROCK
+               : roll < 0.69f ? Subject::FLOWERS
+               : roll < 0.78f ? Subject::BUTTERFLIES
+               : roll < 0.88f ? Subject::LANDSCAPE
+                              : Subject::LAKE;
   if (shotIndex_ == 0) sh.subject = Subject::LANDSCAPE;  // open on the fields
+  if (hasForced_) sh.subject = forced_;
   float eyeHeight = rng_.uniform() < 0.2f ? 0.55f : rng_.range(1.25f, 1.8f);
   const bool wantSun = rng_.uniform() < 0.3f;
   int score = 0;
@@ -157,6 +161,7 @@ void Director::nextShot(float t, const vec3f &sunDir) {
         const float x = rng_.range(-WORLD_HALF + 30, WORLD_HALF - 30);
         const float z = rng_.range(-WORLD_HALF + 30, WORLD_HALF - 30);
         const float d = World::flowerDensity(x, z);
+        if (World::heightAt(x, z) < World::waterLevel() + 0.5f) continue;  // no flowers in the lakes
         if (d > bestD) {
           bestD = d;
           best = {x, groundAt(x, z), z};
@@ -164,6 +169,31 @@ void Director::nextShot(float t, const vec3f &sunDir) {
       }
       eyeHeight = rng_.uniform() < 0.5f ? 0.5f : 1.0f;
       frame(best, 0.3f, 2.0f, 6.0f, eyeHeight, sunDir, wantSun, sh, score);
+      break;
+    }
+    case Subject::LAKE: {
+      // A point on a lake, seen from near its shore: the camera is kept
+      // above the water, so a spot over it is a view from the water
+      vec3f spot = {0, 0, 0};
+      bool found = false;
+      for (int i = 0; i < 400 && !found; i++) {
+        const float x = rng_.range(-WORLD_HALF + 20, WORLD_HALF - 20);
+        const float z = rng_.range(-WORLD_HALF + 20, WORLD_HALF - 20);
+        if (World::heightAt(x, z) < World::waterLevel() - 0.5f) {
+          spot = {x, World::waterLevel(), z};
+          found = true;
+        }
+      }
+      if (!found) {
+        sh.subject = Subject::LANDSCAPE;
+        const float x = rng_.range(-WORLD_HALF + 40, WORLD_HALF - 40);
+        const float z = rng_.range(-WORLD_HALF + 40, WORLD_HALF - 40);
+        spot = {x, groundAt(x, z), z};
+      }
+      onShore_ = found;
+      frame(spot, 0.5f, 6.0f, 40.0f, eyeHeight, sunDir, wantSun, sh, score);
+      onShore_ = false;
+      sh.pitch0 = sh.pitch1 = rng_.range(-9 * DEG, 2 * DEG);
       break;
     }
     case Subject::BUTTERFLIES:

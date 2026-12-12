@@ -5,8 +5,6 @@ namespace grassland3d {
 namespace {
 const g3::Material MAT_WING = {{0.97f, 0.97f, 1.0f, 1}, {0.97f, 0.97f, 1.0f, 1}, nullptr,
                                g3::BlendMode::NONE, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED};
-const g3::Material MAT_SPARK = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::ADD, 0, 0, 0,
-                                g3::MaterialFlags::VERTEX_COLOR};
 constexpr float WING = 0.11f;  // half span
 constexpr float ROAM = 18.0f;  // from the anchor
 }  // namespace
@@ -14,13 +12,8 @@ constexpr float ROAM = 18.0f;  // from the anchor
 bool Butterflies::init(Pool &pool) {
   wingVerts_ = pool.array<g3::Vertex>((size_t)COUNT * 2 * WING_VERTS);
   wingIdx_ = pool.array<uint16_t>((size_t)COUNT * 2 * WING_TRIS * 3);
-  sparkVerts_ = pool.array<g3::Vertex>(SPARKS_MAX);
-  sparkIdx_ = pool.array<uint16_t>(SPARKS_MAX);
-  if (!wingVerts_ || !wingIdx_ || !sparkVerts_ || !sparkIdx_) return false;
-  for (int i = 0; i < SPARKS_MAX; i++) {
-    sparkIdx_[i] = (uint16_t)i;
-    sparks_[i].life = 0;
-  }
+  if (!wingVerts_ || !wingIdx_) return false;
+  for (int i = 0; i < SPARKS_MAX; i++) sparks_[i].life = 0;
   respawn({0, 0, 0}, 1);
   return true;
 }
@@ -32,7 +25,7 @@ void Butterflies::respawn(const vec3f &around, uint32_t seed) {
     Butterfly &b = bf_[i];
     const float a = rng_.range(0, 2 * PI), d = rng_.range(2.0f, 14.0f);
     b.pos = {around.x + std::sin(a) * d, 0, around.z - std::cos(a) * d};
-    b.pos.y = World::heightAt(b.pos.x, b.pos.z) + rng_.range(0.5f, 2.2f);
+    b.pos.y = std::fmax(World::heightAt(b.pos.x, b.pos.z), World::waterLevel()) + rng_.range(0.5f, 2.2f);
     b.heading = rng_.range(0, 2 * PI);
     b.speed = rng_.range(0.6f, 1.3f);
     b.phase = rng_.range(0, 2 * PI);
@@ -58,7 +51,7 @@ void Butterflies::update(const Frame &f) {
     }
     b.pos.x += -std::sin(b.heading) * b.speed * dt;
     b.pos.z += -std::cos(b.heading) * b.speed * dt;
-    const float ground = World::heightAt(b.pos.x, b.pos.z);
+    const float ground = std::fmax(World::heightAt(b.pos.x, b.pos.z), World::waterLevel());
     const float want = ground + 0.9f + 0.7f * std::sin(f.t * b.bob + b.phase);
     b.pos.y += (want - b.pos.y) * std::fmin(1.0f, dt * 1.5f);
     // Scales
@@ -133,22 +126,40 @@ void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
   f.applyLights(r);
   r.putPrimitive(wings);
 
-  // Scales: additive points, white to gold, fading out
+  // Scales: white to gold, fading out, projected for drawSparks (clamped
+  // to 16 bits; those off the screen are kept out)
   int n = 0;
   for (int k = 0; k < SPARKS_MAX; k++) {
     const Spark &s = sparks_[k];
     if (s.life <= 0) continue;
+    float sx, sy;
+    if (!f.cam.project(s.pos, f.width, f.height, sx, sy)) continue;
+    const int x = (int)std::floor(sx), y = (int)std::floor(sy);
+    if (x < 0 || y < 0 || x >= f.width || y >= f.height) continue;
     const float a = clampf(s.life / 0.8f, 0, 1);
     const float twinkle = 0.6f + 0.4f * std::sin(f.t * 23.0f + k);
     const colorf c = lerpc({1.0f, 0.85f, 0.4f, 1}, {1, 1, 1, 1}, a);
-    sparkVerts_[n++] = {s.pos, {0, 1, 0}, {0, 0},
-                        toColor({c.r * a * twinkle, c.g * a * twinkle, c.b * a * twinkle, 1})};
+    const float m = a * twinkle * 255.0f;
+    dots_[n++] = {(int16_t)x, (int16_t)y, (uint8_t)(c.r * m), (uint8_t)(c.g * m), (uint8_t)(c.b * m)};
   }
-  if (n > 0) {
-    g3::VertexBuffer sb = {(uint16_t)n, sparkVerts_};
-    g3::Primitive pts = {g3::PrimitiveType::POINTS, 0, (uint16_t)n, &sb, sparkIdx_, &MAT_SPARK};
-    r.setPointSize(1);
-    r.putPrimitive(pts);
+  dotCount_ = n;
+}
+
+void Butterflies::drawSparks(const g2::Surface &dst, int bandY) const {
+  const int rows = dst.height;
+  for (int i = 0; i < dotCount_; i++) {
+    const SparkDot &d = dots_[i];
+    const int y = d.y - bandY;
+    if (y < 0 || y >= rows || d.x >= dst.width) continue;
+    uint16_t *p = (uint16_t *)dst.linePtr(y) + d.x;
+    // Add in RGB565 (byte-swapped), saturating
+    const uint16_t v = (uint16_t)((*p >> 8) | (*p << 8));
+    int r = (v >> 11) + (d.r >> 3), g = ((v >> 5) & 63) + (d.g >> 2), b = (v & 31) + (d.b >> 3);
+    r = r > 31 ? 31 : r;
+    g = g > 63 ? 63 : g;
+    b = b > 31 ? 31 : b;
+    const uint16_t o = (uint16_t)((r << 11) | (g << 5) | b);
+    *p = (uint16_t)((o >> 8) | (o << 8));
   }
 }
 

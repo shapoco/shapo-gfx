@@ -3,8 +3,11 @@
 
 // White butterflies wandering near the camera, two flapping wings each (a
 // fore and a hind wing in one fan, of six corners at a distance and ten
-// near the camera), and the glittering scales they shed: one-pixel additive points that drift down
-// and fade.
+// near the camera), and the glittering scales they shed: one-pixel additive
+// points that drift down and fade. The scales are not in the 3D scene: they
+// are projected at build time and added to the rows after the render and
+// the water (an additive point on the water's key color would come out
+// purple), so they are never hidden by anything.
 
 #include "common.hpp"
 #include "world.hpp"
@@ -20,7 +23,11 @@ class Butterflies {
   // Place the butterflies around a point (at a camera cut)
   void respawn(const vec3f &around, uint32_t seed);
   void update(const Frame &f);
+  // The wings into the scene; the scales projected for drawSparks
   void build(g3::Graphics3D &r, const Frame &f);
+  // Add the scales to the rendered rows [bandY, bandY + dst.height)
+  // (RGB565_SWAPPED)
+  void drawSparks(const g2::Surface &dst, int bandY) const;
   vec3f position(int i) const { return bf_[i].pos; }
 
  private:
@@ -33,8 +40,14 @@ class Butterflies {
     vec3f pos, vel;
     float life;  // seconds left; 0 = free
   };
+  struct SparkDot {
+    int16_t x, y;
+    uint8_t r, g, b;
+  };
   Butterfly bf_[COUNT];
   Spark sparks_[SPARKS_MAX];
+  SparkDot dots_[SPARKS_MAX];  // this frame's scales on the screen
+  int dotCount_ = 0;
   vec3f anchor_ = {0, 0, 0};
   // A wing is a fan over its outline: a six-cornered one at a distance, a
   // ten-cornered one near the camera
@@ -43,8 +56,6 @@ class Butterflies {
   static constexpr float NEAR_DIST = 6.0f;
   g3::Vertex *wingVerts_ = nullptr;   // COUNT x 2 x WING_VERTS
   uint16_t *wingIdx_ = nullptr;       // COUNT x 2 x WING_TRIS x 3, built per frame
-  g3::Vertex *sparkVerts_ = nullptr;  // SPARKS_MAX
-  uint16_t *sparkIdx_ = nullptr;
   Rng rng_{99};
 };
 

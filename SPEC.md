@@ -2368,6 +2368,31 @@ served as a static site.
   the snapped center moves; the two inner rings are textured and unlit with white
   vertices, so their spans take the rasterizer's copy path, and only the vertices in
   view are recolored each frame (the outer rings every second or fourth frame). The
+  lakes (`water.cpp`): the hollows under the water level (`World::waterLevel()`, a
+  tenth of the way up the range of heights over the fields) are water. The terrain
+  mesh is cut at that plane: cells under it are left out and the triangles the
+  shore crosses are clipped to it on the CPU (the crossing points go after the
+  ring's grid vertices), so the surface's plate meets the ground along the mesh's
+  own shoreline; without the cut, the renderer would have to sort the plate against
+  ground dipping under it, which it does per overlapping span interval, and the far
+  shore would be jagged by whole spans. The surface is a plate at that height (a fan
+  of rings around the camera, the sectors behind it left out) drawn into the scene
+  in a key color (magenta), so that what stands in the water (rocks, tufts) is
+  sorted against it span by span and sinks; after the 3D render each band's rows
+  are scanned and the key pixels painted with the water: per row the sky mirrored
+  in the surface (`Sky::rowColor` at the row's elevation reflected), mixed with the
+  water's own color by a Fresnel-like share that grows as the view gets steeper, and
+  hazed by the distance to the surface, one color per row. Two waves travelling
+  over the surface in world space rock that gradient up and down: a row shows the
+  color of the row a few above or below, by the wave height at the point of the
+  surface under the row's center, so the gradient shimmers with no pattern of its
+  own (a wave fades out where its cycle spans only a few rows).
+  Nothing else is reflected; the cube map gets the plate in a plain water color.
+  Trees and flowers do not grow in the water, rocks and tufts wholly under it are
+  left out, butterflies and the camera stay above it (the director's ground is the
+  water where the ground is under it, and lake shots prefer viewpoints on the
+  shore), and the sun's image in the surface gets a lens flare when it lies on water
+  in view (`Water::sunImage`). The
   grass (`grass.cpp`) is tufts: camera-facing cards with one of three ARGB4444
   pictures of a mound of blades (drawn at startup with `Graphics2D`: tall in the
   middle, low at the sides, every foot on the bottom row in the ground's green so the
@@ -2410,7 +2435,9 @@ served as a static site.
   frames that have one). The
   butterflies (`butterflies.cpp`) are flapping white wings shedding additive 1-pixel
   points (each wing a fan over its outline: six corners at a distance, ten within
-  6 m of the camera). The cubes (`cubes.cpp`) are eight mirror
+  6 m of the camera); the points are not in the scene but projected and added to
+  the rows after the water is painted (added onto the key color they came out
+  purple), so nothing hides them. The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
   rolls a quarter turn: at startup the scene renders a cube map of the world around
   them (128 x 128 faces, hazier than the view and blurred a little, as a brushed
@@ -2437,7 +2464,9 @@ served as a static site.
   time, the size, a frame count, the interval between frames (one file per frame,
   each preceded by a warm-up frame one second earlier so that a frame is not caught
   in a cut's fade) and a directory to write the cubes' environment maps into (the six
-  faces of the cube map and the sphere map of the last frame, as PPM files).
+  faces of the cube map and the sphere map of the last frame, as PPM files); with
+  `GRASSLAND3D_SUBJECT=n` in the environment every shot is of one subject (0 cubes,
+  1 tree, 2 rock, 3 flowers, 4 butterflies, 5 landscape, 6 lake).
 - `example/m5cores3/demorig/`, `example/m5tab5/demorig/`: demorig on M5Stack
   CoreS3 (320 x 240, touch) and Tab5 (a 640 x 360 frame scaled twice by the PPA,
   touch), ESP-IDF 5.5 projects sharing the components of

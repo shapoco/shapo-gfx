@@ -38,6 +38,9 @@ class World {
   void init();
 
   static float heightAt(float x, float z);
+  // The water level: the hollows of the hills below it are lakes. Set by
+  // init(): a tenth of the way up from the lowest to the highest point.
+  static float waterLevel() { return waterLevel_; }
   static vec3f normalAt(float x, float z);
   // 0..1 density of flowers at a point
   static float flowerDensity(float x, float z);
@@ -55,6 +58,7 @@ class World {
   static bool lineClear(const vec3f &a, const vec3f &b, float step = 4.0f);
 
  private:
+  static float waterLevel_;
   Tree trees_[TREE_MAX];
   Rock rocks_[ROCK_MAX];
   int treeCount_ = 0, rockCount_ = 0;

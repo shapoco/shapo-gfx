@@ -1,8 +1,8 @@
 #ifndef GRASSLAND3D_GRASSLAND3D_HPP
 #define GRASSLAND3D_GRASSLAND3D_HPP
 
-// grassland3d: a rolling grassland under a summer sky -- tufts of grass
-// around the camera, flowers, trees, white rocks, butterflies shedding glitter, a
+// grassland3d: a rolling grassland under a summer sky, lakes in its hollows
+// -- tufts of grass around the camera, flowers, trees, white rocks, butterflies shedding glitter, a
 // block of mirror cubes floating high up reflecting the world, the sun with
 // its lens flare -- shown by a camera that cuts to a new view every twenty
 // seconds. Depends on ShapoGFX only; shared by the browser build
@@ -30,6 +30,7 @@
 #include "grass.hpp"
 #include "sky.hpp"
 #include "terrain.hpp"
+#include "water.hpp"
 #include "world.hpp"
 
 namespace grassland3d {
@@ -49,8 +50,8 @@ class Demo {
   // Advance to time t (seconds, increasing), build the scene and sort it
   void update(float t);
   // Render rows [bandY, bandY + g.target().height) with render context ctx
-  // into g's target (RGB565_SWAPPED), then draw the overlay (flare, frame
-  // rate, fade) with g. Calls with different contexts may run at the same
+  // into g's target (RGB565_SWAPPED), paint the water over its key pixels,
+  // then draw the overlay (flare, frame rate, fade) with g. Calls with different contexts may run at the same
   // time; they only read the scene.
   void drawBand(int ctx, g2::Graphics2D &g, int bandY);
   void endFrame() { r_.endRender(); }
@@ -64,14 +65,16 @@ class Demo {
   float fps() const { return fps_; }
   size_t poolUsed() const { return pool_.used(); }
   int tuftCount() const { return grass_.tuftCount(); }
+  // Every shot of one subject (Director::Subject), for looking at one thing
+  void forceSubject(int s) { director_.forceSubject((Director::Subject)s); }
   // Adaptive detail: lower when a frame takes longer than the budget
   void setFrameBudget(float seconds) { budget_ = seconds; }
 
   // Optional profiling: with a microsecond clock set, stageUs() holds the
   // time update() spent in each stage of the last frame
   typedef uint32_t (*ClockFn)();
-  enum Stage { ST_ANIM, ST_ENVMAP, ST_SKY, ST_TERRAIN, ST_FLORA, ST_GRASS, ST_CUBES, ST_BUTTERFLIES,
-               ST_SORT, STAGE_COUNT };
+  enum Stage { ST_ANIM, ST_ENVMAP, ST_SKY, ST_TERRAIN, ST_WATER, ST_FLORA, ST_GRASS, ST_CUBES,
+               ST_BUTTERFLIES, ST_SORT, STAGE_COUNT };
   void setClock(ClockFn clock) { clock_ = clock; }
   const uint32_t *stageUs() const { return stageUs_; }
   static const char *stageName(int stage);
@@ -96,6 +99,7 @@ class Demo {
   g3::Graphics3D r_;
   World world_;
   Terrain terrain_;
+  Water water_;
   Sky sky_;
   Grass grass_;
   Flora flora_;

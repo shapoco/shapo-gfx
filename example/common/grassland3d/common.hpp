@@ -255,6 +255,7 @@ struct Frame {
   const HeightField *ground = nullptr;  // set by the demo; the terrain
   float groundAt(float x, float z) const { return ground->heightAt(x, z); }
   int width = 0, height = 0;
+  float waterLevel = -1e9f;  // the lakes' surface (World::waterLevel)
   vec3f sunDir = {0, 1, 0};  // unit vector towards the sun
   float sunCover = 0;        // 0..1 cloud cover in front of the sun
   float windPhase = 0;       // advances with time, scaled by the wind speed
