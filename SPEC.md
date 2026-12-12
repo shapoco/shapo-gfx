@@ -2393,7 +2393,7 @@ served as a static site.
   color of the row a few above or below, by the wave height at the point of the
   surface under the row's center, so the gradient shimmers with no pattern of its
   own (a wave fades out where its cycle spans only a few rows).
-  Nothing else is reflected; the cube map gets the plate in a plain water color.
+  Nothing else is reflected (the cubes' environment map traces the lakes itself).
   Trees and flowers do not grow in the water, rocks and tufts wholly under it are
   left out, butterflies and the camera stay above it (the director's ground is the
   water where the ground is under it, and lake shots prefer viewpoints on the
@@ -2445,15 +2445,21 @@ served as a static site.
   the rows after the water is painted (added onto the key color they came out
   purple), so nothing hides them. The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
-  rolls a quarter turn: at startup the scene renders a cube map of the world around
-  them (128 x 128 faces, hazier than the view and blurred a little, as a brushed
-  surface reflects; a sky dome stands in for the per-row sky there, the two fine
-  terrain rings are left out, and a disc of hazed ground far below the mesh carries
-  the ground to the horizon, since from 200 m up the mesh's edge is well under it and
-  the haze there, the color of the low sky, made the mesh a band of ground inside the
-  sky of the reflections) and folds it into
-  the 128 x 128 sphere map that `ENV_MAP` samples, re-projected into view space
-  every other row per frame. The renderer interpolates the map's coordinates
+  rolls a quarter turn: at startup the world around them is traced from the block's
+  center into a 256 x 256 world-space environment map (`envmap.cpp`: a sphere map
+  whose axis points down, straight down at the center, the horizon a ring, the
+  zenith the rim, so it has no seam and stretches only the plain sky; above the
+  horizon each texel is the sky's gradient, the glow and the disc of the sun and the
+  clouds, below it the terrain marched along the ray, shaded by its slope, the
+  flowers and the cloud shadows and hazed by the distance, the lakes where the ray
+  meets the water first, and the trees' crowns and the rocks as ellipsoids blended
+  in by the share of the texel's cone they cover, so that even those smaller than a
+  texel leave their color). The cubes compute the map's coordinates of each
+  vertex's reflection vector themselves, in the world, and sample the map as a plain
+  texture: the map covers every direction, where the renderer's `ENV_MAP` (the
+  reflection's x and y in view space) folds the hemisphere away from the camera onto
+  the one towards it, which showed the ground around the sun's image in a face seen
+  from below. The renderer interpolates the map's coordinates
   linearly between vertices, which a face filling the screen cannot hide (the horizon
   is a curve in the map, so a straight run of coordinates across a face can pass from
   sky through ground to sky): the faces turned towards the camera are put as grids of
@@ -2466,16 +2472,19 @@ served as a static site.
   camera never jumps. The frame rate is drawn faintly in the top right corner.
   `Demo::drawBand()` draws any band of rows, so two cores can share a frame; given a
   second renderer arena, `Demo` keeps two frames (scene, sky rows, water row
-  colors, sparks, sphere map, overlay), so `update()` can build the next one on one
+  colors, sparks, overlay), so `update()` can build the next one on one
   core while other cores still draw the one `present()` made current, and
   `stageUs()` reports the time of each stage of the update for the device's log. The
   browser page takes `?screen=WxH` (default 480 x 320); the native build takes the
   time, the size, a frame count, the interval between frames (one file per frame,
   each preceded by a warm-up frame one second earlier so that a frame is not caught
-  in a cut's fade) and a directory to write the cubes' environment maps into (the six
-  faces of the cube map and the sphere map of the last frame, as PPM files); with
-  `GRASSLAND3D_SUBJECT=n` in the environment every shot is of one subject (0 cubes,
-  1 tree, 2 rock, 3 flowers, 4 butterflies, 5 landscape, 6 lake).
+  in a cut's fade) and a directory to write the cubes' environment map into
+  (`envmap.ppm`); with `GRASSLAND3D_SUBJECT=n` in the environment every shot is of
+  one subject (0 cubes, 1 tree, 2 rock, 3 flowers, 4 butterflies, 5 landscape, 6
+  lake), with `GRASSLAND3D_CAMERA=x,y,z,yaw,pitch` (meters, degrees) the camera is
+  held there, and with `GRASSLAND3D_TWO_ARENAS=1` the demo runs in its two-scene
+  form (a frame built while the previous one is drawn), for checking that it draws
+  the same picture.
 - `example/m5cores3/demorig/`, `example/m5tab5/demorig/`: demorig on M5Stack
   CoreS3 (320 x 240, touch) and Tab5 (a 640 x 360 frame scaled twice by the PPA,
   touch), ESP-IDF 5.5 projects sharing the components of

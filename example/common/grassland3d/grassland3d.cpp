@@ -10,7 +10,7 @@
 namespace grassland3d {
 
 namespace {
-constexpr size_t OFF_ARENA_BYTES = 192 * 1024;  // the cube map's faces see most of the terrain
+constexpr size_t OFF_ARENA_BYTES = 192 * 1024;  // the off-screen renderer of the flora's impostors
 constexpr int SPAN_CAPACITY = 1024;
 // The sun: afternoon, south-west, 34 degrees up
 const vec3f SUN_DIR = g3::normalize({-0.62f, 0.56f, -0.55f});
@@ -49,8 +49,8 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   frame_ = Frame();
   if (!terrain_.init(pool_, frame_.shadowColor) || !water_.init(pool_, width, height) ||
       !sky_.init(pool_) || !grass_.init(pool_) ||
-      !flora_.init(pool_, offArena_, offArenaBytes_) || !cubes_.init(pool_) ||
-      !butterflies_.init(pool_)) {
+      !flora_.init(pool_, offArena_, offArenaBytes_) || !envMap_.init(pool_) ||
+      !cubes_.init(pool_, &envMap_.texture()) || !butterflies_.init(pool_)) {
     return false;
   }
   frame_.width = width;
@@ -61,14 +61,9 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   frame_.windDir = {0.8f, 0.6f};
   director_.init(world_, width, height, 20261211u);
 
-  // The environment of the cubes: the world seen from their center
-  Frame env = frame_;
-  env.windPhase = 0;
-  // Hazier than the view, so that the edge of the terrain mesh (about 300 m
-  // from the block) melts into the haze under the horizon
-  env.hazeDistance = 200.0f;
-  cubes_.renderCubeMap(offArena_, offArenaBytes_, env,
-                       [this](g3::Graphics3D &r, const Frame &f) { buildWorld(r, f, false, false, 0); });
+  // The environment of the cubes: the world seen from their center, with
+  // the clouds and their shadows where they are at the start
+  envMap_.render(frame_, world_, sky_, CUBES_CENTER);
   return true;
 }
 
@@ -220,84 +215,31 @@ void Demo::updateControl(float t, float dt) {
   butterflies_.setAnchor({ahead.x, groundUnder(ahead.x, ahead.z), ahead.z});
 }
 
-void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool near3d, int slot) {
-  // The frame paints the sky under the render (fillSky); the cube map, drawn
-  // once, takes the dome
-  sky_.build(r, f, !withCubes);
+void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
+  // The frame paints the sky under the render (fillSky): no dome
+  sky_.build(r, f, false);
   mark(ST_SKY);
   r.beginLayer();
-  terrain_.build(r, f, near3d);
-  if (!withCubes) putFarGround(r, f);
+  terrain_.build(r, f, true);
   mark(ST_TERRAIN);
   // The lakes: in the key color the frame paints over (its row tables for
-  // the painting are made here too), plain in the cube map
-  if (withCubes) water_.update(f, slot);
-  water_.build(r, f, withCubes);
+  // the painting are made here too)
+  water_.update(f, slot);
+  water_.build(r, f, true);
   mark(ST_WATER);
-  flora_.build(r, f, world_, near3d);
+  flora_.build(r, f, world_, true);
   mark(ST_FLORA);
-  if (near3d) grass_.build(r, f);
+  grass_.build(r, f);
   mark(ST_GRASS);
-  if (withCubes) {
-    cubes_.build(r, f, slot);
-    mark(ST_CUBES);
-    butterflies_.build(r, f, slot);
-    mark(ST_BUTTERFLIES);
-  }
-}
-
-// The ground beyond the terrain mesh, for the cube map: seen from 200 m up,
-// the mesh (which reaches 256 m from its center) ends well under the
-// horizon, and without this the reflections showed the haze there, the same
-// color as the low sky, with the mesh as a band of ground inside it. A disc
-// far below the terrain, its vertices hazed by their distance, from the
-// green of the grass at the center to the haze color at its far rim. The
-// innermost ring starts inside the mesh: triangles crossing the near plane
-// are dropped, and on the side faces those are the ones at the center, under
-// the camera, so the rings must meet the mesh on their own.
-void Demo::putFarGround(g3::Graphics3D &r, const Frame &f) {
-  constexpr int SEG = 24;
-  constexpr int RINGS = 3;
-  constexpr float RADII[RINGS] = {230.0f, 700.0f, 6000.0f};
-  static const g3::Material MAT = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
-                                   g3::MaterialFlags::VERTEX_COLOR};
-  const colorf grass = {0.30f, 0.62f, 0.16f, 1};
-  const vec3f c = {f.cam.eye.x, -30.0f, f.cam.eye.z};
-  g3::Vertex v[1 + RINGS * SEG];
-  uint16_t idx[SEG * 3 + (RINGS - 1) * SEG * 6];
-  v[0] = {c, {0, 1, 0}, {0, 0}, toColor(f.shade(grass, {0, 1, 0}, 0))};
-  for (int ring = 0; ring < RINGS; ring++) {
-    const g2::Color col = toColor(f.shade(grass, {0, 1, 0}, RADII[ring]));
-    for (int s = 0; s < SEG; s++) {
-      const float a = s * (2 * PI / SEG);
-      v[1 + ring * SEG + s] = {c + vec3f{std::sin(a) * RADII[ring], 0, std::cos(a) * RADII[ring]},
-                               {0, 1, 0}, {0, 0}, col};
-    }
-  }
-  int n = 0;
-  for (int s = 0; s < SEG; s++) {
-    // Front faces are counter-clockwise seen from above (+Y), where the
-    // segments run clockwise (from +Z towards +X): center, this segment,
-    // then the next
-    const uint16_t a = (uint16_t)(1 + s), b = (uint16_t)(1 + (s + 1) % SEG);
-    idx[n++] = 0; idx[n++] = a; idx[n++] = b;
-    for (int ring = 0; ring < RINGS - 1; ring++) {
-      const uint16_t ia = (uint16_t)(a + ring * SEG), ib = (uint16_t)(b + ring * SEG);
-      const uint16_t oa = (uint16_t)(ia + SEG), ob = (uint16_t)(ib + SEG);
-      idx[n++] = ia; idx[n++] = oa; idx[n++] = ib;
-      idx[n++] = ib; idx[n++] = oa; idx[n++] = ob;
-    }
-  }
-  r.disableParallelLight();
-  r.disableEnvironmentLight();
-  const g3::VertexBuffer vb = {(uint16_t)(1 + RINGS * SEG), v};
-  const g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vb, idx, &MAT};
-  r.putPrimitive(prim);
+  cubes_.build(r, f);
+  mark(ST_CUBES);
+  butterflies_.build(r, f, slot);
+  mark(ST_BUTTERFLIES);
 }
 
 const char *Demo::stageName(int stage) {
-  static const char *const NAMES[STAGE_COUNT] = {"anim",  "envmap", "sky",   "terrain",     "water",
-                                                 "flora", "grass",  "cubes", "butterflies", "sort"};
+  static const char *const NAMES[STAGE_COUNT] = {"anim",  "sky",   "terrain",     "water", "flora",
+                                                 "grass", "cubes", "butterflies", "sort"};
   return stage >= 0 && stage < STAGE_COUNT ? NAMES[stage] : "?";
 }
 
@@ -338,6 +280,12 @@ void Demo::update(float t) {
     butterflies_.respawn(director_.interestPoint(), (uint32_t)director_.shotIndex() * 7919u + 3u);
   }
   updateControl(t, dt);
+  if (camHeld_) {
+    f.cam.eye = heldEye_;
+    f.cam.yaw = heldYaw_;
+    f.cam.pitch = heldPitch_;
+    f.cam.update();
+  }
   // This frame's outputs go to the slot not being drawn (the renderer's
   // index: both slots are used only with two renderers)
   const int slot = backRenderer();
@@ -351,8 +299,6 @@ void Demo::update(float t) {
   butterflies_.update(f);
   f.sunCover = sky_.cover(f.sunDir);
   mark(ST_ANIM);
-  cubes_.updateSphereMap(f, slot);
-  mark(ST_ENVMAP);
   o.fade = director_.fade();
   computeFlares(o);
 
@@ -375,7 +321,7 @@ void Demo::update(float t) {
   r.disableClear();
   r.beginScene();
   f.cam.apply(r);
-  buildWorld(r, f, true, true, slot);
+  buildWorld(r, f, slot);
   r.endScene();
   r.beginRender();
   mark(ST_SORT);

@@ -77,8 +77,8 @@ bool Terrain::init(Pool &pool, const colorf &shadowColor) {
 
 void Terrain::build(g3::Graphics3D &r, const Frame &f, bool textured) {
   frame_++;
-  // The cube map (untextured, from 200 m up) has no use for the fine rings;
-  // the hole they leave is under the far ground of the demo
+  // An untextured build (an off-screen view from far up) has no use for the
+  // fine rings
   for (int level = textured ? 0 : 2; level < RINGS; level++) buildRing(r, f, level, textured);
 }
 
@@ -118,8 +118,8 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   const bool inner = level <= 1 && textured;
   const bool edgeFit = level < RINGS - 1;  // outer edge follows the coarser ring
   const float cosLimit = cam.cosHalfFovX(0.4f);
-  // The horizontal test means nothing to a camera looking up or down (the
-  // cube map's faces): everything is in view then
+  // The horizontal test means nothing to a camera looking up or down:
+  // everything is in view then
   const bool allInView = std::fabs(cam.forward.y) > 0.8f;
 
   // Heights, normals and ground colors: the ring moves in steps, so they

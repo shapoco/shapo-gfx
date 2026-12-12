@@ -11,7 +11,8 @@
 // before the next automatic shot, pushed back by every touch; tapping the
 // mark cuts at once. Depends on ShapoGFX only; shared by the browser build
 // (example/wasm/grassland3d/) and the M5Stack CoreP4X build
-// (example/m5corep4x/grassland3d/).
+// (example/m5corep4x/grassland3d/). Start-up traces the environment map the
+// cubes reflect (envmap.hpp), which takes a moment.
 //
 //   Demo demo;
 //   demo.init(w, h, pool, poolBytes, arena, arenaBytes, renderContexts);
@@ -29,7 +30,7 @@
 // drawBand() of frame N has returned. Everything drawBand() reads is kept in
 // two copies for that, so update() never touches what is being drawn.
 //
-// The pool holds the scene's buffers and textures (about 1.3 MB; PSRAM is
+// The pool holds the scene's buffers and textures (about 1.2 MB; PSRAM is
 // fine), the arena is the 3D renderer's working memory (512 KB recommended;
 // PSRAM is fine on the ESP32-P4).
 
@@ -37,6 +38,7 @@
 #include "common.hpp"
 #include "cubes.hpp"
 #include "director.hpp"
+#include "envmap.hpp"
 #include "flora.hpp"
 #include "grass.hpp"
 #include "sky.hpp"
@@ -80,6 +82,7 @@ class Demo {
   g3::Graphics3D &renderer() { return r_[frontRenderer()]; }
   const g3::Graphics3D &renderer() const { return r_[frontRenderer()]; }
   const Cubes &cubes() const { return cubes_; }
+  const EnvMap &envMap() const { return envMap_; }
   int reflectedSunCount() const { return reflFlares_; }  // the sun's images in the cubes this frame
   const Camera &camera() const { return frame_.cam; }
   int width() const { return width_; }
@@ -91,12 +94,20 @@ class Demo {
   void forceSubject(int s) { director_.forceSubject((Director::Subject)s); }
   // Adaptive detail: lower when a frame takes longer than the budget
   void setFrameBudget(float seconds) { budget_ = seconds; }
+  // Debugging: hold the camera at a place and attitude (radians) instead of
+  // the director's and the pointer's
+  void holdCamera(const vec3f &eye, float yaw, float pitch) {
+    camHeld_ = true;
+    heldEye_ = eye;
+    heldYaw_ = yaw;
+    heldPitch_ = pitch;
+  }
 
   // Optional profiling: with a microsecond clock set, stageUs() holds the
   // time update() spent in each stage of the last frame
   typedef uint32_t (*ClockFn)();
-  enum Stage { ST_ANIM, ST_ENVMAP, ST_SKY, ST_TERRAIN, ST_WATER, ST_FLORA, ST_GRASS, ST_CUBES,
-               ST_BUTTERFLIES, ST_SORT, STAGE_COUNT };
+  enum Stage { ST_ANIM, ST_SKY, ST_TERRAIN, ST_WATER, ST_FLORA, ST_GRASS, ST_CUBES, ST_BUTTERFLIES,
+               ST_SORT, STAGE_COUNT };
   void setClock(ClockFn clock) { clock_ = clock; }
   const uint32_t *stageUs() const { return stageUs_; }
   static const char *stageName(int stage);
@@ -122,8 +133,7 @@ class Demo {
 
   int frontRenderer() const { return renderers_ == 2 ? cur_ : 0; }
   int backRenderer() const { return renderers_ == 2 ? cur_ ^ 1 : 0; }
-  void buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool near3d, int slot);
-  void putFarGround(g3::Graphics3D &r, const Frame &f);
+  void buildWorld(g3::Graphics3D &r, const Frame &f, int slot);
   void fillSky(g2::Graphics2D &g, int bandY) const;
   void computeFlares(FrameOut &o);
   void addFlare(FrameOut &o, float sx, float sy, float intensity, float scale);
@@ -166,6 +176,7 @@ class Demo {
   Sky sky_;
   Grass grass_;
   Flora flora_;
+  EnvMap envMap_;
   Cubes cubes_;
   Butterflies butterflies_;
   Director director_;
@@ -178,6 +189,9 @@ class Demo {
   float lastT_ = 0, fpsT0_ = 0, fps_ = 0;
   int fpsFrames_ = 0;
   float budget_ = 0;  // 0: no adaptation
+  bool camHeld_ = false;
+  vec3f heldEye_ = {0, 0, 0};
+  float heldYaw_ = 0, heldPitch_ = 0;
   int reflFlares_ = 0;
   char fpsLabel_[16] = "";
 

@@ -96,8 +96,8 @@ take the rasterizer's copy path (white unlit vertices, texture in the target's
 format); the cloud shadows over the ground are 16 pre-shaded copies of each ground
 texture, chosen per terrain ring, so that the shadowed ground stays on the copy
 path. Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
-is half, the refill of the cubes' 128 x 128 sphere map (every other row per frame)
-about 3.5 ms, the terrain and the grass 3 to 4 ms each. A frame is read back for
+is half, the terrain and the grass 3 to 4 ms each (the cubes' environment map is a
+world-space map traced once at start-up, so nothing is refilled per frame). A frame is read back for
 the water (the lake plate is drawn in a key color and its pixels painted per row
 afterwards): about 2 ms per core, only over the rows under the horizon, two pixels
 per word.

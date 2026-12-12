@@ -118,18 +118,11 @@ static void writePpm16(const char *path, const uint16_t *px, int w, int h) {
 
 static void writePpm(const char *path) { writePpm16(path, fb, screenW, screenH); }
 
-// The cubes' environment maps: the six faces of the cube map (+X -X +Y -Y
-// +Z -Z) and the sphere map of the last frame, as <dir>/face<n>.ppm and
-// <dir>/sphere.ppm
+// The cubes' environment map (envmap.hpp), as <dir>/envmap.ppm
 static void writeEnvMaps(const char *dir) {
   char name[512];
-  const grassland3d::Cubes &c = demo.cubes();
-  for (int i = 0; i < 6; i++) {
-    std::snprintf(name, sizeof(name), "%s/face%d.ppm", dir, i);
-    writePpm16(name, c.cubeMapFace(i), grassland3d::Cubes::FACE_N, grassland3d::Cubes::FACE_N);
-  }
-  std::snprintf(name, sizeof(name), "%s/sphere.ppm", dir);
-  writePpm16(name, c.sphereMap(), grassland3d::Cubes::SPHERE_N, grassland3d::Cubes::SPHERE_N);
+  std::snprintf(name, sizeof(name), "%s/envmap.ppm", dir);
+  writePpm16(name, demo.envMap().texels(), grassland3d::EnvMap::N, grassland3d::EnvMap::N);
 }
 
 int main(int argc, char **argv) {
@@ -151,6 +144,13 @@ int main(int argc, char **argv) {
   // GRASSLAND3D_SUBJECT=n (0 cubes, 1 tree, 2 rock, 3 flowers, 4 butterflies, 5
   // landscape, 6 lake): every shot of that subject
   if (const char *subj = std::getenv("GRASSLAND3D_SUBJECT")) demo.forceSubject(std::atoi(subj));
+  // GRASSLAND3D_CAMERA=x,y,z,yaw,pitch (meters, degrees): the camera held there
+  if (const char *cam = std::getenv("GRASSLAND3D_CAMERA")) {
+    float x, y, z, yaw, pitch;
+    if (std::sscanf(cam, "%f,%f,%f,%f,%f", &x, &y, &z, &yaw, &pitch) == 5) {
+      demo.holdCamera({x, y, z}, yaw * grassland3d::PI / 180.0f, pitch * grassland3d::PI / 180.0f);
+    }
+  }
   const auto t1 = std::chrono::steady_clock::now();
   if (!ready) {
     std::fprintf(stderr, "init failed\n");

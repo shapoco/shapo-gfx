@@ -13,8 +13,9 @@
 // travelling over the surface rock that gradient up and down: a row shows
 // the color of the row a few above or below, by the wave height at the
 // point of the surface under the row's center, so the gradient shimmers
-// with no pattern of its own. Nothing else is reflected. For the cube map
-// the plate is drawn in a plain water color.
+// with no pattern of its own. Nothing else is reflected. (The plate can
+// also be drawn in a plain water color, for an off-screen view; the cubes'
+// environment map traces the lakes itself, see envmap.hpp.)
 
 #include "common.hpp"
 #include "world.hpp"
@@ -32,7 +33,7 @@ class Water {
   // fill() of the other slot may run meanwhile.
   void update(const Frame &f, int slot = 0);
   // Add the plate to the current layer: in the key color, or in a plain
-  // water color (the cube map)
+  // water color
   void build(g3::Graphics3D &r, const Frame &f, bool keyed);
   // Paint the water of slot `slot` over the key pixels of the rendered rows
   // [bandY, bandY + dst.height) (RGB565_SWAPPED). Only the rows under the

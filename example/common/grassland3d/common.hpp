@@ -180,7 +180,7 @@ struct Camera {
     proj = mat4f::perspective(fovY, aspect, zNear, zFar);
     viewProj = proj * view;
   }
-  // Set the camera from an explicit basis (the cube map faces)
+  // Set the camera from an explicit basis (an off-screen view)
   void setBasis(const vec3f &e, const vec3f &fwd, const vec3f &upHint, float fov, float asp) {
     eye = e;
     fovY = fov;

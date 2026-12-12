@@ -1,12 +1,12 @@
 #include "cubes.hpp"
 
-#include <cstring>
+#include "envmap.hpp"
 
 namespace grassland3d {
 
 namespace {
 const vec3f AXES[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-// The cube map faces: forward, up and right (= forward x up)
+// The faces of a cube: forward, up and right (= forward x up)
 const vec3f FACE_FWD[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 const vec3f FACE_UP[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
 const vec3f FACE_RIGHT[6] = {{0, 0, 1}, {0, 0, -1}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {1, 0, 0}};
@@ -14,122 +14,15 @@ constexpr float TURN_PERIOD = 4.8f;  // seconds between quarter turns
 constexpr float TURN_TIME = 2.2f;    // duration of one
 }  // namespace
 
-bool Cubes::init(Pool &pool) {
-  for (int i = 0; i < 6; i++) {
-    faces_[i] = pool.array<uint16_t>((size_t)FACE_N * FACE_N);
-    if (!faces_[i]) return false;
-    for (int k = 0; k < FACE_N * FACE_N; k++) faces_[i][k] = g2::packRgb565Swapped(0.6f, 0.75f, 0.95f);
-  }
+bool Cubes::init(Pool &pool, const g3::Texture *env) {
   verts_ = pool.array<g3::Vertex>((size_t)FACES_MAX * FACE_VERTS);
   idx_ = pool.array<uint16_t>((size_t)FACES_MAX * FACE_IDX);
   if (!verts_ || !idx_) return false;
-  for (int s = 0; s < 2; s++) {
-    sphere_[s] = pool.array<uint16_t>((size_t)SPHERE_N * SPHERE_N);
-    if (!sphere_[s]) return false;
-    for (int k = 0; k < SPHERE_N * SPHERE_N; k++) sphere_[s][k] = g2::packRgb565Swapped(0.6f, 0.75f, 0.95f);
-    sphereTex_[s] = {g3::PixelFormat::RGB565_SWAPPED, SPHERE_N, SPHERE_N, SPHERE_N * 2, sphere_[s]};
-    mat_[s] = {{0.5f, 0.7f, 1.0f, 1}, {1, 1, 1, 1}, &sphereTex_[s], g3::BlendMode::NONE, 0, 0, 0,
-               g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
-  }
+  // A blue-tinted mirror
+  mat_ = {{0.5f, 0.7f, 1.0f, 1}, {1, 1, 1, 1}, env, g3::BlendMode::NONE, 0, 0, 0,
+          g3::MaterialFlags::TEXTURE};
   for (int i = 0; i < 8; i++) turned_[i] = mat4f::identity();
   return true;
-}
-
-vec3f Cubes::faceForward(int face) { return FACE_FWD[face]; }
-vec3f Cubes::faceUp(int face) { return FACE_UP[face]; }
-
-// Two passes of a 3 x 3 box blur over one face (scratch: FACE_N x FACE_N)
-void Cubes::blurFace(uint16_t *face, uint16_t *scratch) {
-  for (int pass = 0; pass < 2; pass++) {
-    for (int y = 0; y < FACE_N; y++) {
-      for (int x = 0; x < FACE_N; x++) {
-        int r = 0, g = 0, b = 0;
-        for (int dy = -1; dy <= 1; dy++) {
-          const int yy = y + dy < 0 ? 0 : (y + dy >= FACE_N ? FACE_N - 1 : y + dy);
-          for (int dx = -1; dx <= 1; dx++) {
-            const int xx = x + dx < 0 ? 0 : (x + dx >= FACE_N ? FACE_N - 1 : x + dx);
-            const uint16_t e = g2::bswap16(face[yy * FACE_N + xx]);
-            r += e >> 11;
-            g += (e >> 5) & 63;
-            b += e & 31;
-          }
-        }
-        scratch[y * FACE_N + x] =
-            g2::bswap16((uint16_t)((((r + 4) / 9) << 11) | (((g + 4) / 9) << 5) | ((b + 4) / 9)));
-      }
-    }
-    for (int i = 0; i < FACE_N * FACE_N; i++) face[i] = scratch[i];
-  }
-}
-
-uint16_t Cubes::lookup(const vec3f &d) const {
-  const float ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
-  int face;
-  float w;
-  if (ax >= ay && ax >= az) {
-    face = d.x > 0 ? 0 : 1;
-    w = ax;
-  } else if (ay >= az) {
-    face = d.y > 0 ? 2 : 3;
-    w = ay;
-  } else {
-    face = d.z > 0 ? 4 : 5;
-    w = az;
-  }
-  if (w <= 1e-6f) return faces_[face][0];
-  const float k = (0.5f * FACE_N) / w;
-  int u = (int)(g3::dot(d, FACE_RIGHT[face]) * k + 0.5f * FACE_N);
-  int v = (int)(0.5f * FACE_N - g3::dot(d, FACE_UP[face]) * k);
-  u = u < 0 ? 0 : (u >= FACE_N ? FACE_N - 1 : u);
-  v = v < 0 ? 0 : (v >= FACE_N ? FACE_N - 1 : v);
-  return faces_[face][v * FACE_N + u];
-}
-
-void Cubes::updateSphereMap(const Frame &f, int slot) {
-  // The renderer maps the view-space reflection R to u = 0.5 + 0.5 R.x,
-  // v = 0.5 - 0.5 R.y; the hemisphere facing the camera (R.z >= 0) is what
-  // the visible faces reflect. Every other row is refilled per frame (the
-  // camera moves slowly), and outside the disc the rim's texel is repeated.
-  // The rows not redone are the previous frame's: when that frame used the
-  // other slot, its map is copied over first.
-  uint16_t *sphere = sphere_[slot];
-  if (slot != sphereSlot_) {
-    std::memcpy(sphere, sphere_[sphereSlot_], sizeof(uint16_t) * SPHERE_N * SPHERE_N);
-    sphereSlot_ = slot;
-  }
-  const vec3f cr = f.cam.right, cu = f.cam.up, cf = f.cam.forward;
-  const int j0 = sphereRow_;
-  sphereRow_ ^= 1;
-  for (int j = j0; j < SPHERE_N; j += 2) {
-    uint16_t *row = sphere + j * SPHERE_N;
-    const float ry = 1 - (j + 0.5f) / SPHERE_N * 2;
-    const float ry2 = ry * ry;
-    // The disc's span on this row
-    const float half = ry2 < 1.0f ? std::sqrt(1.0f - ry2) : 0.0f;
-    int i0 = (int)((1.0f - half) * 0.5f * SPHERE_N), i1 = (int)((1.0f + half) * 0.5f * SPHERE_N);
-    if (i0 < 0) i0 = 0;
-    if (i1 >= SPHERE_N) i1 = SPHERE_N - 1;
-    if (i0 > i1) {
-      i0 = i1 = SPHERE_N / 2;
-    }
-    for (int i = i0; i <= i1; i++) {
-      float rx = (i + 0.5f) / SPHERE_N * 2 - 1;
-      float rr = rx * rx + ry2, rz, ryy = ry;
-      if (rr >= 1.0f) {
-        const float inv = 1.0f / std::sqrt(rr);
-        rx *= inv;
-        ryy *= inv;
-        rz = 0;
-      } else {
-        rz = std::sqrt(1.0f - rr);
-      }
-      const vec3f d = {cr.x * rx + cu.x * ryy - cf.x * rz, cr.y * rx + cu.y * ryy - cf.y * rz,
-                       cr.z * rx + cu.z * ryy - cf.z * rz};
-      row[i] = lookup(d);
-    }
-    for (int i = 0; i < i0; i++) row[i] = row[i0];
-    for (int i = i1 + 1; i < SPHERE_N; i++) row[i] = row[i1];
-  }
 }
 
 bool Cubes::occludes(const vec3f &from, const vec3f &dir, float tMax, int skip) const {
@@ -197,10 +90,10 @@ mat4f Cubes::cubeMatrix(int i) const {
   return mat4f::translation(CUBES_CENTER.x, CUBES_CENTER.y, CUBES_CENTER.z) * group_ * local;
 }
 
-void Cubes::build(g3::Graphics3D &r, const Frame &f, int slot) {
+void Cubes::build(g3::Graphics3D &r, const Frame &f) {
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  r.setMaterial(mat_[slot]);
+  r.setMaterial(mat_);
   const float h = CUBE_SIZE * 0.5f;
   int nf = 0;
   for (int i = 0; i < 8; i++) {
@@ -219,13 +112,20 @@ void Cubes::build(g3::Graphics3D &r, const Frame &f, int slot) {
       const vec3f fc = c + nw * h;
       if (g3::dot(nw, fc - f.cam.eye) >= 0) continue;
       const vec3f u = FACE_RIGHT[face], v = FACE_UP[face];
+      // The reflection of each vertex, in the world, picks its texel of the
+      // environment map (the face's normal in the world is nw, unit as the
+      // cube's matrix is a rotation)
+      const vec3f uw = m.transformDir(u), vw = m.transformDir(v);
       g3::Vertex *vt = verts_ + (size_t)nf * FACE_VERTS;
       uint16_t *ix = idx_ + (size_t)nf * FACE_IDX;
       const int stride = divs + 1;
       for (int j = 0; j <= divs; j++) {
         for (int k = 0; k <= divs; k++) {
           const float s = (2.0f * k / divs - 1.0f) * h, t = (2.0f * j / divs - 1.0f) * h;
-          vt[j * stride + k] = {n * h + u * s + v * t, n, {0, 0}, g3::VERTEX_WHITE};
+          const vec3f pw = fc + uw * s + vw * t;
+          const vec3f in = g3::normalize(pw - f.cam.eye);
+          const vec3f refl = in - nw * (2.0f * g3::dot(nw, in));
+          vt[j * stride + k] = {n * h + u * s + v * t, n, EnvMap::uvOf(refl), g3::VERTEX_WHITE};
         }
       }
       // Front faces are counter-clockwise seen from outside: with right x up
