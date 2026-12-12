@@ -11,7 +11,7 @@ constexpr float FLOWER_EXTENT = 1.15f;  // around the head, in head radii
 constexpr uint16_t KEY = 0x1FF8;  // magenta, RGB565 byte-swapped (0xF81F)
 enum { PAINT_TREE, PAINT_ROCK, PAINT_FLOWER };
 
-const g3::Material MAT_BARK = {{0.38f, 0.26f, 0.15f, 1}, {0.38f, 0.26f, 0.15f, 1}, nullptr,
+const g3::Material MAT_BARK = {{0.35f, 0.29f, 0.23f, 1}, {0.35f, 0.29f, 0.23f, 1}, nullptr,
                                g3::BlendMode::NONE, 0, 0, 0, 0};
 // The crowns carry their greens in the vertex colors; their triangles face
 // every which way
@@ -78,6 +78,8 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   rockIdx_ = pool.array<uint16_t>((size_t)ROCK_TRIS * 3);
   treeVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * TREE_TRIS * 3);
   treeIdx_ = pool.array<uint16_t>((size_t)TREE_TRIS * 3);
+  barkVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * BARK_VERTS);
+  barkIdx_ = pool.array<uint16_t>((size_t)BARK_TRIS * 3);
   cardVerts_ = pool.array<g3::Vertex>((size_t)CARDS_MAX * 4);
   cardIdx_ = pool.array<uint16_t>((size_t)CARDS_MAX * 6);
   cards_ = pool.array<Card>((size_t)CARDS_MAX);
@@ -93,7 +95,8 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   rockTex_ = pool.array<uint16_t>((size_t)ROCK_TEX * ROCK_TEX);
   flowerTex_ = pool.array<uint16_t>((size_t)FLOWER_TEX * FLOWER_TEX);
   uint16_t *scratch = pool.array<uint16_t>((size_t)TREE_TEX * TREE_TEX);
-  if (!rockVerts_ || !rockIdx_ || !treeVerts_ || !treeIdx_ || !cardVerts_ || !cardIdx_ || !cards_ ||
+  if (!rockVerts_ || !rockIdx_ || !treeVerts_ || !treeIdx_ || !barkVerts_ || !barkIdx_ ||
+      !cardVerts_ || !cardIdx_ || !cards_ ||
       !flowerVerts_ || !flowerIdx_ || !stemVerts_ || !stemIdx_ || !pointVerts_ || !pointIdx_ ||
       !pointSize_ || !treeTex_[0] || !treeTex_[1] || !rockTex_ || !flowerTex_ || !scratch) {
     return false;
@@ -255,8 +258,9 @@ void Flora::putFlower(g3::Vertex *v, const vec3f &head, const vec3f &n, const ve
   v[k++] = {head - n * (0.02f * s), {0, 1, 0}, {0, 0}, cStemTop};
 }
 
-// A broadleaf tree of scale 1 (about 7 m): the trunk forks a little under
-// the crown into limbs that reach up into it. The crown is a cloud of loose
+// A broadleaf tree of scale 1 (about 7 m): the trunk, bowed a little to one
+// side at its middle, forks at its top into two limbs, and each of them
+// into two branches that reach up into the crown. The crown is a cloud of loose
 // triangles in a lumpy ellipsoid: a few large ones near the heart cover it
 // cheaply, and towards the edge they get smaller and denser, which is where
 // the silhouette gets its detail. The triangles inside and underneath are
@@ -266,11 +270,73 @@ void Flora::buildTree(int kind) {
   Rng rng(1000u + (uint32_t)kind * 77u);
   TreeShape &sh = treeShapes_[kind];
   sh.forkY = 1.6f + 0.4f * rng.uniform();
-  for (int i = 0; i < LIMBS; i++) {
-    Limb &l = sh.limbs[i];
-    l.yaw = (i + rng.range(-0.3f, 0.3f)) * (2 * PI / LIMBS);
-    l.tilt = rng.range(0.45f, 0.75f);
-    l.len = rng.range(2.2f, 2.8f);
+
+  // The bark, as rings of vertices along the trunk and the branches, the
+  // normals radial (the renderer shades them smoothly, so even four sides
+  // read as round): a ring of n vertices of radius rad around c across the
+  // axis, the side between two such rings, and a ring closed to a tip
+  g3::Vertex *bv = barkVerts_ + (size_t)kind * BARK_VERTS;
+  uint16_t *bi = barkIdx_;
+  int nv = 0, ni = 0;
+  auto ring = [&](const vec3f &c, const vec3f &axis, float rad, int n) {
+    const vec3f a = g3::normalize(axis);
+    const vec3f any = std::fabs(a.y) < 0.9f ? vec3f{0, 1, 0} : vec3f{1, 0, 0};
+    const vec3f u = g3::normalize(g3::cross(any, a)), w = g3::cross(a, u);
+    const int first = nv;
+    for (int i = 0; i < n; i++) {
+      const float ang = (float)i * (2 * PI / n);
+      const vec3f nr = u * std::cos(ang) + w * std::sin(ang);
+      bv[nv++] = {c + nr * rad, nr, {0, 0}, g3::VERTEX_WHITE};
+    }
+    return first;
+  };
+  auto tube = [&](int r0, int r1, int n) {
+    for (int i = 0; i < n; i++) {
+      const int j = (i + 1) % n;
+      bi[ni++] = (uint16_t)(r0 + i); bi[ni++] = (uint16_t)(r0 + j); bi[ni++] = (uint16_t)(r1 + i);
+      bi[ni++] = (uint16_t)(r0 + j); bi[ni++] = (uint16_t)(r1 + j); bi[ni++] = (uint16_t)(r1 + i);
+    }
+  };
+  auto tip = [&](int r0, int n, const vec3f &p, const vec3f &axis) {
+    const int t = nv;
+    bv[nv++] = {p, g3::normalize(axis), {0, 0}, g3::VERTEX_WHITE};
+    for (int i = 0; i < n; i++) {
+      const int j = (i + 1) % n;
+      bi[ni++] = (uint16_t)(r0 + i); bi[ni++] = (uint16_t)(r0 + j); bi[ni++] = (uint16_t)t;
+    }
+  };
+  auto dirOf = [](float yaw, float tilt) {
+    return vec3f{std::sin(yaw) * std::sin(tilt), std::cos(tilt), std::cos(yaw) * std::sin(tilt)};
+  };
+  // The trunk, bowed out to one side at its middle
+  const float bendYaw = rng.range(0, 2 * PI);
+  const vec3f bend = {std::sin(bendYaw), 0, std::cos(bendYaw)};
+  const vec3f foot = {0, -0.1f, 0};
+  const vec3f mid = bend * rng.range(0.14f, 0.24f) + vec3f{0, sh.forkY * rng.range(0.45f, 0.6f), 0};
+  const vec3f top = bend * rng.range(-0.04f, 0.08f) + vec3f{0, sh.forkY, 0};
+  const vec3f d0 = g3::normalize(mid - foot), d1 = g3::normalize(top - mid);
+  const int rFoot = ring(foot, d0, 0.34f, TRUNK_SIDES);
+  const int rMid = ring(mid, d0 + d1, 0.25f, TRUNK_SIDES);
+  const int rTop = ring(top, d1, 0.19f, TRUNK_SIDES);
+  tube(rFoot, rMid, TRUNK_SIDES);
+  tube(rMid, rTop, TRUNK_SIDES);
+  // Two limbs from the top of the trunk, roughly opposite, each forking
+  // into two branches that end in a point
+  const float yaw0 = rng.range(0, 2 * PI);
+  for (int i = 0; i < 2; i++) {
+    const float yaw = yaw0 + i * PI + rng.range(-0.5f, 0.5f), tilt = rng.range(0.5f, 0.8f);
+    const vec3f d = dirOf(yaw, tilt);
+    const vec3f base = top - vec3f{0, 0.08f, 0};
+    const vec3f end = base + d * rng.range(1.0f, 1.5f);
+    const int rb = ring(base, d, 0.15f, LIMB_SIDES), re = ring(end, d, 0.09f, LIMB_SIDES);
+    tube(rb, re, LIMB_SIDES);
+    for (int k = 0; k < 2; k++) {
+      const float yaw2 = yaw + (k ? 1 : -1) * rng.range(0.5f, 0.8f);
+      const float tilt2 = tilt + rng.range(-0.15f, 0.3f);
+      const vec3f d2 = dirOf(yaw2, tilt2);
+      const int rk = ring(end - d2 * 0.05f, d2, 0.08f, BRANCH_SIDES);
+      tip(rk, BRANCH_SIDES, end + d2 * rng.range(1.0f, 1.5f), d2);
+    }
   }
   // The crown: an ellipsoid whose radius varies with the direction, so it
   // is lumpy as a whole
@@ -314,21 +380,14 @@ void Flora::buildTree(int kind) {
 }
 
 void Flora::putTree(g3::Graphics3D &r, const Tree &t) const {
-  const TreeShape &sh = treeShapes_[t.kind];
   r.pushState();
   r.translate(t.pos);
   r.scale(t.scale, t.scale, t.scale);
   r.setMaterial(MAT_BARK);
-  r.putCone({0, sh.forkY * 0.5f, 0}, 0.32f, 0.2f, sh.forkY, 6, 1, false);
-  for (int i = 0; i < LIMBS; i++) {
-    const Limb &l = sh.limbs[i];
-    r.pushState();
-    r.translate(0, sh.forkY - 0.1f, 0);
-    r.rotate(l.yaw, 0, 1, 0);
-    r.rotate(l.tilt, 1, 0, 0);
-    r.putCone({0, l.len * 0.5f, 0}, 0.17f, 0.06f, l.len, 5, 1, false);
-    r.popState();
-  }
+  g3::VertexBuffer bvb = {(uint16_t)BARK_VERTS, barkVerts_ + (size_t)t.kind * BARK_VERTS};
+  g3::Primitive bark = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(BARK_TRIS * 3), &bvb, barkIdx_,
+                        nullptr};
+  r.putPrimitive(bark);
   r.setMaterial(MAT_LEAVES);
   g3::VertexBuffer vb = {(uint16_t)(TREE_TRIS * 3), treeVerts_ + (size_t)t.kind * TREE_TRIS * 3};
   g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(TREE_TRIS * 3), &vb, treeIdx_, nullptr};

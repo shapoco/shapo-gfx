@@ -2,7 +2,7 @@
 #define GRASSLAND3D_FLORA_HPP
 
 // Trees, rocks and flowers. Near trees and rocks are drawn as geometry (a
-// trunk forking into limbs under a crown of loose triangles, large and sparse
+// bent trunk forking twice under a crown of loose triangles, large and sparse
 // at the heart, small and dense towards the edge; rocks are icospheres
 // roughened by noise with flat shading), the far ones as impostors:
 // camera-facing cards with a picture of the model that Graphics3D draws into
@@ -49,17 +49,18 @@ class Flora {
   };
   static constexpr int ROCK_TRIS = 80;
   static constexpr int TREE_KINDS = 2;
-  static constexpr int LIMBS = 4;
   static constexpr int TREE_TRIS = 400;  // the loose triangles of a crown
+  // The bark: a trunk of three rings of 6 (bent at the middle one), two limbs
+  // of two rings of 5 from its top, each forking into two branches of a ring
+  // of 4 closed to a tip
+  static constexpr int TRUNK_SIDES = 5, LIMB_SIDES = 4, BRANCH_SIDES = 3;
+  static constexpr int BARK_VERTS = 3 * TRUNK_SIDES + 2 * 2 * LIMB_SIDES + 4 * (BRANCH_SIDES + 1);
+  static constexpr int BARK_TRIS = 2 * 2 * TRUNK_SIDES + 2 * 2 * LIMB_SIDES + 4 * BRANCH_SIDES;
   static constexpr int PETALS = 5, PETAL_VERTS = 6, PETAL_TRIS = 4;
   static constexpr int FLOWER_VERTS = PETALS * PETAL_VERTS + 3;  // the petals and the stem
   static constexpr int FLOWER_TRIS = PETALS * PETAL_TRIS + 1;
-  struct Limb {
-    float yaw, tilt, len;
-  };
   struct TreeShape {
     float forkY;  // where the trunk splits
-    Limb limbs[LIMBS];
   };
 
   void buildTree(int kind);
@@ -80,6 +81,8 @@ class Flora {
   uint16_t *rockIdx_ = nullptr;       // ROCK_TRIS x 3
   g3::Vertex *treeVerts_ = nullptr;   // TREE_KINDS x TREE_TRIS x 3 (the crowns)
   uint16_t *treeIdx_ = nullptr;       // TREE_TRIS x 3
+  g3::Vertex *barkVerts_ = nullptr;   // TREE_KINDS x BARK_VERTS (the trunks and branches)
+  uint16_t *barkIdx_ = nullptr;       // BARK_TRIS x 3, the same for every kind
   TreeShape treeShapes_[TREE_KINDS] = {};
   g3::Vertex *cardVerts_ = nullptr;   // CARDS_MAX x 4
   Card *cards_ = nullptr;             // CARDS_MAX, the cards of the frame being built
