@@ -83,9 +83,17 @@ float Terrain::heightAt(float x, float z) const {
     const int i = (int)u, j = (int)v;
     const float fu = u - i, fv = v - j;
     const g3::Vertex *vb = verts_ + (size_t)level * VERTS * VERTS + j * VERTS + i;
-    const float h0 = vb[0].position.y + (vb[1].position.y - vb[0].position.y) * fu;
-    const float h1 = vb[VERTS].position.y + (vb[VERTS + 1].position.y - vb[VERTS].position.y) * fu;
-    return h0 + (h1 - h0) * fv;
+    const float ha = vb[0].position.y, hb = vb[1].position.y;
+    const float hc = vb[VERTS].position.y, hd = vb[VERTS + 1].position.y;
+    // On the triangle the cell is drawn with (see buildRing), so that what
+    // stands on the ground meets it exactly, however coarse the ring
+    if ((i + j) & 1) {
+      // Split along b-c
+      return fu + fv < 1.0f ? ha + (hb - ha) * fu + (hc - ha) * fv
+                            : hd + (hc - hd) * (1.0f - fu) + (hb - hd) * (1.0f - fv);
+    }
+    // Split along a-d
+    return fu > fv ? ha + (hb - ha) * fu + (hd - hb) * fv : ha + (hc - ha) * fv + (hd - hc) * fu;
   }
   return World::heightAt(x, z);
 }

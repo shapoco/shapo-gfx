@@ -17,17 +17,6 @@ bool Butterflies::init(Pool &pool) {
   sparkVerts_ = pool.array<g3::Vertex>(SPARKS_MAX);
   sparkIdx_ = pool.array<uint16_t>(SPARKS_MAX);
   if (!wingVerts_ || !wingIdx_ || !sparkVerts_ || !sparkIdx_) return false;
-  // Each wing a fan from its front hinge over the four outer corners to
-  // the back hinge
-  for (int w = 0; w < COUNT * 2; w++) {
-    uint16_t *q = wingIdx_ + w * WING_TRIS * 3;
-    const uint16_t b = (uint16_t)(w * WING_VERTS);
-    for (int k = 0; k < WING_TRIS; k++) {
-      q[k * 3] = b;
-      q[k * 3 + 1] = (uint16_t)(b + 1 + k);
-      q[k * 3 + 2] = (uint16_t)(b + 2 + k);
-    }
-  }
   for (int i = 0; i < SPARKS_MAX; i++) {
     sparkIdx_[i] = (uint16_t)i;
     sparks_[i].life = 0;
@@ -98,7 +87,17 @@ void Butterflies::update(const Frame &f) {
 }
 
 void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
-  // Wings: two quads hinged on the body, flapping about it
+  // The outline of a wing, from the front hinge around the fore wing (its
+  // leading edge and tip), the notch and the rounder hind wing to the back
+  // hinge, as (along the body, out from it) in units of the span. Each wing
+  // is a fan from the front hinge over the outer corners to the back hinge.
+  static const float OUTLINE_FAR[WING_VERTS_FAR][2] = {{0.6f, 0}, {0.9f, 0.55f}, {0.3f, 1.0f},
+                                                       {-0.3f, 0.7f}, {-0.9f, 0.5f}, {-0.6f, 0}};
+  static const float OUTLINE_NEAR[WING_VERTS][2] = {
+      {0.6f, 0},      {0.88f, 0.35f}, {0.85f, 0.7f},  {0.5f, 0.98f},  {0.1f, 0.95f},
+      {-0.25f, 0.75f}, {-0.6f, 0.7f}, {-0.9f, 0.45f}, {-0.8f, 0.12f}, {-0.6f, 0}};
+  // Wings: two fans hinged on the body, flapping about it
+  int nv = 0, ni = 0;
   for (int i = 0; i < COUNT; i++) {
     const Butterfly &b = bf_[i];
     const vec3f fwd = {-std::sin(b.heading), 0, -std::cos(b.heading)};
@@ -107,23 +106,30 @@ void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
     const vec3f lift = {0, std::sin(flap), 0};
     const vec3f spreadL = side * (-std::cos(flap) * WING) + lift * WING;
     const vec3f spreadR = side * (std::cos(flap) * WING) + lift * WING;
-    g3::Vertex *v = wingVerts_ + i * 2 * WING_VERTS;
     const vec3f nL = g3::normalize(g3::cross(fwd, spreadL));
     const vec3f nR = g3::normalize(g3::cross(spreadR, fwd));
-    // The outline of a wing, from the front hinge around the fore wing (its
-    // leading edge and tip), the notch and the rounder hind wing to the back
-    // hinge, as (along the body, out from it) in units of the span
-    static const float OUTLINE[WING_VERTS][2] = {{0.6f, 0}, {0.9f, 0.55f}, {0.3f, 1.0f},
-                                                 {-0.3f, 0.7f}, {-0.9f, 0.5f}, {-0.6f, 0}};
-    for (int k = 0; k < WING_VERTS; k++) {
-      const vec3f along = fwd * (OUTLINE[k][0] * 0.1f);
-      v[k] = {b.pos + along + spreadL * OUTLINE[k][1], nL, {0, 0}, g3::VERTEX_WHITE};
-      v[WING_VERTS + k] = {b.pos + along + spreadR * OUTLINE[k][1], nR, {0, 0}, g3::VERTEX_WHITE};
+    const float dx = b.pos.x - f.cam.eye.x, dz = b.pos.z - f.cam.eye.z;
+    const bool near = dx * dx + dz * dz < NEAR_DIST * NEAR_DIST;
+    const int verts = near ? WING_VERTS : WING_VERTS_FAR;
+    const float (*outline)[2] = near ? OUTLINE_NEAR : OUTLINE_FAR;
+    for (int w = 0; w < 2; w++) {
+      const vec3f &spread = w == 0 ? spreadL : spreadR;
+      const vec3f &nrm = w == 0 ? nL : nR;
+      g3::Vertex *v = wingVerts_ + nv;
+      for (int k = 0; k < verts; k++) {
+        const vec3f along = fwd * (outline[k][0] * 0.1f);
+        v[k] = {b.pos + along + spread * outline[k][1], nrm, {0, 0}, g3::VERTEX_WHITE};
+      }
+      for (int k = 0; k < verts - 2; k++) {
+        wingIdx_[ni++] = (uint16_t)nv;
+        wingIdx_[ni++] = (uint16_t)(nv + 1 + k);
+        wingIdx_[ni++] = (uint16_t)(nv + 2 + k);
+      }
+      nv += verts;
     }
   }
-  g3::VertexBuffer vb = {(uint16_t)(COUNT * 2 * WING_VERTS), wingVerts_};
-  g3::Primitive wings = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(COUNT * 2 * WING_TRIS * 3), &vb,
-                         wingIdx_, &MAT_WING};
+  g3::VertexBuffer vb = {(uint16_t)nv, wingVerts_};
+  g3::Primitive wings = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)ni, &vb, wingIdx_, &MAT_WING};
   f.applyLights(r);
   r.putPrimitive(wings);
 

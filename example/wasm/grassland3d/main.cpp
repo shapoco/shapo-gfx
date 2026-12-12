@@ -172,8 +172,8 @@ int main(int argc, char **argv) {
     std::printf(" %s %u", grassland3d::Demo::stageName(i), (unsigned)demo.stageUs()[i]);
   }
   std::printf("\n");
-  std::printf("%dx%d, %.2f ms per frame (with the PPM), %d blades\n", screenW, screenH, ms,
-              demo.bladeCount());
+  std::printf("%dx%d, %.2f ms per frame (with the PPM), %d tufts\n", screenW, screenH, ms,
+              demo.tuftCount());
   std::printf("triangles: %d in %zu / %zu bytes (dropped %d), layers %d\n", st.triCount,
               st.triBytes, st.triBytesTotal, st.triDropped, st.layerCount);
   std::printf("spans: peak %d / %d (dropped %d); arena used %zu\n", st.spanPeak,

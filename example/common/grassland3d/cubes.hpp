@@ -68,8 +68,9 @@ class Cubes {
   // The sun's image in the faces turned towards the camera, as screen
   // positions
   int sunFlares(const Frame &f, Flare *out, int max) const;
-  // Does the ray from `from` along the unit `dir` hit a cube?
-  bool occludes(const vec3f &from, const vec3f &dir) const;
+  // Does the ray from `from` along the unit `dir` hit a cube within tMax
+  // of `from`? Cube `skip` (if any) is left out.
+  bool occludes(const vec3f &from, const vec3f &dir, float tMax = 1e30f, int skip = -1) const;
   // The maps, for inspection (RGB565_SWAPPED, FACE_N x FACE_N and
   // SPHERE_N x SPHERE_N)
   const uint16_t *cubeMapFace(int face) const { return faces_[face]; }

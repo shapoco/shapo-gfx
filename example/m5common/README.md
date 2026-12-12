@@ -50,7 +50,7 @@ into one of two strip buffers in internal RAM; while the next strip is drawn int
 the other buffer, the previous one goes out to the panel. The last strip of a
 frame stays in flight while the next frame is updated. grassland3d gives each core
 its own render context (`Config::renderContexts = 2`) and passes the frame time to
-the scene, which adapts the density of the grass blades to `Config::frameBudget`
+the scene, which adapts the density of the grass tufts to `Config::frameBudget`
 (1/20 s on the CoreP4X).
 
 The serial log shows, every 2 seconds, the frame rate, the zoom and the time per
@@ -74,10 +74,10 @@ drawing 11 to 23 ms per core; 30 to 39 fps in most shots, 21 to 28 fps in those 
 trees or rocks near enough to be drawn as meshes or with the cubes filling the
 frame. The log prints, every 2 seconds,
 the frame rate, the time per frame (update, each core's drawing, the waits), the
-triangle, blade and span counts and the time of each stage of the update (animation,
+triangle, tuft and span counts and the time of each stage of the update (animation,
 environment map, sky, terrain, flora, grass, cubes, butterflies, sort). Per-span
-overhead dominates the drawing: the grass blades (a few hundred thin triangles) and
-the cloud and sky quads cost more than the textured terrain, whose spans take the
+overhead dominates the drawing: the grass tufts, the flowers (a few hundred small
+cards, triangles and points) and the cloud and sky quads cost more than the textured terrain, whose spans take the
 rasterizer's copy path (white unlit vertices, texture in the target's format). Of
 the update, the refill of the cubes' 128 x 128 sphere map (every other row per
 frame) takes about 3.5 ms, the terrain recoloring and the grass 3 to 4 ms each.

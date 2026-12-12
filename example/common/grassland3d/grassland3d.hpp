@@ -1,8 +1,8 @@
 #ifndef GRASSLAND3D_GRASSLAND3D_HPP
 #define GRASSLAND3D_GRASSLAND3D_HPP
 
-// grassland3d: a rolling grassland under a summer sky -- grass blades near
-// the camera, flowers, trees, white rocks, butterflies shedding glitter, a
+// grassland3d: a rolling grassland under a summer sky -- tufts of grass
+// around the camera, flowers, trees, white rocks, butterflies shedding glitter, a
 // block of mirror cubes floating high up reflecting the world, the sun with
 // its lens flare -- shown by a camera that cuts to a new view every twenty
 // seconds. Depends on ShapoGFX only; shared by the browser build
@@ -63,7 +63,7 @@ class Demo {
   int height() const { return height_; }
   float fps() const { return fps_; }
   size_t poolUsed() const { return pool_.used(); }
-  int bladeCount() const { return grass_.bladeCount(); }
+  int tuftCount() const { return grass_.tuftCount(); }
   // Adaptive detail: lower when a frame takes longer than the budget
   void setFrameBudget(float seconds) { budget_ = seconds; }
 

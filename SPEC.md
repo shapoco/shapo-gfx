@@ -2368,18 +2368,34 @@ served as a static site.
   the snapped center moves; the two inner rings are textured and unlit with white
   vertices, so their spans take the rasterizer's copy path, and only the vertices in
   view are recolored each frame (the outer rings every second or fourth frame). The
-  grass (`grass.cpp`) is individual blades near the camera (triangles, 11 per 1 m
-  cell, swaying in a wind evaluated once per cell) and textured tufts beyond; the
-  blade density adapts to a frame budget. Trees and rocks (`flora.cpp`) are
+  grass (`grass.cpp`) is tufts: camera-facing cards with one of three ARGB4444
+  pictures of a mound of blades (drawn at startup with `Graphics2D`: tall in the
+  middle, low at the sides, every foot on the bottom row in the ground's green so the
+  tuft grows out of the ground without a seam), at most one per 2 m cell within 34 m
+  but not within 1.2 m of the eye, of widths from a hand's breadth to a bush (most of
+  them small), leaning in the wind; the share of cells with a tuft adapts to a frame
+  budget. Trees and rocks (`flora.cpp`) are
   billboards from pictures of their meshes drawn at startup, and the meshes
   themselves when near: a broadleaf tree is a trunk forking into four limbs under a
   crown of 400 loose triangles in a lumpy ellipsoid, large and sparse at the heart
   (covering the inside cheaply), small and dense towards the edge (where the
   silhouette gets its detail), dark inside and underneath, light on top and at the
   edge with some randomness, and lit by normals pointing out of the crown (two
-  shapes, built at startup); a rock is a noise-roughened icosphere. The flowers are tilted discs, each
-  leaning its own way on a stem (a line), visited by 4 m blocks skipped by the noise
-  and the view; the cards collected in a frame go out as one primitive per material.
+  shapes, built at startup); a rock is an icosphere whose vertices are pushed in and
+  out by noise and slid along the surface by a hash of their direction (shared
+  corners move together), so its facets come in all sizes. The feet of the cards
+  stand on the ground as the terrain mesh draws it (`Terrain::heightAt` follows the
+  mesh's triangles), not on the heightfield, so the far ones do not float where the
+  coarse rings cut across a slope. The flowers are at most one per 1 m cell within
+  48 m, everywhere but thicker in the patches of the density map, visited by 4 m
+  blocks (density and view test per block, nearest first), leaning their own way by up
+  to 20 degrees (so the switch between the levels does not show) and swaying in the wind, in three levels of detail by the size of the head on the
+  screen: geometry above about 18 pixels (five six-cornered petals, white at the
+  root and colored towards the tip, bending up into a bowl, on a stem that is a
+  thin triangle facing the camera; 21 triangles), a card above 4 pixels (a picture of
+  that geometry seen from the side a little above, tinted by the vertex color, with
+  a line for a stem up to 60% of the card distance) and a point beyond (2 pixels,
+  then 1); the cards collected in a frame go out as one primitive per material.
   The sky
   (`sky.cpp`): the gradient is written per row by `Graphics2D` (one color per row
   from the camera's pitch and field of view) before the scene is rendered with the
@@ -2388,10 +2404,13 @@ served as a static site.
   direction, and a smaller flare appears at the sun's image in each cube face turned
   towards the camera: a face is a plane mirror, so the image is where the sun's
   direction mirrored in the face, cast from the eye, meets the face's plane; the
-  flare is there while the image lies within the face and gone as soon as it leaves
-  it (the native build reports the frames that have one). The
-  butterflies (`butterflies.cpp`) are flapping white quads shedding additive 1-pixel
-  points (each wing a six-cornered fan). The cubes (`cubes.cpp`) are eight mirror
+  flare is there while the image lies within the face and no nearer cube stands
+  between the eye and it (the slab test of the segment to the image against the
+  other seven cubes), and gone as soon as it leaves it (the native build reports the
+  frames that have one). The
+  butterflies (`butterflies.cpp`) are flapping white wings shedding additive 1-pixel
+  points (each wing a fan over its outline: six corners at a distance, ten within
+  6 m of the camera). The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
   rolls a quarter turn: at startup the scene renders a cube map of the world around
   them (128 x 128 faces, hazier than the view and blurred a little, as a brushed

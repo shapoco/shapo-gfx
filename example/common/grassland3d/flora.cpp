@@ -7,7 +7,9 @@ namespace {
 constexpr int TREE_TEX = 128, ROCK_TEX = 32, FLOWER_TEX = 32;
 constexpr float TREE_EXTENT = 4.4f;  // the impostor spans +-TREE_EXTENT around the trunk
 constexpr float ROCK_EXTENT = 1.35f;
+constexpr float FLOWER_EXTENT = 1.15f;  // around the head, in head radii
 constexpr uint16_t KEY = 0x1FF8;  // magenta, RGB565 byte-swapped (0xF81F)
+enum { PAINT_TREE, PAINT_ROCK, PAINT_FLOWER };
 
 const g3::Material MAT_BARK = {{0.38f, 0.26f, 0.15f, 1}, {0.38f, 0.26f, 0.15f, 1}, nullptr,
                                g3::BlendMode::NONE, 0, 0, 0, 0};
@@ -15,10 +17,17 @@ const g3::Material MAT_BARK = {{0.38f, 0.26f, 0.15f, 1}, {0.38f, 0.26f, 0.15f, 1
 // every which way
 const g3::Material MAT_LEAVES = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                  g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
+// The flowers' geometry and the stems of the cards are shaded on the CPU
+const g3::Material MAT_FLOWER = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
+                                 g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
+// The flower for its picture: lit by the renderer, white
+const g3::Material MAT_FLOWER_LIT = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
+                                     g3::MaterialFlags::DOUBLE_SIDED};
 const g3::Material MAT_STEM = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                g3::MaterialFlags::VERTEX_COLOR};
 const g3::Material MAT_ROCK = {{0.93f, 0.91f, 0.87f, 1}, {0.93f, 0.91f, 0.87f, 1}, nullptr,
                                g3::BlendMode::NONE, 0, 0, 0, 0};
+const colorf STEM_GREEN = {0.22f, 0.5f, 0.14f, 1};
 
 // Icosahedron
 const float ICO_T = 0.8506508f, ICO_S = 0.5257311f;
@@ -30,10 +39,22 @@ const uint8_t ICO_F[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},   {0, 7, 10}, {
                               {3, 9, 4},  {3, 4, 2},  {3, 2, 6},   {3, 6, 8},  {3, 8, 9},
                               {4, 9, 5},  {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}};
 
+// A vertex of the unit sphere moved to where it sits on the rock: pushed in
+// or out by noise, and shifted along the surface by a random amount of its
+// own, so that the facets come in all sizes and no two corners look alike.
+// The random part hangs on the vertex' direction (rounded), so the corners
+// shared by neighboring faces move together and the rock stays closed.
 vec3f roughen(const vec3f &d, uint32_t seed) {
+  const int qx = (int)std::lround(d.x * 1000.0f), qy = (int)std::lround(d.y * 1000.0f),
+            qz = (int)std::lround(d.z * 1000.0f);
+  const uint32_t h = hash2u(qx * 31 + qz, qy, seed + 9);
   const float n = fbm(d.x * 1.7f + 5.0f, d.z * 1.7f + d.y * 1.1f, 3, seed);
   const float n2 = fbm(d.y * 3.1f, d.x * 2.9f - d.z * 2.3f, 2, seed + 1);
-  return d * (1.0f + 0.22f * n + 0.08f * n2);
+  const float bump = hash1(h) - 0.5f;
+  const vec3f slide = {hash1(h ^ 0x1111u) - 0.5f, hash1(h ^ 0x2222u) - 0.5f, hash1(h ^ 0x3333u) - 0.5f};
+  vec3f p = d + slide * 0.44f;  // along the surface, roughly: most of an edge at most
+  p = g3::normalize(p) * (1.0f + 0.30f * n + 0.10f * n2 + 0.26f * bump);
+  return p;
 }
 // The icosahedron subdivided once: 80 triangles on the unit sphere
 template <typename F>
@@ -46,6 +67,10 @@ void forEachSphereFace(F f) {
   }
 }
 
+// The outline of a petal, (along it, across it) in head radii, from the root
+const float PETAL[6][2] = {{0.12f, 0}, {0.45f, 0.30f}, {0.85f, 0.26f},
+                                            {1.0f, 0},  {0.85f, -0.26f}, {0.45f, -0.30f}};
+
 }  // namespace
 
 bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
@@ -56,20 +81,26 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   cardVerts_ = pool.array<g3::Vertex>((size_t)CARDS_MAX * 4);
   cardIdx_ = pool.array<uint16_t>((size_t)CARDS_MAX * 6);
   cards_ = pool.array<Card>((size_t)CARDS_MAX);
-  stemVerts_ = pool.array<g3::Vertex>((size_t)FLOWERS_MAX * 2);
-  stemIdx_ = pool.array<uint16_t>((size_t)FLOWERS_MAX * 2);
+  flowerVerts_ = pool.array<g3::Vertex>((size_t)FLOWERS_3D_MAX * FLOWER_VERTS);
+  flowerIdx_ = pool.array<uint16_t>((size_t)FLOWERS_3D_MAX * FLOWER_TRIS * 3);
+  stemVerts_ = pool.array<g3::Vertex>((size_t)FLOWER_CARDS_MAX * 2);
+  stemIdx_ = pool.array<uint16_t>((size_t)FLOWER_CARDS_MAX * 2);
+  pointVerts_ = pool.array<g3::Vertex>((size_t)FLOWER_POINTS_MAX);
+  pointIdx_ = pool.array<uint16_t>((size_t)FLOWER_POINTS_MAX);
+  pointSize_ = pool.array<uint8_t>((size_t)FLOWER_POINTS_MAX);
   treeTex_[0] = pool.array<uint16_t>((size_t)TREE_TEX * TREE_TEX);
   treeTex_[1] = pool.array<uint16_t>((size_t)TREE_TEX * TREE_TEX);
   rockTex_ = pool.array<uint16_t>((size_t)ROCK_TEX * ROCK_TEX);
   flowerTex_ = pool.array<uint16_t>((size_t)FLOWER_TEX * FLOWER_TEX);
   uint16_t *scratch = pool.array<uint16_t>((size_t)TREE_TEX * TREE_TEX);
   if (!rockVerts_ || !rockIdx_ || !treeVerts_ || !treeIdx_ || !cardVerts_ || !cardIdx_ || !cards_ ||
-      !stemVerts_ || !stemIdx_ || !treeTex_[0] || !treeTex_[1] || !rockTex_ || !flowerTex_ || !scratch) {
+      !flowerVerts_ || !flowerIdx_ || !stemVerts_ || !stemIdx_ || !pointVerts_ || !pointIdx_ ||
+      !pointSize_ || !treeTex_[0] || !treeTex_[1] || !rockTex_ || !flowerTex_ || !scratch) {
     return false;
   }
   for (int i = 0; i < ROCK_TRIS * 3; i++) rockIdx_[i] = (uint16_t)i;
   for (int i = 0; i < TREE_TRIS * 3; i++) treeIdx_[i] = (uint16_t)i;
-  for (int i = 0; i < FLOWERS_MAX * 2; i++) stemIdx_[i] = (uint16_t)i;
+  for (int i = 0; i < FLOWER_CARDS_MAX * 2; i++) stemIdx_[i] = (uint16_t)i;
   for (int k = 0; k < TREE_KINDS; k++) buildTree(k);
   for (int i = 0; i < CARDS_MAX; i++) {
     uint16_t *q = cardIdx_ + i * 6;
@@ -77,9 +108,24 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
     q[0] = b; q[1] = b + 2; q[2] = b + 1;
     q[3] = b; q[4] = b + 3; q[5] = b + 2;
   }
+  // A flower: each petal a fan from its root over the five other corners,
+  // then the stem
+  for (int i = 0; i < FLOWERS_3D_MAX; i++) {
+    uint16_t *q = flowerIdx_ + i * FLOWER_TRIS * 3;
+    const uint16_t b = (uint16_t)(i * FLOWER_VERTS);
+    int n = 0;
+    for (int p = 0; p < PETALS; p++) {
+      const uint16_t r = (uint16_t)(b + p * PETAL_VERTS);
+      for (int k = 0; k < PETAL_TRIS; k++) {
+        q[n++] = r; q[n++] = (uint16_t)(r + 1 + k); q[n++] = (uint16_t)(r + 2 + k);
+      }
+    }
+    const uint16_t s = (uint16_t)(b + PETALS * PETAL_VERTS);
+    q[n++] = s; q[n++] = (uint16_t)(s + 1); q[n++] = (uint16_t)(s + 2);
+  }
 
-  // Rocks: the icosahedron subdivided once (80 faces), each vertex pushed
-  // in or out by noise, flat shaded (a vertex per corner)
+  // Rocks: the icosahedron subdivided once (80 faces), each vertex moved by
+  // roughen(), flat shaded (a vertex per corner)
   for (int var = 0; var < ROCK_VARIANTS; var++) {
     g3::Vertex *v = rockVerts_ + (size_t)var * ROCK_TRIS * 3;
     const uint32_t seed = 500 + (uint32_t)var * 31;
@@ -92,40 +138,18 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
     });
   }
 
-  // Flower: five white petals around a yellow heart (the petals take the
-  // tint of the vertex color)
-  for (int y = 0; y < FLOWER_TEX; y++) {
-    for (int x = 0; x < FLOWER_TEX; x++) {
-      const float px = (x + 0.5f) * (16.0f / FLOWER_TEX) - 8.0f;
-      const float py = (y + 0.5f) * (16.0f / FLOWER_TEX) - 8.0f;
-      float a = 0;
-      for (int k = 0; k < 5; k++) {
-        const float ang = k * (2 * PI / 5) + 0.3f;
-        const float cx = std::cos(ang) * 4.0f, cy = std::sin(ang) * 4.0f;
-        const float d = std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
-        a = std::fmax(a, clampf((3.4f - d) * (FLOWER_TEX / 16.0f), 0, 1));
-      }
-      const float dc = std::sqrt(px * px + py * py);
-      const bool heart = dc < 2.2f;
-      const uint32_t a4 = (uint32_t)(std::fmax(a, heart ? 1.0f : 0.0f) * 15.0f + 0.5f);
-      flowerTex_[y * FLOWER_TEX + x] =
-          heart ? g2::makeArgb4444(a4, 15, 12, 3) : g2::makeArgb4444(a4, 15, 15, 15);
-    }
-  }
-  flowerTexture_ = {g3::PixelFormat::ARGB4444, FLOWER_TEX, FLOWER_TEX, FLOWER_TEX * 2, flowerTex_};
-  flowerMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &flowerTexture_, g3::BlendMode::NONE, 0, 0, 0,
-                g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR |
-                    g3::MaterialFlags::DOUBLE_SIDED};
-
   // Impostors
   g3::Graphics3D off;
   off.init(TREE_TEX, TREE_TEX, arena, arenaBytes);
   if (!off.isInitialized()) return false;
-  paintImpostor(off, scratch, treeTex_[0], TREE_TEX, TREE_TEX, TREE_EXTENT, true, 0);
-  paintImpostor(off, scratch, treeTex_[1], TREE_TEX, TREE_TEX, TREE_EXTENT, true, 1);
+  paintImpostor(off, scratch, treeTex_[0], TREE_TEX, TREE_TEX, TREE_EXTENT, PAINT_TREE, 0);
+  paintImpostor(off, scratch, treeTex_[1], TREE_TEX, TREE_TEX, TREE_EXTENT, PAINT_TREE, 1);
   off.deinit();
   off.init(ROCK_TEX, ROCK_TEX, arena, arenaBytes);
-  paintImpostor(off, scratch, rockTex_, ROCK_TEX, ROCK_TEX, ROCK_EXTENT, false, 0);
+  paintImpostor(off, scratch, rockTex_, ROCK_TEX, ROCK_TEX, ROCK_EXTENT, PAINT_ROCK, 0);
+  off.deinit();
+  off.init(FLOWER_TEX, FLOWER_TEX, arena, arenaBytes);
+  paintImpostor(off, scratch, flowerTex_, FLOWER_TEX, FLOWER_TEX, FLOWER_EXTENT, PAINT_FLOWER, 0);
   off.deinit();
   for (int k = 0; k < 2; k++) {
     treeTexture_[k] = {g3::PixelFormat::ARGB4444, TREE_TEX, TREE_TEX, TREE_TEX * 2, treeTex_[k]};
@@ -137,30 +161,54 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   rockMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &rockTexture_, g3::BlendMode::NONE, 0, 0, 0,
               g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR |
                   g3::MaterialFlags::DOUBLE_SIDED};
+  flowerTexture_ = {g3::PixelFormat::ARGB4444, FLOWER_TEX, FLOWER_TEX, FLOWER_TEX * 2, flowerTex_};
+  flowerMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &flowerTexture_, g3::BlendMode::NONE, 0, 0, 0,
+                g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR |
+                    g3::MaterialFlags::DOUBLE_SIDED};
   return true;
 }
 
-// Draw a unit model (tree of scale 1 standing at the origin, or the rock of
-// radius 1 centered there) seen from the side, with the key color behind it,
-// and turn it into an ARGB4444 picture with the key transparent
+// Draw a unit model (a tree of scale 1 standing at the origin, the rock of
+// radius 1 centered there, or a flower's head of radius 1 centered there,
+// leaning towards the viewer) seen from the side, with the key color behind
+// it, and turn it into an ARGB4444 picture with the key transparent
 void Flora::paintImpostor(g3::Graphics3D &off, uint16_t *rgb, uint16_t *out, int w, int h,
-                          float halfExtent, bool tree, int kind) {
+                          float halfExtent, int what, int kind) {
   const g2::Surface s = {g2::PixelFormat::RGB565_SWAPPED, (int16_t)w, (int16_t)h, (uint32_t)(w * 2), rgb};
+  const bool tree = what == PAINT_TREE;
   off.setClearColor({1, 0, 1, 1});
   off.setOrthographicProjection(-halfExtent, halfExtent, tree ? 0.0f : -halfExtent,
                                 tree ? 2 * halfExtent : halfExtent, 1.0f, 200.0f);
   off.beginScene();
   off.loadIdentity();
-  off.lookAt({0, tree ? halfExtent : 0.0f, 100.0f}, {0, tree ? halfExtent : 0.0f, 0}, {0, 1, 0});
+  const float cy = tree ? halfExtent : 0.0f;
+  // The flower from 12 degrees above
+  const float eyeY = what == PAINT_FLOWER ? cy + 21.0f : cy;
+  off.lookAt({0, eyeY, 100.0f}, {0, cy, 0}, {0, 1, 0});
   // Lit from the upper left front, the way the sun mostly falls in the shots
   off.enableParallelLight({-0.5f, -0.8f, -0.4f}, {1.0f, 0.97f, 0.9f, 1});
   off.enableEnvironmentLight({0.42f, 0.46f, 0.52f, 1});
-  if (tree) {
+  if (what == PAINT_TREE) {
     Tree t = {{0, 0, 0}, 1.0f, (uint8_t)kind};
     putTree(off, t);
-  } else {
+  } else if (what == PAINT_ROCK) {
     Rock k = {{0, 0, 0}, {1, 1, 1}, 0.0f, 0};
     putRock(off, k);
+  } else {
+    // Seen from the side, a little above, as the camera mostly sees them
+    // (the heads lean at most 20 degrees, so the cards look no different
+    // from the geometry); the head leans 10 degrees towards the viewer
+    // (+Z). White: the card's vertex color tints it. No stem: the card gets
+    // a line for one.
+    const float tilt = 10.0f * PI / 180.0f, st = std::sin(tilt), ct = std::cos(tilt);
+    const vec3f n = {0, ct, st}, a = {1, 0, 0}, b = {0, st, -ct};
+    g3::Vertex v[FLOWER_VERTS];
+    putFlower(v, {0, 0, 0}, n, a, b, 1.0f, 0.2f, {0, -0.01f, 0}, {1, 0, 0}, {1, 1, 1, 1},
+              {1, 1, 1, 1}, {1, 1, 1, 1});
+    const g3::VertexBuffer vb = {(uint16_t)(PETALS * PETAL_VERTS), v};
+    const g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(PETALS * PETAL_TRIS * 3),
+                                &vb, flowerIdx_, &MAT_FLOWER_LIT};
+    off.putPrimitive(prim);
   }
   off.endScene();
   off.beginRender();
@@ -175,6 +223,36 @@ void Flora::paintImpostor(g3::Graphics3D &off, uint16_t *rgb, uint16_t *out, int
     const g2::Color c = g2::rgb565ToColor(g2::bswap16(p));
     out[i] = g2::colorToArgb4444(c | 0xFF000000u);
   }
+}
+
+// A flower: five petals, each a six-cornered fan from its root at the heart
+// to its tip, bending up towards the tip so that the head is a bowl;
+// the root is white and the color grows along the petal. The stem is a
+// triangle, wide at the foot and ending under the head, its width across
+// `side` (the camera's right, so it keeps its width from where it is seen).
+void Flora::putFlower(g3::Vertex *v, const vec3f &head, const vec3f &n, const vec3f &a,
+                      const vec3f &b, float s, float yaw0, const vec3f &foot, const vec3f &side,
+                      const colorf &petal, const colorf &root, const colorf &stem) {
+  const g2::Color cPetal = toColor(petal), cRoot = toColor(root), cMid = toColor(lerpc(root, petal, 0.55f));
+  int k = 0;
+  for (int p = 0; p < PETALS; p++) {
+    const float ang = yaw0 + p * (2 * PI / PETALS);
+    const float ca = std::cos(ang), sa = std::sin(ang);
+    const vec3f out = a * ca + b * sa, across = a * (-sa) + b * ca;
+    for (int j = 0; j < PETAL_VERTS; j++) {
+      const float along = PETAL[j][0], wide = PETAL[j][1];
+      // The petal bends up ever more steeply towards its tip: the head is
+      // a bowl, not a plate, seen from the side too
+      const vec3f pos = head + out * (along * s) + across * (wide * s) + n * (1.0f * along * along * s);
+      const g2::Color c = j == 0 ? cRoot : (j == 1 || j == PETAL_VERTS - 1) ? cMid : cPetal;
+      v[k++] = {pos, n, {0, 0}, c};
+    }
+  }
+  const g2::Color cStem = toColor(stem), cStemTop = toColor(lerpc(stem, {0.5f, 0.75f, 0.3f, 1}, 0.4f));
+  const float hw = 0.11f * s;
+  v[k++] = {foot - side * hw, {0, 1, 0}, {0, 0}, cStem};
+  v[k++] = {foot + side * hw, {0, 1, 0}, {0, 0}, cStem};
+  v[k++] = {head - n * (0.02f * s), {0, 1, 0}, {0, 0}, cStemTop};
 }
 
 // A broadleaf tree of scale 1 (about 7 m): the trunk forks a little under
@@ -279,30 +357,36 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
   const vec3f right = cam.right;
   const vec3f facing = {-cam.forward.x, 0, -cam.forward.z};
 
-  // Trees and rocks: geometry when near, a card otherwise
+  // Trees and rocks: geometry when near, a card otherwise. Their feet are
+  // put on the ground as the terrain mesh draws it (coarser far away than
+  // the heightfield they were placed on), so the cards do not float
   f.applyLights(r);
   for (int i = 0; i < w.treeCount(); i++) {
-    const Tree &t = w.tree(i);
+    Tree t = w.tree(i);
     const float dx = t.pos.x - cam.eye.x, dz = t.pos.z - cam.eye.z;
     const float dist = std::sqrt(dx * dx + dz * dz);
     if (dist > 8.0f * t.scale && !cam.inHorizontalFov(t.pos, cosLimit)) continue;
+    t.pos.y = f.groundAt(t.pos.x, t.pos.z) - 0.1f * t.scale;
     if (near3d && dist < tree3d_ * t.scale) {
       putTree(r, t);
     } else if (nc < CARDS_MAX) {
       const float cover = World::cloudShadow(t.pos.x, t.pos.z, f.windPhase);
       const colorf c = f.shade({1, 1, 1, 1}, {0, 1, 0}, dist, cover);
       // The impostor was lit at paint time: only the haze and the shadow are
-      // applied here, around a neutral brightness
-      cards[nc++] = {t.pos, right * (TREE_EXTENT * t.scale), {0, 2 * TREE_EXTENT * t.scale, 0},
+      // applied here, around a neutral brightness. Its foot sinks a little
+      // further, under the slopes the mesh cuts across
+      const vec3f base = {t.pos.x, t.pos.y - 0.25f * t.scale, t.pos.z};
+      cards[nc++] = {base, right * (TREE_EXTENT * t.scale), {0, 2 * TREE_EXTENT * t.scale, 0},
                      facing, &treeMat_[t.kind], toColor({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1})};
     }
   }
   for (int i = 0; i < w.rockCount(); i++) {
-    const Rock &k = w.rock(i);
+    Rock k = w.rock(i);
     const float dx = k.pos.x - cam.eye.x, dz = k.pos.z - cam.eye.z;
     const float dist = std::sqrt(dx * dx + dz * dz);
     const float big = std::fmax(k.size.x, std::fmax(k.size.y, k.size.z));
     if (dist > 4.0f * big && !cam.inHorizontalFov(k.pos, cosLimit)) continue;
+    k.pos.y = f.groundAt(k.pos.x, k.pos.z) - k.size.y * 0.35f;
     if (near3d && dist < ROCK_3D_DIST * big) {
       putRock(r, k);
     } else if (nc < CARDS_MAX && dist < 260.0f) {
@@ -315,74 +399,117 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     }
   }
 
-  // Flowers: cells of a meter in the dense patches of the density map. The
-  // cells are visited by blocks of 4 m, nearest block first; a block whose
-  // center is well below the density threshold holds none (the noise behind
-  // the density has a 26 m scale, so it cannot rise that much within one)
-  int nStems = 0;
+  // Flowers: at most one per 1 m cell, everywhere but thicker in the patches
+  // of the density map. The cells are visited by blocks of 4 m (the density
+  // once per block, the view test too), nearest block first, so that a full
+  // buffer drops the far ones. The level of detail follows the size of the
+  // head on the screen: geometry above about 18 pixels, a card above 4, a
+  // point of 2 pixels beyond and of 1 pixel farther still.
+  int n3 = 0, nStems = 0, nPts = 0;
   if (near3d) {
     constexpr int BLOCK = 4;
+    constexpr float HEAD = 0.23f;  // the typical diameter of a head, m
+    const float focal = f.height * 0.5f / std::tan(cam.fovY * 0.5f);  // pixels per radian, about
+    const float d3d = std::fmin(9.0f, HEAD * focal / 18.0f);
+    const float dCard = std::fmin(30.0f, HEAD * focal / 4.5f);
+    const float dStem = dCard * 0.6f;
+    const float dPoint2 = HEAD * focal / 2.5f;
     const int bx0 = (int)std::floor(cam.eye.x / BLOCK), bz0 = (int)std::floor(cam.eye.z / BLOCK);
     const int RB = (int)(FLOWER_RADIUS / BLOCK) + 1;
     const float cosLimitWide = cam.cosHalfFovX(0.6f);
     const float reach = FLOWER_RADIUS + BLOCK;
-    for (int ring = 0; ring <= RB && nc < CARDS_MAX; ring++) {
-      for (int dz = -ring; dz <= ring && nc < CARDS_MAX; dz++) {
-        for (int dx = -ring; dx <= ring && nc < CARDS_MAX; dx++) {
-          if (std::abs(dx) != ring && std::abs(dz) != ring) continue;
-          const float bxc = (bx0 + dx + 0.5f) * BLOCK, bzc = (bz0 + dz + 0.5f) * BLOCK;
-          const float bdx = bxc - cam.eye.x, bdz = bzc - cam.eye.z;
-          const float bd2 = bdx * bdx + bdz * bdz;
-          if (bd2 > reach * reach) continue;
-          if (bd2 > 36.0f && !cam.inHorizontalFov({bxc, cam.eye.y, bzc}, cosLimitWide)) continue;
-          if (World::flowerNoise(bxc, bzc) < 0.45f) continue;
-          for (int cj = 0; cj < BLOCK * BLOCK && nc < CARDS_MAX; cj++) {
+    for (int ring = 0; ring <= RB && nPts < FLOWER_POINTS_MAX; ring++) {
+      const int blocks = ringCells(ring);
+      for (int k = 0; k < blocks && nPts < FLOWER_POINTS_MAX; k++) {
+        int dx, dz;
+        ringCell(ring, k, dx, dz);
+        const float bxc = (bx0 + dx + 0.5f) * BLOCK, bzc = (bz0 + dz + 0.5f) * BLOCK;
+        const float bdx = bxc - cam.eye.x, bdz = bzc - cam.eye.z;
+        const float bd2 = bdx * bdx + bdz * bdz;
+        if (bd2 > reach * reach) continue;
+        if (bd2 > 36.0f && !cam.inHorizontalFov({bxc, cam.eye.y, bzc}, cosLimitWide)) continue;
+        const float fill = 0.05f + 0.11f * World::flowerDensity(bxc, bzc);
+        for (int cj = 0; cj < BLOCK * BLOCK && nPts < FLOWER_POINTS_MAX; cj++) {
           const int cx = (bx0 + dx) * BLOCK + (cj & 3), cz = (bz0 + dz) * BLOCK + (cj >> 2);
           const uint32_t h = hash2u(cx, cz, 140);
+          if (hash1(h ^ 0xabcu) > fill) continue;
           const float x = cx + hash1(h), z = cz + hash1(h ^ 0x77777u);
           const float ddx = x - cam.eye.x, ddz = z - cam.eye.z;
           const float d2 = ddx * ddx + ddz * ddz;
           if (d2 > FLOWER_RADIUS * FLOWER_RADIUS) continue;
           if (d2 > 4.0f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
-          const float dens = World::flowerDensity(x, z);
-          if (dens * 1.4f < hash1(h ^ 0xabcu)) continue;
           const float dist = std::sqrt(d2);
           const float hue = hash1(h ^ 0x5555u);  // 0 yellow .. 1 red
           const colorf petal = hue < 0.5f ? lerpc({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
                                           : lerpc({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
-          const colorf c = f.shade(petal, {0, 1, 0}, dist, World::cloudShadow(x, z, f.windPhase));
+          const float cover = World::cloudShadow(x, z, f.windPhase);
+          const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
           const float s = 0.09f + 0.05f * hash1(h ^ 0x999u);
           const float ground = f.groundAt(x, z);
-          const vec3f head = {x, ground + 0.16f + 0.14f * hash1(h ^ 0x4321u), z};
-          // The head is a disc tilted its own way: the normal leans from
-          // vertical by `tilt` towards the yaw direction
-          const float yaw = hash1(h ^ 0x2468u) * 2 * PI, tilt = 0.55f + 0.5f * hash1(h ^ 0x1357u);
-          const float st = std::sin(tilt), ct = std::cos(tilt), sy = std::sin(yaw), cy = std::cos(yaw);
-          const vec3f n = {st * sy, ct, st * cy};
-          const vec3f a = {cy, 0, -sy};         // across the lean, horizontal
-          const vec3f b = {-ct * sy, st, -ct * cy};  // along the lean, up the slope of the disc
-          const g2::Color col = toColor(c);
-          cards[nc++] = {head - b * s, a * s, b * (2 * s), n, &flowerMat_, col};
-          if (nStems < FLOWERS_MAX) {
-            const colorf sc = f.shade({0.22f, 0.5f, 0.14f, 1}, {0, 1, 0}, dist,
-                                      World::cloudShadow(x, z, f.windPhase));
-            const g2::Color scol = toColor(sc);
-            stemVerts_[nStems * 2] = {{x, ground, z}, {0, 1, 0}, {0, 0}, scol};
-            stemVerts_[nStems * 2 + 1] = {head, {0, 1, 0}, {0, 0}, scol};
-            nStems++;
-          }
+          const float height = 0.16f + 0.14f * hash1(h ^ 0x4321u);
+          // The wind bends the stem: the head moves, the foot stays
+          const vec2f sw = f.sway(x, z);
+          const float bend = height * (0.8f + 0.4f * hash1(h ^ 0x8181u));
+          const vec3f head = {x + sw.x * bend, ground + height - (sw.x * sw.x + sw.y * sw.y) * bend,
+                              z + sw.y * bend};
+          if (dist < d3d && n3 < FLOWERS_3D_MAX) {
+            // Geometry: the head is a bowl tilted its own way, its normal
+            // leaning from vertical by `tilt` (up to 20 degrees, so that the
+            // switch to a card, which shows one seen from the side, does not
+            // show) towards the yaw direction
+            const float yaw = hash1(h ^ 0x2468u) * 2 * PI;
+            const float tilt = (20.0f * PI / 180.0f) * hash1(h ^ 0x1357u);
+            const float st = std::sin(tilt), ct = std::cos(tilt), sy = std::sin(yaw), cy = std::cos(yaw);
+            const vec3f nrm = {st * sy, ct, st * cy};
+            const vec3f a = {cy, 0, -sy};             // across the lean, horizontal
+            const vec3f b = {-ct * sy, st, -ct * cy};  // along the lean, up the slope of the disc
+            const colorf white = f.shade({1, 1, 0.95f, 1}, {0, 1, 0}, dist, cover);
+            const colorf stem = f.shade(STEM_GREEN, {0, 1, 0}, dist, cover);
+            putFlower(flowerVerts_ + n3 * FLOWER_VERTS, head, nrm, a, b, s,
+                      hash1(h ^ 0x6c6cu) * 2 * PI, {x, ground - 0.01f, z}, right, c, white, stem);
+            n3++;
+          } else if (dist < dCard && nc < CARDS_MAX) {
+            const float e = FLOWER_EXTENT * s;
+            cards[nc++] = {head - vec3f{0, e, 0}, right * e, {0, 2 * e, 0}, facing, &flowerMat_, toColor(c)};
+            if (dist < dStem && nStems < FLOWER_CARDS_MAX) {
+              const g2::Color scol = toColor(f.shade(STEM_GREEN, {0, 1, 0}, dist, cover));
+              stemVerts_[nStems * 2] = {{x, ground, z}, {0, 1, 0}, {0, 0}, scol};
+              stemVerts_[nStems * 2 + 1] = {head, {0, 1, 0}, {0, 0}, scol};
+              nStems++;
+            }
+          } else {
+            pointSize_[nPts] = dist < dPoint2 ? 2 : 1;
+            pointVerts_[nPts++] = {head, {0, 1, 0}, {0, 0}, toColor(c)};
           }
         }
       }
     }
   }
   flushCards(r, cards, nc);
+  r.disableParallelLight();
+  r.disableEnvironmentLight();
+  if (n3 > 0) {
+    g3::VertexBuffer vb = {(uint16_t)(n3 * FLOWER_VERTS), flowerVerts_};
+    g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(n3 * FLOWER_TRIS * 3), &vb,
+                          flowerIdx_, &MAT_FLOWER};
+    r.putPrimitive(prim);
+  }
   if (nStems > 0) {
-    r.disableParallelLight();
-    r.disableEnvironmentLight();
     g3::VertexBuffer vb = {(uint16_t)(nStems * 2), stemVerts_};
     g3::Primitive stems = {g3::PrimitiveType::LINES, 0, (uint16_t)(nStems * 2), &vb, stemIdx_, &MAT_STEM};
     r.putPrimitive(stems);
+  }
+  // The points, one primitive per size
+  for (int size = 2; size >= 1 && nPts > 0; size--) {
+    int m = 0;
+    for (int i = 0; i < nPts; i++) {
+      if (pointSize_[i] == size) pointIdx_[m++] = (uint16_t)i;
+    }
+    if (m == 0) continue;
+    g3::VertexBuffer vb = {(uint16_t)nPts, pointVerts_};
+    g3::Primitive pts = {g3::PrimitiveType::POINTS, 0, (uint16_t)m, &vb, pointIdx_, &MAT_STEM};
+    r.setPointSize(size);
+    r.putPrimitive(pts);
   }
 }
 

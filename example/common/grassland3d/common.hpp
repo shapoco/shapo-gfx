@@ -116,6 +116,27 @@ inline float fbm(float x, float y, int octaves, uint32_t seed = 0) {
   return sum / norm;
 }
 
+// The cells of a grid visited nearest first, by square rings around the
+// origin: the k-th cell (0 <= k < ringCells(ring)) of the ring of cells at
+// Chebyshev distance `ring`
+inline int ringCells(int ring) { return ring == 0 ? 1 : 8 * ring; }
+inline void ringCell(int ring, int k, int &dx, int &dz) {
+  if (ring == 0) {
+    dx = dz = 0;
+    return;
+  }
+  const int side = 2 * ring;
+  if (k < side) {
+    dx = -ring + k, dz = -ring;
+  } else if (k < 2 * side) {
+    dx = ring, dz = -ring + (k - side);
+  } else if (k < 3 * side) {
+    dx = ring - (k - 2 * side), dz = ring;
+  } else {
+    dx = -ring, dz = ring - (k - 3 * side);
+  }
+}
+
 // A small xorshift generator for the parts that want a stream of randoms
 class Rng {
  public:
@@ -269,6 +290,16 @@ struct Frame {
   void applyLights(g3::Graphics3D &r) const {
     r.enableParallelLight(-sunDir, lightColor);
     r.enableEnvironmentLight(ambientColor);
+  }
+  // The wind at a point: how far the top of a plant of unit height leans
+  // (horizontal, in meters), two travelling waves and a gust field
+  vec2f sway(float x, float z) const {
+    const float along = x * windDir.x + z * windDir.y;
+    const float w = std::sin(windPhase * 1.6f - along * 0.45f) * 0.6f +
+                    std::sin(windPhase * 2.7f - along * 1.3f + x * 0.4f) * 0.25f;
+    const float gust = 0.5f + valueNoise(x / 9.0f - windPhase * 0.35f, z / 9.0f, 61);
+    const float a = (0.35f + w) * gust * 0.11f * windStrength;
+    return {windDir.x * a, windDir.y * a};
   }
 };
 

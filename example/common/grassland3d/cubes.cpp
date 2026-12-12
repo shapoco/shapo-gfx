@@ -120,9 +120,10 @@ void Cubes::updateSphereMap(const Frame &f) {
   }
 }
 
-bool Cubes::occludes(const vec3f &from, const vec3f &dir) const {
+bool Cubes::occludes(const vec3f &from, const vec3f &dir, float tMax, int skip) const {
   const float h = CUBE_SIZE * 0.5f;
   for (int i = 0; i < 8; i++) {
+    if (i == skip) continue;
     const mat4f m = cubeMatrix(i);
     const vec3f c = m.transformPoint({0, 0, 0});
     // The slab test in the cube's own axes
@@ -143,7 +144,7 @@ bool Cubes::occludes(const vec3f &from, const vec3f &dir) const {
       }
       if (t0 > tNear) tNear = t0;
       if (t1 < tFar) tFar = t1;
-      if (tNear > tFar || tFar < 0) miss = true;
+      if (tNear > tFar || tFar < 0 || tNear > tMax) miss = true;
     }
     if (!miss) return true;
   }
@@ -268,6 +269,9 @@ int Cubes::sunFlares(const Frame &f, Flare *out, int max) const {
       const float u = g3::dot(rel, g3::normalize(m.transformDir(FACE_RIGHT[face])));
       const float v = g3::dot(rel, g3::normalize(m.transformDir(FACE_UP[face])));
       if (std::fabs(u) > h || std::fabs(v) > h) continue;
+      // Hidden behind a nearer cube? (The segment from the eye to the
+      // image, short of the face itself.)
+      if (occludes(f.cam.eye, d, t * 0.999f, i)) continue;
       float sx, sy;
       if (!f.cam.project(p, f.width, f.height, sx, sy)) continue;
       if (sx < -20 || sy < -20 || sx > f.width + 20 || sy > f.height + 20) continue;
