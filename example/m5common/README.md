@@ -12,7 +12,7 @@ built for the browser by `example/wasm/demorig/`) and grassland3d
 
 ```sh
 cd example/m5cores3/demorig
-./build.sh             # ESP-IDF from $IDF_ROOT (default ~/esp/5.5)
+./build.sh             # ESP-IDF from $IDF_PATH (default ~/esp/esp-idf)
 ./run.sh [PORT]        # build and flash
 ./monitor.sh [PORT]    # serial log
 ```

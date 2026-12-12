@@ -1,6 +1,6 @@
 # demorig for M5Stack Tab5 (ESP32-P4, 720x1280 MIPI-DSI, touch). See example/m5common/README.md.
 #
-#   ./build.sh    # or: source $IDF_ROOT/esp-idf/export.sh; idf.py build
+#   ./build.sh    # or: source $IDF_PATH/export.sh; idf.py build
 #   ./run.sh      # build and flash
 #   ./monitor.sh  # serial log (frame rate and timings every 2 seconds)
 #

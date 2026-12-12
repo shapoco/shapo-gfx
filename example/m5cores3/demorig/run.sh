@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build and flash. Pass the port as the first argument, or let esptool find it.
 set -eux
-IDF_ROOT="${IDF_ROOT:-${HOME}/esp/5.5}"
+IDF_PATH="${IDF_PATH:-${HOME}/esp/esp-idf}"
 cd "$(dirname "$0")"
-source "${IDF_ROOT}/esp-idf/export.sh"
+source "${IDF_PATH}/export.sh"
 idf.py build
 if [ $# -ge 1 ]; then idf.py -p "$1" flash; else idf.py flash; fi

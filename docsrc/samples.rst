@@ -157,7 +157,7 @@ ShapoGFX はリポジトリ自身をコンポーネントとして取り込み�
 .. code-block:: sh
 
    cd example/m5cores3/demorig
-   ./build.sh          # ビルド (ESP-IDF は IDF_ROOT、既定 ~/esp/5.5)
+   ./build.sh          # ビルド (ESP-IDF は IDF_PATH、既定 ~/esp/esp-idf)
    ./run.sh [PORT]     # ビルドして書き込み
    ./monitor.sh [PORT] # シリアルログ
 
