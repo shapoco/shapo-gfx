@@ -256,6 +256,23 @@ void Director::nextShot(float t, const vec3f &sunDir) {
       sh.pitch0 = sh.pitch1 - 6.0f * DEG;
       break;
   }
+  // A move that travels (dolly, orbit) runs on a straight line between its
+  // two ends, each on the ground: a ridge between them would rise through
+  // the line. Where the ground gets closer to the line than the clearance,
+  // the whole line is lifted by what it lacks (sampled every metre, the
+  // ground's finest bumps are 7 m wide)
+  if (sh.move == Move::DOLLY || sh.move == Move::ORBIT) {
+    const float clearance = std::fmin(eyeHeight, 0.6f);
+    const float len = g3::length(sh.eye1 - sh.eye0);
+    const int n = (int)clampf(std::ceil(len), 2.0f, 128.0f);
+    float lift = 0;
+    for (int i = 1; i < n; i++) {
+      const vec3f e = g3::lerp(sh.eye0, sh.eye1, (float)i / (float)n);
+      lift = std::fmax(lift, groundAt(e.x, e.z) + clearance - e.y);
+    }
+    sh.eye0.y += lift;
+    sh.eye1.y += lift;
+  }
   lastYaw_ = sh.yaw1;
   shot_ = sh;
   shotStart_ = t;
