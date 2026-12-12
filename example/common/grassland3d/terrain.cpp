@@ -37,7 +37,7 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 
 }  // namespace
 
-bool Terrain::init(Pool &pool, const colorf &shadowColor) {
+bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColor) {
   verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
   indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 12);
   base_ = pool.array<colorf>((size_t)RINGS * VERTS * VERTS);
@@ -48,18 +48,21 @@ bool Terrain::init(Pool &pool, const colorf &shadowColor) {
     if (!groundTex_[k]) return false;
   }
 
-  // Tileable grass texture whose average is GRASS: blotches of two scales
-  // and fine streaks
+  // Tileable grass texture whose average is GRASS under the flat light
+  // (the textured rings are unlit, so the light is baked in; the rings
+  // around them are lit on the CPU from the same GRASS): blotches of two
+  // scales and fine streaks
+  const colorf lit = {GRASS.r * flatLight.r, GRASS.g * flatLight.g, GRASS.b * flatLight.b, 1};
   for (int y = 0; y < TEX_N; y++) {
     for (int x = 0; x < TEX_N; x++) {
       const float u = (float)x / TEX_N, v = (float)y / TEX_N;
-      const float a = tileNoise(u * 4, v * 4, 4, 101);
-      const float b = tileNoise(u * 16, v * 16, 16, 102);
-      const float s = tileNoise(u * 32, v * 8, 8, 103);
-      const float k = 0.78f + 0.24f * a + 0.2f * (b - 0.5f) + 0.12f * (s - 0.5f);
+      const float a = tileNoise(u * 16, v * 16, 16, 101);
+      const float b = tileNoise(u * 32, v * 32, 32, 102);
+      const float s = tileNoise(u * 64, v * 64, 64, 103);
+      const float k = 0.975f + 0.1f * a + 0.1f * (b - 0.5f) + 0.05f * (s - 0.5f);
       const float yellow = 0.08f * (b - 0.5f);
-      const colorf c = {clampf(GRASS.r * k + yellow, 0, 1), clampf(GRASS.g * k, 0, 1),
-                        clampf(GRASS.b * k - yellow * 0.5f, 0, 1), 1};
+      const colorf c = {clampf(lit.r * k + yellow, 0, 1), clampf(lit.g * k, 0, 1),
+                        clampf(lit.b * k - yellow * 0.5f, 0, 1), 1};
       // The same texel in every shade of the cloud shadow
       for (int lv = 0; lv < TINT_LEVELS; lv++) {
         const colorf t = lerpc({1, 1, 1, 1}, shadowColor, (float)lv / (TINT_LEVELS - 1));

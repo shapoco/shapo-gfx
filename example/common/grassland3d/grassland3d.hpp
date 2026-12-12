@@ -83,6 +83,7 @@ class Demo {
   const g3::Graphics3D &renderer() const { return r_[frontRenderer()]; }
   const Cubes &cubes() const { return cubes_; }
   const EnvMap &envMap() const { return envMap_; }
+  const Flora &flora() const { return flora_; }
   int reflectedSunCount() const { return reflFlares_; }  // the sun's images in the cubes this frame
   const Camera &camera() const { return frame_.cam; }
   int width() const { return width_; }
@@ -94,6 +95,9 @@ class Demo {
   void forceSubject(int s) { director_.forceSubject((Director::Subject)s); }
   // Adaptive detail: lower when a frame takes longer than the budget
   void setFrameBudget(float seconds) { budget_ = seconds; }
+  // Debugging: the distance (times the tree's scale) under which a tree is
+  // geometry rather than cards
+  void setTree3dDistance(float d) { flora_.setTree3dDistance(d); }
   // Debugging: hold the camera at a place and attitude (radians) instead of
   // the director's and the pointer's
   void holdCamera(const vec3f &eye, float yaw, float pitch) {

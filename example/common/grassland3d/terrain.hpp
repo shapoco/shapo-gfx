@@ -22,7 +22,11 @@ class Terrain : public HeightField {
  public:
   // The shadow color: what the ground is multiplied by under full cloud cover
   // (Frame::shadowColor); the textures of the shaded ground are made here
-  bool init(Pool &pool, const colorf &shadowColor);
+  // `flatLight` is what the CPU lighting multiplies level ground by in the
+  // open (Frame::shade of white, normal up, no distance), baked into the
+  // texture so that the textured ground matches the lit rings around it;
+  // `shadowColor` the tint under full cloud cover
+  bool init(Pool &pool, const colorf &flatLight, const colorf &shadowColor);
   // Add the rings around the camera of f to the current layer. `textured`
   // false draws the inner ring like the others (for the reflection map).
   void build(g3::Graphics3D &r, const Frame &f, bool textured);

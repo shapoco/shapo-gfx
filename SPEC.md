@@ -2372,7 +2372,9 @@ served as a static site.
   is that fine because triangles crossing the near plane are dropped, not clipped),
   whose heights, normals and base colors are cached per ring and rebuilt only when
   the snapped center moves; the two inner rings are textured and unlit with white
-  vertices, so their spans take the rasterizer's copy path, and only the vertices in
+  vertices, so their spans take the rasterizer's copy path (the texture has the
+  lighting of level ground in the open baked in, so it matches the lit rings around
+  it and their border does not show), and only the vertices in
   view are recolored each frame (the outer rings every second or fourth frame). The
   lakes (`water.cpp`): the hollows under the water level (`World::waterLevel()`, a
   tenth of the way up the range of heights over the fields) are water. The terrain
@@ -2406,8 +2408,20 @@ served as a static site.
   but not within 1.2 m of the eye, of widths from a hand's breadth to a bush (most of
   them small), leaning in the wind; the share of cells with a tuft adapts to a frame
   budget. Trees and rocks (`flora.cpp`) are
-  billboards from pictures of their meshes drawn at startup, and the meshes
-  themselves when near: a broadleaf tree is a trunk forking into four limbs under a
+  billboards from pictures of their meshes drawn at startup (a tree's billboard is
+  two cards, the trunk's narrow strip and the crown's wide one, measured from the
+  painted texels, so that little of the transparent picture is scanned), and the
+  meshes themselves when near. Half of the trees are shrubs: the upper half of a
+  crown standing on the ground, no trunk (near, the crown's upper-half triangles
+  around the ground point; far, one card of the picture's crown down to its middle).
+  Trees are 4 to 12 m, the largest three times the smallest. They gather loosely
+  on the low ground (hollows, valleys, the lake shores) and are rare on the heights:
+  each jittered 32 m grid cell keeps its tree with a chance that is a logistic
+  curve of how much of the ground 60 and 120 m around lies higher (`World::lowness`:
+  0 on a hilltop, 1 in a hollow, about a half on a slope, where the chance is even).
+  A broadleaf tree is a
+  trunk with three roots running out of its foot into the ground (three-sided
+  pyramids in the bark's color) and forking into four limbs under a
   crown of 400 loose triangles in a lumpy ellipsoid, large and sparse at the heart
   (covering the inside cheaply), small and dense towards the edge (where the
   silhouette gets its detail), dark inside and underneath, light on top and at the
@@ -2467,7 +2481,10 @@ served as a static site.
   at all. The lens flare of the sun is withheld while a cube hides it. The director
   (`director.cpp`) cuts every 20 seconds to a new shot (the cubes, a tree, a rock,
   flowers, butterflies or the landscape, framed off center and panning, dollying,
-  zooming, tilting, orbiting or rising, with a lens of 36 to 55 degrees), fading to
+  zooming, tilting, orbiting or rising, with a lens of 36 to 55 degrees; a viewpoint
+  inside a tree, a shrub or a rock is never taken, one right beside them avoided,
+  and a travelling move is shortened until its far end is clear, by
+  `World::insideObject`), fading to
   white and back; a tap or a click fades out at once while the move goes on, so the
   camera never jumps. The frame rate is drawn faintly in the top right corner.
   `Demo::drawBand()` draws any band of rows, so two cores can share a frame; given a

@@ -118,11 +118,26 @@ static void writePpm16(const char *path, const uint16_t *px, int w, int h) {
 
 static void writePpm(const char *path) { writePpm16(path, fb, screenW, screenH); }
 
-// The cubes' environment map (envmap.hpp), as <dir>/envmap.ppm
+// The cubes' environment map (envmap.hpp) as <dir>/envmap.ppm, and the
+// trees' pictures (ARGB4444, over magenta) as <dir>/tree<kind>.ppm
 static void writeEnvMaps(const char *dir) {
   char name[512];
   std::snprintf(name, sizeof(name), "%s/envmap.ppm", dir);
   writePpm16(name, demo.envMap().texels(), grassland3d::EnvMap::N, grassland3d::EnvMap::N);
+  const int n = grassland3d::Flora::treeTextureSize();
+  static uint16_t rgb[256 * 256];
+  for (int k = 0; k < grassland3d::Flora::TREE_KINDS && n * n <= 256 * 256; k++) {
+    const uint16_t *px = demo.flora().treeImpostor(k);
+    for (int i = 0; i < n * n; i++) {
+      const uint16_t p = px[i];
+      const int a = p >> 12, r = (p >> 8) & 15, g = (p >> 4) & 15, b = p & 15;
+      const int rr = (r * 17 * a + 255 * (15 - a)) / 15, gg = (g * 17 * a) / 15,
+                bb = (b * 17 * a + 255 * (15 - a)) / 15;
+      rgb[i] = g2::bswap16((uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3)));
+    }
+    std::snprintf(name, sizeof(name), "%s/tree%d.ppm", dir, k);
+    writePpm16(name, rgb, n, n);
+  }
 }
 
 int main(int argc, char **argv) {
@@ -144,6 +159,8 @@ int main(int argc, char **argv) {
   // GRASSLAND3D_SUBJECT=n (0 cubes, 1 tree, 2 rock, 3 flowers, 4 butterflies, 5
   // landscape, 6 lake): every shot of that subject
   if (const char *subj = std::getenv("GRASSLAND3D_SUBJECT")) demo.forceSubject(std::atoi(subj));
+  // GRASSLAND3D_TREE3D=d: trees nearer than d times their scale are geometry
+  if (const char *d = std::getenv("GRASSLAND3D_TREE3D")) demo.setTree3dDistance((float)std::atof(d));
   // GRASSLAND3D_CAMERA=x,y,z,yaw,pitch (meters, degrees): the camera held there
   if (const char *cam = std::getenv("GRASSLAND3D_CAMERA")) {
     float x, y, z, yaw, pitch;

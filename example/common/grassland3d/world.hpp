@@ -11,7 +11,7 @@
 namespace grassland3d {
 
 constexpr float WORLD_HALF = 240.0f;  // the camera roams within +-WORLD_HALF
-constexpr int TREE_MAX = 64;
+constexpr int TREE_MAX = 96;
 constexpr int ROCK_MAX = 96;
 constexpr int ROCK_VARIANTS = 3;
 
@@ -19,6 +19,7 @@ struct Tree {
   vec3f pos;    // base on the ground
   float scale;  // 1 = a 7 m tree
   uint8_t kind; // one of the broadleaf shapes (Flora builds TREE_KINDS)
+  bool shrub;   // a shrub: the upper half of the crown alone, on the ground, no trunk
 };
 
 struct Rock {
@@ -53,9 +54,15 @@ class World {
   const Tree &tree(int i) const { return trees_[i]; }
   int rockCount() const { return rockCount_; }
   const Rock &rock(int i) const { return rocks_[i]; }
+  // Is the point within `margin` of a tree's trunk or crown, a shrub or a
+  // rock (their bounding shapes)? For keeping the camera out of them
+  bool insideObject(const vec3f &p, float margin) const;
 
   // Is the line from a to b clear of terrain (sampled every `step` m)?
   static bool lineClear(const vec3f &a, const vec3f &b, float step = 4.0f);
+  // How much of the ground around a point (height h) lies higher than it:
+  // 0 on a hilltop, 1 in a hollow
+  static float lowness(float x, float z, float h);
 
  private:
   static float waterLevel_;

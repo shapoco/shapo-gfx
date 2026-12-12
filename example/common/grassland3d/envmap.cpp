@@ -115,8 +115,10 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
   for (int i = 0; i < world.treeCount(); i++) {
     const Tree &t = world.tree(i);
     // flora.cpp: the crown is an ellipsoid of radii (2.7, 2.3, 2.7) around a
-    // point 4.5 to 4.9 m up on a tree of scale 1
-    add({t.pos.x, t.pos.y + 4.7f * t.scale, t.pos.z}, vec3f{2.7f, 2.3f, 2.7f} * t.scale, 0.0f, CROWN,
+    // point 4.5 to 4.9 m up on a tree of scale 1; a shrub's crown is
+    // centered on the ground
+    const float up = t.shrub ? 0.0f : 4.7f * t.scale;
+    add({t.pos.x, t.pos.y + up, t.pos.z}, vec3f{2.7f, 2.3f, 2.7f} * t.scale, 0.0f, CROWN,
         World::cloudShadow(t.pos.x, t.pos.z, f.windPhase));
   }
   for (int i = 0; i < world.rockCount(); i++) {

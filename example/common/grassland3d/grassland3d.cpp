@@ -47,7 +47,8 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
     for (int y = 0; y < height; y++) out_[s].skyRows[y] = 0;
   }
   frame_ = Frame();
-  if (!terrain_.init(pool_, frame_.shadowColor) || !water_.init(pool_, width, height) ||
+  frame_.sunDir = SUN_DIR;
+  if (!terrain_.init(pool_, frame_.shade({1, 1, 1, 1}, {0, 1, 0}, 0), frame_.shadowColor) || !water_.init(pool_, width, height) ||
       !sky_.init(pool_) || !grass_.init(pool_) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !envMap_.init(pool_) ||
       !cubes_.init(pool_, &envMap_.texture()) || !butterflies_.init(pool_)) {
@@ -55,7 +56,6 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   }
   frame_.width = width;
   frame_.height = height;
-  frame_.sunDir = SUN_DIR;
   frame_.waterLevel = World::waterLevel();
   frame_.ground = &terrain_;
   frame_.windDir = {0.8f, 0.6f};

@@ -4,6 +4,8 @@ namespace grassland3d {
 
 namespace {
 constexpr float DEG = PI / 180.0f;
+constexpr float CLEARANCE = 0.8f;       // the camera keeps this far out of trees and rocks
+constexpr float NEAR_CLEARANCE = 3.0f;  // and prefers viewpoints this far from them
 float wrapAngle(float a) {
   while (a > PI) a -= 2 * PI;
   while (a < -PI) a += 2 * PI;
@@ -96,6 +98,10 @@ bool Director::frame(const vec3f &subjectPos, float subjectHeight, float distMin
     yaw += sideX * fovX / 6.0f;
     pitch += sideY * fovY / 6.0f;
     int score = 0;
+    // Never from inside a tree, a shrub or a rock, and better not right
+    // beside one (its triangles would fill the frame)
+    if (world_->insideObject(eye, CLEARANCE)) score -= 100;
+    else if (world_->insideObject(eye, NEAR_CLEARANCE)) score -= 8;
     if (world_->lineClear(eye, mid, 3.0f)) score += 4; else score -= 6;
     // A lake is best seen from its shore, the water in front of the camera
     if (onShore_) score += World::heightAt(eye.x, eye.z) > World::waterLevel() + 0.2f ? 5 : -2;
@@ -149,7 +155,12 @@ void Director::nextShot(float t, const vec3f &sunDir) {
       break;
     }
     case Subject::TREE: {
-      const Tree &tr = world_->tree(rng_.below(world_->treeCount()));
+      // A tree, not a shrub (the next one along when the draw is a shrub)
+      int ti = rng_.below(world_->treeCount());
+      for (int k = 0; k < world_->treeCount() && world_->tree(ti).shrub; k++) {
+        ti = (ti + 1) % world_->treeCount();
+      }
+      const Tree &tr = world_->tree(ti);
       frame(tr.pos, 7.0f * tr.scale, 9.0f * tr.scale, 30.0f * tr.scale, eyeHeight, sunDir, wantSun,
             sh, score);
       break;
@@ -268,18 +279,37 @@ void Director::nextShot(float t, const vec3f &sunDir) {
   // two ends, each on the ground: a ridge between them would rise through
   // the line. Where the ground gets closer to the line than the clearance,
   // the whole line is lifted by what it lacks (sampled every metre, the
-  // ground's finest bumps are 7 m wide)
+  // ground's finest bumps are 7 m wide). The far end must not land in a
+  // tree or a rock: the travel is halved until it is clear, or dropped
   if (sh.move == Move::DOLLY || sh.move == Move::ORBIT) {
-    const float clearance = std::fmin(eyeHeight, 0.6f);
-    const float len = g3::length(sh.eye1 - sh.eye0);
-    const int n = (int)clampf(std::ceil(len), 2.0f, 128.0f);
-    float lift = 0;
-    for (int i = 1; i < n; i++) {
-      const vec3f e = g3::lerp(sh.eye0, sh.eye1, (float)i / (float)n);
-      lift = std::fmax(lift, groundAt(e.x, e.z) + clearance - e.y);
+    const vec3f eye0 = sh.eye0, eye1 = sh.eye1;
+    float travel = 1.0f;
+    for (int attempt = 0; attempt < 4; attempt++) {
+      sh.eye0 = eye0;
+      sh.eye1 = g3::lerp(eye0, eye1, travel);
+      const float clearance = std::fmin(eyeHeight, 0.6f);
+      const float len = g3::length(sh.eye1 - sh.eye0);
+      const int n = (int)clampf(std::ceil(len), 2.0f, 128.0f);
+      float lift = 0;
+      for (int i = 1; i < n; i++) {
+        const vec3f e = g3::lerp(sh.eye0, sh.eye1, (float)i / (float)n);
+        lift = std::fmax(lift, groundAt(e.x, e.z) + clearance - e.y);
+      }
+      sh.eye0.y += lift;
+      sh.eye1.y += lift;
+      if (!world_->insideObject(sh.eye1, CLEARANCE) && !world_->insideObject(sh.eye0, CLEARANCE)) break;
+      travel *= 0.5f;
     }
-    sh.eye0.y += lift;
-    sh.eye1.y += lift;
+    if (world_->insideObject(sh.eye1, CLEARANCE)) {
+      // Still in something: stay put, keep the aim
+      sh.eye1 = sh.eye0 = eye0;
+      sh.yaw1 = sh.yaw0;
+      sh.pitch1 = sh.pitch0;
+    }
+  } else if (sh.move == Move::RISE && world_->insideObject(sh.eye0, CLEARANCE)) {
+    // The low start would be in a rock: rise from the ordinary height
+    sh.eye0.y = sh.eye1.y;
+    sh.pitch0 = sh.pitch1;
   }
   lastYaw_ = sh.yaw1;
   shot_ = sh;
