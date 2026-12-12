@@ -22,6 +22,8 @@ class Butterflies {
   bool init(Pool &pool);
   // Place the butterflies around a point (at a camera cut)
   void respawn(const vec3f &around, uint32_t seed);
+  // Where the butterflies drift back to when they have wandered far
+  void setAnchor(const vec3f &p) { anchor_ = p; }
   void update(const Frame &f);
   // The wings into the scene; the scales projected for drawSparks
   void build(g3::Graphics3D &r, const Frame &f);

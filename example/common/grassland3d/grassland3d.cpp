@@ -57,8 +57,151 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
 }
 
 void Demo::pointerDown(int x, int y) {
-  (void)x, (void)y;
-  director_.cut();
+  if (down_) return;
+  down_ = true;
+  downPending_ = true;
+  px_ = downX_ = x;
+  py_ = downY_ = y;
+  dragDx_ = dragDy_ = 0;
+}
+
+void Demo::pointerMove(int x, int y) {
+  if (!down_) return;
+  dragDx_ += (float)(x - px_);
+  dragDy_ += (float)(y - py_);
+  px_ = x;
+  py_ = y;
+}
+
+void Demo::pointerUp() {
+  if (!down_) return;
+  down_ = false;
+  upPending_ = true;
+}
+
+bool Demo::onPlayMark(int x, int y) const {
+  const float r = height_ / 16.0f;
+  const float dx = x + 0.5f - (width_ - r * 1.5f), dy = y + 0.5f - (height_ - r * 1.5f);
+  return dx * dx + dy * dy <= (1.5f * r) * (1.5f * r);
+}
+
+// Manual control of the camera: the first touch stops the director's move
+// where it is, and from then on a drag turns the camera so that the view
+// follows the finger, the pointer held still for a second walks forward
+// (faster the longer, steering with the drag), and a short tap turns the
+// camera towards the point tapped. Every touch pushes the next shot back
+// to HOLD_SECONDS from now; a tap on the play mark cuts at once.
+void Demo::updateControl(float t, float dt) {
+  Camera &cam = frame_.cam;
+  const float tapThreshold = height_ * 0.02f;
+  auto groundUnder = [&](float x, float z) {
+    return std::fmax(frame_.groundAt(x, z), frame_.waterLevel + 0.3f);
+  };
+  if (director_.shotStarted()) cutPending_ = false;
+  if (downPending_) {
+    downPending_ = false;
+    if (cutPending_) {
+      // The cut is on its way: this touch is not taken
+      dragDx_ = dragDy_ = 0;
+      upPending_ = false;
+    } else {
+      if (!director_.manual()) {
+        // Take the camera where it is
+        const float ground = groundUnder(cam.eye.x, cam.eye.z);
+        eyeHeight_ = cam.eye.y - ground;
+        groundSmooth_ = ground;
+        speed_ = 0;
+        director_.holdUntil(t + HOLD_SECONDS);
+      }
+      aiming_ = false;
+      downT_ = t;
+      moved_ = false;
+      onMark_ = onPlayMark(downX_, downY_);
+      gesture_ = Gesture::NONE;
+    }
+  }
+  if (!director_.manual() || cutPending_) {
+    dragDx_ = dragDy_ = 0;
+    upPending_ = false;
+    return;
+  }
+  const bool pressed = down_ || upPending_;
+  if (pressed) director_.holdUntil(t + HOLD_SECONDS);
+
+  if (pressed) {
+    const float dx = (float)(px_ - downX_), dy = (float)(py_ - downY_);
+    if (dx * dx + dy * dy > tapThreshold * tapThreshold) moved_ = true;
+    if (moved_ && gesture_ == Gesture::NONE) gesture_ = Gesture::DRAG;
+    if (moved_) {
+      // The view follows the finger: a pixel of drag turns the camera by a
+      // pixel of the picture. Yaw grows towards the left (-X at yaw 0).
+      const float perPixel = cam.fovY / (float)height_;
+      cam.yaw += dragDx_ * perPixel;
+      cam.pitch += dragDy_ * perPixel;
+      onMark_ = false;
+      aiming_ = false;
+    }
+    if (down_ && !moved_ && !onMark_ && gesture_ == Gesture::NONE && t - downT_ >= HOLD_DELAY) {
+      gesture_ = Gesture::WALK;
+    }
+  }
+  dragDx_ = dragDy_ = 0;
+  if (upPending_) {
+    upPending_ = false;
+    if (!moved_ && t - downT_ < TAP_SECONDS) {
+      if (onMark_) {
+        director_.cut();
+        cutPending_ = true;
+      } else {
+        // Look at the point tapped
+        const float fy = (height_ * 0.5f) / std::tan(cam.fovY * 0.5f);
+        const vec3f d = cam.forward + cam.right * ((downX_ + 0.5f - width_ * 0.5f) / fy) +
+                        cam.up * ((height_ * 0.5f - (downY_ + 0.5f)) / fy);
+        aimYaw_ = std::atan2(-d.x, -d.z);
+        aimPitch_ = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z));
+        aiming_ = true;
+      }
+    }
+    gesture_ = Gesture::NONE;
+  }
+
+  // Turning towards a tapped point
+  if (aiming_) {
+    float dy = aimYaw_ - cam.yaw;
+    while (dy > PI) dy -= 2 * PI;
+    while (dy < -PI) dy += 2 * PI;
+    const float dp = aimPitch_ - cam.pitch;
+    const float k = std::fmin(1.0f, dt * 8.0f);
+    cam.yaw += dy * k;
+    cam.pitch += dp * k;
+    if (std::fabs(dy) < 0.002f && std::fabs(dp) < 0.002f) aiming_ = false;
+  }
+  cam.pitch = clampf(cam.pitch, -70.0f * PI / 180.0f, 70.0f * PI / 180.0f);
+
+  // Walking: along the view, level, the eye at its height over the ground
+  // (the ground smoothed, so that the mesh's cells do not jolt the camera);
+  // the fields end at WORLD_HALF
+  if (gesture_ == Gesture::WALK && down_) speed_ = std::fmin(WALK_MAX, speed_ + WALK_ACCEL * dt);
+  else speed_ = std::fmax(0.0f, speed_ - WALK_DECEL * dt);
+  if (speed_ > 0) {
+    const float step = speed_ * dt;
+    cam.eye.x += -std::sin(cam.yaw) * step;
+    cam.eye.z += -std::cos(cam.yaw) * step;
+    const float limit = WORLD_HALF - 2.0f;
+    if (std::fabs(cam.eye.x) > limit || std::fabs(cam.eye.z) > limit) {
+      cam.eye.x = clampf(cam.eye.x, -limit, limit);
+      cam.eye.z = clampf(cam.eye.z, -limit, limit);
+      speed_ *= 0.5f;
+    }
+  }
+  const float ground = groundUnder(cam.eye.x, cam.eye.z);
+  groundSmooth_ += (ground - groundSmooth_) * std::fmin(1.0f, dt * 5.0f);
+  cam.eye.y = groundSmooth_ + eyeHeight_;
+  cam.update();
+
+  // The butterflies gather loosely a few metres ahead
+  const vec3f ahead = {cam.eye.x - std::sin(cam.yaw) * 5.0f, 0, cam.eye.z - std::cos(cam.yaw) * 5.0f};
+  butterflies_.setAnchor({ahead.x, groundUnder(ahead.x, ahead.z), ahead.z});
 }
 
 void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool near3d) {
@@ -178,6 +321,9 @@ void Demo::update(float t) {
   if (director_.shotStarted()) {
     butterflies_.respawn(director_.interestPoint(), (uint32_t)director_.shotIndex() * 7919u + 3u);
   }
+  updateControl(t, dt);
+  gaugeShown_ = director_.manual() && !cutPending_;
+  gaugeLeft_ = clampf((director_.shotEnd() - t) / HOLD_SECONDS, 0, 1);
   sky_.update(f);
   cubes_.update(f);
   butterflies_.update(f);
@@ -309,6 +455,24 @@ void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
     const g2::TextMetrics m = g.textMetrics(fpsLabel_);
     g.setTextColor(g2::makeColor(255, 255, 255, 110));
     g.drawString(width_ - 6 - m.width, 6, fpsLabel_);
+  }
+
+  // The hold gauge, bottom right: a ring around a play mark, the ring
+  // emptying clockwise from the top as the time to the next shot runs out
+  if (gaugeShown_) {
+    const float r = height_ / 16.0f;
+    const float cx = width_ - r * 1.5f, cy = height_ - r * 1.5f;
+    if (cy + r >= bandY && cy - r <= bandY + rows) {
+      const g2::Color white = g2::makeColor(255, 255, 255, 170);
+      g.setAntialias(true);
+      const float top = -PI / 2;
+      g.fillRingSector(g2::RectF{cx - r, cy - r, 2 * r, 2 * r}, r * 0.2f,
+                       top + (1.0f - gaugeLeft_) * 2 * PI, top + 2 * PI, white);
+      const g2::vec2f mark[3] = {{cx - r * 0.32f, cy - r * 0.42f}, {cx + r * 0.46f, cy},
+                                 {cx - r * 0.32f, cy + r * 0.42f}};
+      g.fillPolygon(mark, 3, white);
+      g.setAntialias(false);
+    }
   }
 
   // Fade through white

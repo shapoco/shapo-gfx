@@ -5,7 +5,10 @@
 // subject -- the cubes, a tree, a rock, a flower patch, the butterflies or
 // the landscape -- framed off-center from a few candidate viewpoints scored
 // for composition, with a slow move (pan, dolly, zoom, tilt-up, orbit, rise)
-// and a fade through white between shots.
+// and a fade through white between shots. Under manual control (the demo
+// takes the camera when the screen is touched) the move stops and the shot
+// runs on until a time the demo keeps pushing back; the next shot then comes
+// as usual and ends the manual control.
 
 #include "common.hpp"
 #include "world.hpp"
@@ -23,7 +26,13 @@ class Director {
   void init(const World &w, int width, int height, uint32_t seed);
   // Advance to time t; sets the camera (eye, yaw, pitch, fov)
   void update(float t, float dt, Camera &cam, const vec3f &sunDir);
-  void cut();  // switch to the next shot now (a tap)
+  void cut();  // switch to the next shot now (the play mark)
+  // Manual control: the camera is left as the demo sets it (the shot's move
+  // and the hand-held drift stop) and the shot ends at `until`; call again
+  // to push that back. The next shot ends the manual control.
+  void holdUntil(float until);
+  bool manual() const { return manual_; }
+  float shotEnd() const { return shotEnd_; }
 
   float fade() const { return fade_; }  // 0..1 white over the picture
   // True in the first update() of a new shot
@@ -70,6 +79,7 @@ class Director {
   float fadeOutLen_ = FADE_OUT;
   float progress_ = 0;
   bool cutRequested_ = false;
+  bool manual_ = false;
 };
 
 }  // namespace grassland3d

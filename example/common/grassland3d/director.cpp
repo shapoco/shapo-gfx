@@ -28,6 +28,12 @@ void Director::init(const World &w, int width, int height, uint32_t seed) {
 
 void Director::cut() { cutRequested_ = true; }
 
+void Director::holdUntil(float until) {
+  manual_ = true;
+  shotEnd_ = until;
+  fadeOutLen_ = FADE_OUT;
+}
+
 void Director::update(float t, float dt, Camera &cam, const vec3f &sunDir) {
   (void)dt;
   started_ = false;
@@ -45,17 +51,19 @@ void Director::update(float t, float dt, Camera &cam, const vec3f &sunDir) {
       shotEnd_ = t + TAP_FADE;
     }
   }
-  const float s = clampf((t - shotStart_) / SHOT_SECONDS, 0, 1);
-  progress_ = s;
-  const float e = s * s * (3 - 2 * s);  // ease
-  const Shot &sh = shot_;
-  cam.eye = g3::lerp(sh.eye0, sh.eye1, e);
-  cam.yaw = sh.yaw0 + wrapAngle(sh.yaw1 - sh.yaw0) * e;
-  cam.pitch = lerpf(sh.pitch0, sh.pitch1, e);
-  cam.fovY = lerpf(sh.fov0, sh.fov1, e);
-  // Hand-held drift
-  cam.yaw += (valueNoise(t * 0.5f, 3.0f, 210) - 0.5f) * 0.6f * DEG;
-  cam.pitch += (valueNoise(t * 0.45f, 9.0f, 211) - 0.5f) * 0.45f * DEG;
+  if (!manual_) {
+    const float s = clampf((t - shotStart_) / SHOT_SECONDS, 0, 1);
+    progress_ = s;
+    const float e = s * s * (3 - 2 * s);  // ease
+    const Shot &sh = shot_;
+    cam.eye = g3::lerp(sh.eye0, sh.eye1, e);
+    cam.yaw = sh.yaw0 + wrapAngle(sh.yaw1 - sh.yaw0) * e;
+    cam.pitch = lerpf(sh.pitch0, sh.pitch1, e);
+    cam.fovY = lerpf(sh.fov0, sh.fov1, e);
+    // Hand-held drift
+    cam.yaw += (valueNoise(t * 0.5f, 3.0f, 210) - 0.5f) * 0.6f * DEG;
+    cam.pitch += (valueNoise(t * 0.45f, 9.0f, 211) - 0.5f) * 0.45f * DEG;
+  }
   cam.aspect = (float)width_ / (float)height_;
   cam.update();
   // Fade: in at the start, out at the end
@@ -275,6 +283,7 @@ void Director::nextShot(float t, const vec3f &sunDir) {
   }
   lastYaw_ = sh.yaw1;
   shot_ = sh;
+  manual_ = false;
   shotStart_ = t;
   shotEnd_ = t + SHOT_SECONDS;
   fadeOutLen_ = FADE_OUT;

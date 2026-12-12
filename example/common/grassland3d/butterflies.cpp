@@ -7,6 +7,10 @@ const g3::Material MAT_WING = {{0.97f, 0.97f, 1.0f, 1}, {0.97f, 0.97f, 1.0f, 1},
                                g3::BlendMode::NONE, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED};
 constexpr float WING = 0.11f;  // half span
 constexpr float ROAM = 18.0f;  // from the anchor
+// A butterfly farther than this from the camera sheds no scales: the scales
+// are added over the picture without depth, so from far away (the camera
+// walked off) they would show through the ground in front of them
+constexpr float SPARK_DIST = 20.0f;
 }  // namespace
 
 bool Butterflies::init(Pool &pool) {
@@ -54,8 +58,13 @@ void Butterflies::update(const Frame &f) {
     const float ground = std::fmax(World::heightAt(b.pos.x, b.pos.z), World::waterLevel());
     const float want = ground + 0.9f + 0.7f * std::sin(f.t * b.bob + b.phase);
     b.pos.y += (want - b.pos.y) * std::fmin(1.0f, dt * 1.5f);
-    // Scales
-    b.emit -= dt;
+    // Scales, from the butterflies near the camera
+    const float cdx = b.pos.x - f.cam.eye.x, cdz = b.pos.z - f.cam.eye.z;
+    if (cdx * cdx + cdz * cdz > SPARK_DIST * SPARK_DIST) {
+      b.emit = std::fmax(b.emit, 0.0f);
+    } else {
+      b.emit -= dt;
+    }
     while (b.emit <= 0) {
       b.emit += 0.09f;
       for (int k = 0; k < SPARKS_MAX; k++) {

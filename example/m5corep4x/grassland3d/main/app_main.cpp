@@ -1,6 +1,6 @@
 // grassland3d on M5Stack CoreP4X: the 480x480 panel drawn in strips of 40
-// rows, each pushed into the panel's framebuffer by the PPA. A tap cuts to
-// the next shot.
+// rows, each pushed into the panel's framebuffer by the PPA. The touch
+// panel drives the camera (see grassland3d.hpp).
 
 #include "m5grassland3d.hpp"
 

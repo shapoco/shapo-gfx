@@ -81,7 +81,7 @@ void *allocBig(size_t bytes, const char *what) {
   return p;
 }
 
-// A tap (the first touch point going down) cuts to the next shot
+// The first touch point goes to the demo as its pointer
 void pollTouch(bool rotate180) {
   static bool wasDown = false;
   bool down = false;
