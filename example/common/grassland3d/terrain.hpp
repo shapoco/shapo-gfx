@@ -20,7 +20,9 @@ namespace grassland3d {
 
 class Terrain : public HeightField {
  public:
-  bool init(Pool &pool);
+  // The shadow color: what the ground is multiplied by under full cloud cover
+  // (Frame::shadowColor); the textures of the shaded ground are made here
+  bool init(Pool &pool, const colorf &shadowColor);
   // Add the rings around the camera of f to the current layer. `textured`
   // false draws the inner ring like the others (for the reflection map).
   void build(g3::Graphics3D &r, const Frame &f, bool textured);
@@ -44,9 +46,15 @@ class Terrain : public HeightField {
   uint32_t frame_ = 0;
   uint16_t *indices_ = nullptr;   // CELLS x CELLS x 12 (a clipped cell may need four triangles)
   float *inView_ = nullptr;       // VERTS x VERTS, 1 where the vertex is in view
-  uint16_t *groundTex_ = nullptr; // 64 x 64 RGB565_SWAPPED
-  g3::Texture texGround_ = {};
-  g3::Material matTex_ = {};
+  // The ground texture (64 x 64 RGB565_SWAPPED) in TINT_LEVELS shades of the
+  // cloud shadow, from none to full: the whole inner ring is under one
+  // cover, and a white material with the texture of that shade keeps the
+  // rasterizer's copy path, where a tinted material would cost it the
+  // unpacking and the color multiply of the general loop on every pixel
+  static constexpr int TINT_LEVELS = 16;
+  uint16_t *groundTex_[TINT_LEVELS] = {};
+  g3::Texture texGround_[TINT_LEVELS] = {};
+  g3::Material matTex_[TINT_LEVELS] = {};
 };
 
 }  // namespace grassland3d

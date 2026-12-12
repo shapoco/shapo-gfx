@@ -37,13 +37,16 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 
 }  // namespace
 
-bool Terrain::init(Pool &pool) {
+bool Terrain::init(Pool &pool, const colorf &shadowColor) {
   verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
   indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 12);
   base_ = pool.array<colorf>((size_t)RINGS * VERTS * VERTS);
   inView_ = pool.array<float>((size_t)VERTS * VERTS);
-  groundTex_ = pool.array<uint16_t>((size_t)TEX_N * TEX_N);
-  if (!verts_ || !base_ || !indices_ || !inView_ || !groundTex_) return false;
+  if (!verts_ || !base_ || !indices_ || !inView_) return false;
+  for (int k = 0; k < TINT_LEVELS; k++) {
+    groundTex_[k] = pool.array<uint16_t>((size_t)TEX_N * TEX_N);
+    if (!groundTex_[k]) return false;
+  }
 
   // Tileable grass texture whose average is GRASS: blotches of two scales
   // and fine streaks
@@ -55,14 +58,20 @@ bool Terrain::init(Pool &pool) {
       const float s = tileNoise(u * 32, v * 8, 8, 103);
       const float k = 0.78f + 0.24f * a + 0.2f * (b - 0.5f) + 0.12f * (s - 0.5f);
       const float yellow = 0.08f * (b - 0.5f);
-      groundTex_[y * TEX_N + x] = g2::packRgb565Swapped(
-          clampf(GRASS.r * k + yellow, 0, 1), clampf(GRASS.g * k, 0, 1),
-          clampf(GRASS.b * k - yellow * 0.5f, 0, 1));
+      const colorf c = {clampf(GRASS.r * k + yellow, 0, 1), clampf(GRASS.g * k, 0, 1),
+                        clampf(GRASS.b * k - yellow * 0.5f, 0, 1), 1};
+      // The same texel in every shade of the cloud shadow
+      for (int lv = 0; lv < TINT_LEVELS; lv++) {
+        const colorf t = lerpc({1, 1, 1, 1}, shadowColor, (float)lv / (TINT_LEVELS - 1));
+        groundTex_[lv][y * TEX_N + x] = g2::packRgb565Swapped(c.r * t.r, c.g * t.g, c.b * t.b);
+      }
     }
   }
-  texGround_ = {g3::PixelFormat::RGB565_SWAPPED, TEX_N, TEX_N, TEX_N * 2, groundTex_};
-  matTex_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &texGround_, g3::BlendMode::NONE, 0, 0, 0,
-             g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR};
+  for (int lv = 0; lv < TINT_LEVELS; lv++) {
+    texGround_[lv] = {g3::PixelFormat::RGB565_SWAPPED, TEX_N, TEX_N, TEX_N * 2, groundTex_[lv]};
+    matTex_[lv] = {{1, 1, 1, 1}, {1, 1, 1, 1}, &texGround_[lv], g3::BlendMode::NONE, 0, 0, 0,
+                   g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR};
+  }
   return true;
 }
 
@@ -167,8 +176,8 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
       if (!recolor) continue;
       if (inner) {
         // Unlit and white: the texels go to the screen as they are (the
-        // renderer copies such spans), the cloud shadow is the material's
-        // color, one value per ring
+        // renderer copies such spans); the cloud shadow, one value per ring,
+        // selects a pre-shaded texture
         v.color = g3::VERTEX_WHITE;
       } else {
         const float x = v.position.x, z = v.position.z;
@@ -260,15 +269,18 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   if (n == 0) return;
 
   g3::VertexBuffer vbuf = {(uint16_t)(VERTS * VERTS + nExtra), vb};
-  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vbuf, indices_,
-                        inner ? &matTex_ : &MAT_GROUND_FLAT};
+  const g3::Material *mat = &MAT_GROUND_FLAT;
+  if (inner) {
+    // The texture shaded for the cover at the ring's center (the shades are
+    // of Frame::shadowColor, the frame's shadowTint() at full cover)
+    const float cover = World::cloudShadow(cx, cz, f.windPhase);
+    int lv = (int)(cover * (TINT_LEVELS - 1) + 0.5f);
+    lv = lv < 0 ? 0 : (lv >= TINT_LEVELS ? TINT_LEVELS - 1 : lv);
+    mat = &matTex_[lv];
+  }
+  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vbuf, indices_, mat};
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  if (inner) {
-    const float cover = World::cloudShadow(cx, cz, f.windPhase);
-    matTex_.diffuse = cover < 0.03f ? colorf{1, 1, 1, 1}  // white keeps the copy path
-                                    : f.shadowTint(cover);
-  }
   r.putPrimitive(prim);
 }
 

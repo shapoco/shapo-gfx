@@ -5,11 +5,13 @@
 // runs the frame loop. The scene is example/common/grassland3d/; each
 // project under example/m5*/grassland3d/ only chooses the configuration.
 //
-// A frame is drawn in strips of rows. Each strip is split between the two
-// cores (core0 the upper half with render context 0, core1 the lower one
-// with context 1), and while the next strip is drawn into the other buffer
-// the previous one goes out to the panel through the PPA. The last strip of
-// a frame is left in flight across the frame boundary.
+// The scene is kept in two copies: while core1 draws the frame presented
+// (render context 1), core0 builds the next one, then joins the drawing
+// (context 0). A frame is drawn in strips of rows, each taken by whichever
+// core is free; a core draws into one of its two buffers while its previous
+// strip goes out to the panel through the PPA. The last strip of each core
+// is left in flight across the frame boundary. The picture shows the touch
+// one frame later than without the pipeline.
 
 namespace m5grassland3d {
 

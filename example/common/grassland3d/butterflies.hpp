@@ -25,11 +25,13 @@ class Butterflies {
   // Where the butterflies drift back to when they have wandered far
   void setAnchor(const vec3f &p) { anchor_ = p; }
   void update(const Frame &f);
-  // The wings into the scene; the scales projected for drawSparks
-  void build(g3::Graphics3D &r, const Frame &f);
-  // Add the scales to the rendered rows [bandY, bandY + dst.height)
-  // (RGB565_SWAPPED)
-  void drawSparks(const g2::Surface &dst, int bandY) const;
+  // The wings into the scene; the scales projected into slot `slot` (0 or
+  // 1) for drawSparks of the same slot, which may be reading the other one
+  // meanwhile
+  void build(g3::Graphics3D &r, const Frame &f, int slot = 0);
+  // Add the scales of slot `slot` to the rendered rows [bandY, bandY +
+  // dst.height) (RGB565_SWAPPED)
+  void drawSparks(const g2::Surface &dst, int bandY, int slot = 0) const;
   vec3f position(int i) const { return bf_[i].pos; }
 
  private:
@@ -48,8 +50,8 @@ class Butterflies {
   };
   Butterfly bf_[COUNT];
   Spark sparks_[SPARKS_MAX];
-  SparkDot dots_[SPARKS_MAX];  // this frame's scales on the screen
-  int dotCount_ = 0;
+  SparkDot dots_[2][SPARKS_MAX];  // a frame's scales on the screen, by slot
+  int dotCount_[2] = {0, 0};
   vec3f anchor_ = {0, 0, 0};
   // A wing is a fan over its outline: a six-cornered one at a distance, a
   // ten-cornered one near the camera

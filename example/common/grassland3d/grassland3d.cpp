@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "shapoco/gfx2d/fonts.hpp"
 
@@ -16,27 +17,42 @@ const vec3f SUN_DIR = g3::normalize({-0.62f, 0.56f, -0.55f});
 }  // namespace
 
 bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena,
-                size_t arenaBytes, int renderContexts) {
+                size_t arenaBytes, int renderContexts, void *arena2, size_t arena2Bytes) {
   width_ = width;
   height_ = height;
   pool_.init(pool, poolBytes);
   g3::Config cfg = g3::defaultConfig((int16_t)width, (int16_t)height, arena, arenaBytes);
   cfg.renderContexts = renderContexts;
   cfg.spanCapacity = SPAN_CAPACITY;
-  r_.init(cfg);
-  if (!r_.isInitialized()) return false;
+  r_[0].init(cfg);
+  if (!r_[0].isInitialized()) return false;
+  renderers_ = 1;
+  cur_ = 0;
+  if (arena2 && arena2Bytes > 0) {
+    cfg.arena = arena2;
+    cfg.arenaSize = arena2Bytes;
+    r_[1].init(cfg);
+    if (!r_[1].isInitialized()) return false;
+    renderers_ = 2;
+  }
 
   world_.init();
   offArenaBytes_ = OFF_ARENA_BYTES;
   offArena_ = pool_.alloc(offArenaBytes_);
-  skyRows_ = pool_.array<uint16_t>((size_t)height);
-  if (!offArena_ || !skyRows_) return false;
-  if (!terrain_.init(pool_) || !water_.init(pool_, width, height) || !sky_.init(pool_) || !grass_.init(pool_) ||
+  if (!offArena_) return false;
+  for (int s = 0; s < 2; s++) {
+    out_[s] = FrameOut();
+    out_[s].skyRows = pool_.array<uint16_t>((size_t)height);
+    if (!out_[s].skyRows) return false;
+    for (int y = 0; y < height; y++) out_[s].skyRows[y] = 0;
+  }
+  frame_ = Frame();
+  if (!terrain_.init(pool_, frame_.shadowColor) || !water_.init(pool_, width, height) ||
+      !sky_.init(pool_) || !grass_.init(pool_) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !cubes_.init(pool_) ||
       !butterflies_.init(pool_)) {
     return false;
   }
-  frame_ = Frame();
   frame_.width = width;
   frame_.height = height;
   frame_.sunDir = SUN_DIR;
@@ -52,7 +68,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   // from the block) melts into the haze under the horizon
   env.hazeDistance = 200.0f;
   cubes_.renderCubeMap(offArena_, offArenaBytes_, env,
-                       [this](g3::Graphics3D &r, const Frame &f) { buildWorld(r, f, false, false); });
+                       [this](g3::Graphics3D &r, const Frame &f) { buildWorld(r, f, false, false, 0); });
   return true;
 }
 
@@ -204,7 +220,7 @@ void Demo::updateControl(float t, float dt) {
   butterflies_.setAnchor({ahead.x, groundUnder(ahead.x, ahead.z), ahead.z});
 }
 
-void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool near3d) {
+void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool near3d, int slot) {
   // The frame paints the sky under the render (fillSky); the cube map, drawn
   // once, takes the dome
   sky_.build(r, f, !withCubes);
@@ -215,7 +231,7 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool ne
   mark(ST_TERRAIN);
   // The lakes: in the key color the frame paints over (its row tables for
   // the painting are made here too), plain in the cube map
-  if (withCubes) water_.update(f);
+  if (withCubes) water_.update(f, slot);
   water_.build(r, f, withCubes);
   mark(ST_WATER);
   flora_.build(r, f, world_, near3d);
@@ -223,9 +239,9 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, bool withCubes, bool ne
   if (near3d) grass_.build(r, f);
   mark(ST_GRASS);
   if (withCubes) {
-    cubes_.build(r, f);
+    cubes_.build(r, f, slot);
     mark(ST_CUBES);
-    butterflies_.build(r, f);
+    butterflies_.build(r, f, slot);
     mark(ST_BUTTERFLIES);
   }
 }
@@ -322,17 +338,23 @@ void Demo::update(float t) {
     butterflies_.respawn(director_.interestPoint(), (uint32_t)director_.shotIndex() * 7919u + 3u);
   }
   updateControl(t, dt);
-  gaugeShown_ = director_.manual() && !cutPending_;
-  gaugeLeft_ = clampf((director_.shotEnd() - t) / HOLD_SECONDS, 0, 1);
+  // This frame's outputs go to the slot not being drawn (the renderer's
+  // index: both slots are used only with two renderers)
+  const int slot = backRenderer();
+  FrameOut &o = out_[slot];
+  g3::Graphics3D &r = r_[slot];
+  o.gaugeShown = director_.manual() && !cutPending_;
+  o.gaugeLeft = clampf((director_.shotEnd() - t) / HOLD_SECONDS, 0, 1);
+  std::memcpy(o.fpsLabel, fpsLabel_, sizeof(o.fpsLabel));
   sky_.update(f);
   cubes_.update(f);
   butterflies_.update(f);
   f.sunCover = sky_.cover(f.sunDir);
   mark(ST_ANIM);
-  cubes_.updateSphereMap(f);
+  cubes_.updateSphereMap(f, slot);
   mark(ST_ENVMAP);
-  fade_ = director_.fade();
-  computeFlares();
+  o.fade = director_.fade();
+  computeFlares(o);
 
   // The sky of each screen row: the camera never rolls, so it depends on the
   // row's elevation alone. Below the horizon it is the haze the far ground
@@ -342,29 +364,36 @@ void Demo::update(float t) {
     for (int y = 0; y < height_; y++) {
       const float el = f.cam.pitch + std::atan((height_ * 0.5f - (y + 0.5f)) / fy);
       const colorf c = el > 0 ? Sky::rowColor(el) : f.hazeColor;
-      skyRows_[y] = g2::packRgb565Swapped(c.r, c.g, c.b);
+      o.skyRows[y] = g2::packRgb565Swapped(c.r, c.g, c.b);
     }
   }
 
-  // The scene, rendered over the sky rows
-  r_.disableClear();
-  r_.beginScene();
-  f.cam.apply(r_);
-  buildWorld(r_, f, true, true);
-  r_.endScene();
-  r_.beginRender();
+  // The scene, rendered over the sky rows; the renderer's last render (the
+  // frame before the presented one, or the presented one itself with a
+  // single renderer) is over by now
+  r.endRender();
+  r.disableClear();
+  r.beginScene();
+  f.cam.apply(r);
+  buildWorld(r, f, true, true, slot);
+  r.endScene();
+  r.beginRender();
   mark(ST_SORT);
 }
 
-void Demo::addFlare(float sx, float sy, float intensity, float scale) {
+void Demo::present() {
+  if (renderers_ == 2) cur_ ^= 1;
+}
+
+void Demo::addFlare(FrameOut &o, float sx, float sy, float intensity, float scale) {
   if (intensity <= 0.01f) return;
   const float cx = width_ * 0.5f, cy = height_ * 0.5f;
   const float ax = cx - sx, ay = cy - sy;  // towards the center
   const float k = intensity;
   auto dot = [&](float t, float r, g2::Color c, float a) {
-    if (flareCount_ >= FLARE_DOTS_MAX) return;
-    flares_[flareCount_++] = {sx + ax * t, sy + ay * t, r * scale, c,
-                              (int)clampf(a * k * 255.0f, 0, 255)};
+    if (o.flareCount >= FLARE_DOTS_MAX) return;
+    o.flares[o.flareCount++] = {sx + ax * t, sy + ay * t, r * scale, c,
+                                (int)clampf(a * k * 255.0f, 0, 255)};
   };
   dot(0, 7, g2::makeColor(255, 255, 250), 1.0f);
   dot(0, 18, g2::makeColor(255, 245, 210), 0.35f);
@@ -377,8 +406,8 @@ void Demo::addFlare(float sx, float sy, float intensity, float scale) {
   dot(1.9f, 44, g2::makeColor(180, 200, 255), 0.06f);
 }
 
-void Demo::computeFlares() {
-  flareCount_ = 0;
+void Demo::computeFlares(FrameOut &o) {
+  o.flareCount = 0;
   const Frame &f = frame_;
   // The sun itself
   float sx, sy;
@@ -391,7 +420,7 @@ void Demo::computeFlares() {
       float vis = ex * ey * (1.0f - 0.85f * f.sunCover);
       if (!World::lineClear(f.cam.eye, f.cam.eye + f.sunDir * 300.0f, 6.0f)) vis = 0;
       if (cubes_.occludes(f.cam.eye, f.sunDir)) vis = 0;
-      addFlare(sx, sy, vis, 1.0f);
+      addFlare(o, sx, sy, vis, 1.0f);
     }
   }
   // Its image in the water
@@ -399,7 +428,7 @@ void Demo::computeFlares() {
   if (water_.sunImage(f, wsx, wsy, ws) && !cubes_.occludes(f.cam.eye, {f.sunDir.x, -f.sunDir.y, f.sunDir.z})) {
     const float margin = 30.0f;
     if (wsx > -margin && wsy > -margin && wsx < width_ + margin && wsy < height_ + margin) {
-      addFlare(wsx, wsy, ws * (1.0f - 0.85f * f.sunCover) * 0.8f, 0.7f);
+      addFlare(o, wsx, wsy, ws * (1.0f - 0.85f * f.sunCover) * 0.8f, 0.7f);
     }
   }
   // Its reflections in the cubes
@@ -407,39 +436,42 @@ void Demo::computeFlares() {
   const int n = cubes_.sunFlares(f, refl, Cubes::FLARES_MAX);
   reflFlares_ = n;
   for (int i = 0; i < n; i++) {
-    addFlare(refl[i].sx, refl[i].sy, refl[i].intensity * (1.0f - 0.85f * f.sunCover) * 0.8f, 0.5f);
+    addFlare(o, refl[i].sx, refl[i].sy, refl[i].intensity * (1.0f - 0.85f * f.sunCover) * 0.8f, 0.5f);
   }
 }
 
 void Demo::drawBand(int ctx, g2::Graphics2D &g, int bandY) {
   const g2::Surface &dst = g.target();
+  const int slot = frontRenderer();
   fillSky(g, bandY);
-  r_.render(ctx, 0, (int16_t)bandY, (int16_t)width_, dst.height, dst, 0, 0);
-  water_.fill(dst, bandY);
-  butterflies_.drawSparks(dst, bandY);
+  r_[slot].render(ctx, 0, (int16_t)bandY, (int16_t)width_, dst.height, dst, 0, 0);
+  water_.fill(dst, bandY, slot);
+  butterflies_.drawSparks(dst, bandY, slot);
   drawOverlay(g, bandY);
 }
 
 void Demo::fillSky(g2::Graphics2D &g, int bandY) const {
   const g2::Surface &dst = g.target();
+  const uint16_t *skyRows = out_[frontRenderer()].skyRows;
   const int rows = std::min((int)dst.height, height_ - bandY);
   const int w = std::min((int)dst.width, width_);
   for (int y = 0; y < rows; y++) {
-    g2::fill16((uint16_t *)dst.linePtr(y), w, skyRows_[bandY + y]);
+    g2::fill16((uint16_t *)dst.linePtr(y), w, skyRows[bandY + y]);
   }
 }
 
 void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
+  const FrameOut &o = out_[frontRenderer()];
   const int rows = g.target().height;
   g.resetTransform();
   g.setClipRect(0, 0, width_, rows);
   g.translate(0, (float)-bandY);
 
   // Lens flare: additive discs
-  if (flareCount_ > 0) {
+  if (o.flareCount > 0) {
     g.setAntialias(true);
-    for (int i = 0; i < flareCount_; i++) {
-      const FlareDot &d = flares_[i];
+    for (int i = 0; i < o.flareCount; i++) {
+      const FlareDot &d = o.flares[i];
       if (d.alpha <= 0) continue;
       if (d.y + d.r < bandY || d.y - d.r > bandY + rows) continue;
       g.setBlend(g2::BlendMode::ADD, d.alpha);
@@ -450,16 +482,16 @@ void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
   }
 
   // Frame rate, faint, top right
-  if (bandY < 20 && fpsLabel_[0]) {
+  if (bandY < 20 && o.fpsLabel[0]) {
     g.setFont(&g2::ShapoSansP_s08c07);
-    const g2::TextMetrics m = g.textMetrics(fpsLabel_);
+    const g2::TextMetrics m = g.textMetrics(o.fpsLabel);
     g.setTextColor(g2::makeColor(255, 255, 255, 110));
-    g.drawString(width_ - 6 - m.width, 6, fpsLabel_);
+    g.drawString(width_ - 6 - m.width, 6, o.fpsLabel);
   }
 
   // The hold gauge, bottom right: a ring around a play mark, the ring
   // emptying clockwise from the top as the time to the next shot runs out
-  if (gaugeShown_) {
+  if (o.gaugeShown) {
     const float r = height_ / 16.0f;
     const float cx = width_ - r * 1.5f, cy = height_ - r * 1.5f;
     if (cy + r >= bandY && cy - r <= bandY + rows) {
@@ -467,7 +499,7 @@ void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
       g.setAntialias(true);
       const float top = -PI / 2;
       g.fillRingSector(g2::RectF{cx - r, cy - r, 2 * r, 2 * r}, r * 0.2f,
-                       top + (1.0f - gaugeLeft_) * 2 * PI, top + 2 * PI, white);
+                       top + (1.0f - o.gaugeLeft) * 2 * PI, top + 2 * PI, white);
       const g2::vec2f mark[3] = {{cx - r * 0.32f, cy - r * 0.42f}, {cx + r * 0.46f, cy},
                                  {cx - r * 0.32f, cy + r * 0.42f}};
       g.fillPolygon(mark, 3, white);
@@ -476,8 +508,8 @@ void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
   }
 
   // Fade through white
-  if (fade_ > 0.002f) {
-    g.setBlend(g2::BlendMode::ALPHA, (int)(fade_ * 255.0f + 0.5f));
+  if (o.fade > 0.002f) {
+    g.setBlend(g2::BlendMode::ALPHA, (int)(o.fade * 255.0f + 0.5f));
     g.fillRect(0, bandY, width_, rows, g2::makeColor(255, 255, 255));
     g.setBlend(g2::BlendMode::ALPHA, 255);
   }

@@ -88,7 +88,7 @@ void Butterflies::update(const Frame &f) {
   }
 }
 
-void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
+void Butterflies::build(g3::Graphics3D &r, const Frame &f, int slot) {
   // The outline of a wing, from the front hinge around the fore wing (its
   // leading edge and tip), the notch and the rounder hind wing to the back
   // hinge, as (along the body, out from it) in units of the span. Each wing
@@ -137,6 +137,7 @@ void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
 
   // Scales: white to gold, fading out, projected for drawSparks (clamped
   // to 16 bits; those off the screen are kept out)
+  SparkDot *dots = dots_[slot];
   int n = 0;
   for (int k = 0; k < SPARKS_MAX; k++) {
     const Spark &s = sparks_[k];
@@ -149,15 +150,15 @@ void Butterflies::build(g3::Graphics3D &r, const Frame &f) {
     const float twinkle = 0.6f + 0.4f * std::sin(f.t * 23.0f + k);
     const colorf c = lerpc({1.0f, 0.85f, 0.4f, 1}, {1, 1, 1, 1}, a);
     const float m = a * twinkle * 255.0f;
-    dots_[n++] = {(int16_t)x, (int16_t)y, (uint8_t)(c.r * m), (uint8_t)(c.g * m), (uint8_t)(c.b * m)};
+    dots[n++] = {(int16_t)x, (int16_t)y, (uint8_t)(c.r * m), (uint8_t)(c.g * m), (uint8_t)(c.b * m)};
   }
-  dotCount_ = n;
+  dotCount_[slot] = n;
 }
 
-void Butterflies::drawSparks(const g2::Surface &dst, int bandY) const {
+void Butterflies::drawSparks(const g2::Surface &dst, int bandY, int slot) const {
   const int rows = dst.height;
-  for (int i = 0; i < dotCount_; i++) {
-    const SparkDot &d = dots_[i];
+  for (int i = 0; i < dotCount_[slot]; i++) {
+    const SparkDot &d = dots_[slot][i];
     const int y = d.y - bandY;
     if (y < 0 || y >= rows || d.x >= dst.width) continue;
     uint16_t *p = (uint16_t *)dst.linePtr(y) + d.x;

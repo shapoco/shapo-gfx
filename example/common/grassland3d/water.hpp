@@ -26,16 +26,19 @@ class Water {
   static constexpr uint16_t KEY = 0x1FF8;  // magenta, RGB565 byte-swapped (0xF81F)
 
   bool init(Pool &pool, int width, int height);
-  // The row colors: the gradient hangs on the camera alone, which moves
-  // little from one frame to the next, so every call does every other row of
-  // it; the waves are stepped on every row
-  void update(const Frame &f);
+  // The row colors into slot `slot` (0 or 1): the gradient hangs on the
+  // camera alone, which moves little from one frame to the next, so every
+  // call does every other row of it; the waves are stepped on every row.
+  // fill() of the other slot may run meanwhile.
+  void update(const Frame &f, int slot = 0);
   // Add the plate to the current layer: in the key color, or in a plain
   // water color (the cube map)
   void build(g3::Graphics3D &r, const Frame &f, bool keyed);
-  // Paint the water over the key pixels of the rendered rows [bandY, bandY +
-  // dst.height) (RGB565_SWAPPED)
-  void fill(const g2::Surface &dst, int bandY) const;
+  // Paint the water of slot `slot` over the key pixels of the rendered rows
+  // [bandY, bandY + dst.height) (RGB565_SWAPPED). Only the rows under the
+  // horizon are scanned: the eye is always above the surface, so the plate
+  // never rises over it.
+  void fill(const g2::Surface &dst, int bandY, int slot = 0) const;
   // The screen position of the sun's image in the surface, when it lies on
   // water in view of the camera (the lens flare goes there); the strength
   // of the reflection at that angle in `strength`
@@ -46,11 +49,12 @@ class Water {
   static constexpr int RINGS = 8;
   int width_ = 0, height_ = 0;
   uint16_t *rowBase_ = nullptr;   // height: the gradient, RGB565_SWAPPED
-  uint16_t *rowColor_ = nullptr;  // height: this frame's color, the gradient rocked by the waves
+  uint16_t *rowColor_[2] = {};    // height each: a frame's colors by slot, the gradient rocked by the waves
   int32_t *rowPhase1_ = nullptr;  // height: the waves' phases at the row's center, 16.16 cycles,
   int32_t *rowPhase2_ = nullptr;  // without the time
   uint8_t *rowAmp_ = nullptr;     // height: 0 = the row is no water
   uint32_t calls_ = 0;
+  int firstRow_[2] = {0, 0};  // by slot: the first row that can hold water (just above the horizon)
   int8_t sin8_[256];
   g3::Vertex *plateVerts_ = nullptr;  // 1 + RINGS x SEG
   uint16_t *plateIdx_ = nullptr;      // SEG x 3 + (RINGS - 1) x SEG x 6

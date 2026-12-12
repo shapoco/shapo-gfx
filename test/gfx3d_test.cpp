@@ -947,7 +947,8 @@ static void testLargeTriangleBuffer() {
   CHECK(r.isInitialized());
   CHECK(r.getStats().triBytesTotal > 512 * 1024);
   const size_t per = r.primitiveBytes(true, false, false);
-  CHECK(per % 8 == 2 * 2 + 2);  // 8-byte unit records + a 6-byte entry
+  // 8-byte unit records + a 10-byte entry (offset, two links, row range)
+  CHECK(per % 8 == (2 + 2 * 2 + 4) % 8);
 
   g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
   const float ay = (float)H / W;

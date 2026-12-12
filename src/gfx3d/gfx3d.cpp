@@ -966,7 +966,8 @@ void Graphics3D::init(const Config &cfg) {
   region &= ~((size_t)(1u << shift) - 1);
   recBase_ = (uint8_t *)p;
   entries_ = (TriEntry *)p;
-  entryBytes_ = (int)sizeof(TriEntry) + nctx * (int)sizeof(uint16_t);
+  entryBytes_ = (int)sizeof(TriEntry) + nctx * (int)sizeof(uint16_t) +
+                2 * (int)sizeof(int16_t);
   recEnd_ = recBase_ + region;
   recTop_ = recEnd_;
   if (spanCap <= 0 || region < (size_t)entryBytes_ + TRI_REC_SIZE[7]) {
@@ -1031,7 +1032,7 @@ uint8_t Graphics3D::layerByte() {
 // Reserve a record and register its entry. Records are packed downwards from
 // the end of the region and the entries upwards from its start, so the buffer
 // is full when the two meet. The space between them keeps room for the links
-// of every render context, which beginRender() places there.
+// of every render context and the row ranges, which beginRender() places there.
 uint8_t *Graphics3D::allocRecord(size_t size) {
   if (!recBase_ || triCount_ >= (int)NONE) return nullptr;
   const size_t unit = (size_t)1 << recShift_;
@@ -3006,6 +3007,15 @@ void Graphics3D::beginRender() {
     const int last = (i + 1 < layerCount_) ? layers_[i + 1].first : triCount_;
     sortEntries(entries_ + first, last - first, link, count, base, recShift_);
   }
+  // The row range of every entry, in the sorted order: render() builds its
+  // scanline lists from this contiguous array rather than from the header of
+  // each record, which is scattered over the buffer and read once per call
+  yRange_ = (int16_t *)(link + (size_t)contextCount_ * (size_t)triCount_);
+  for (int p = 0; p < triCount_; p++) {
+    const TriHead &t = *recOf(base, recShift_, entries_[p]);
+    yRange_[2 * p] = t.yMin;
+    yRange_[2 * p + 1] = t.yMax;
+  }
 }
 
 void Graphics3D::endRender() {}
@@ -4169,10 +4179,11 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   // For each scanline of the region, build the list of triangles that start
   // intersecting at that line (linked by entry position, i.e. by depth)
   for (int i = y0; i < y1; i++) bucketHead[i] = bucketTail[i] = NONE;
+  const int16_t *const yr = yRange_;
   for (int p = 0; p < triCount_; p++) {
-    const TriHead &t = *recOf(base, shift, ent[p]);
-    if (t.yMax < y0 || t.yMin >= y1) continue;
-    int line = std::max((int)t.yMin, y0);
+    const int yMin = yr[2 * p], yMax = yr[2 * p + 1];
+    if (yMax < y0 || yMin >= y1) continue;
+    int line = std::max(yMin, y0);
     link[p] = NONE;
     if (bucketTail[line] != NONE) {
       link[bucketTail[line]] = (uint16_t)p;

@@ -44,17 +44,38 @@ add its root to `EXTRA_COMPONENT_DIRS` and turn GRAY1 and RGB444 off in
 
 ## Frame loop
 
-A frame is drawn in strips of 60 rows (40 for grassland3d). The upper half of a
-strip is drawn by core0 and the lower half by a task on core1 at the same time,
-into one of two strip buffers in internal RAM; while the next strip is drawn into
-the other buffer, the previous one goes out to the panel. The last strip of a
-frame stays in flight while the next frame is updated. grassland3d gives each core
-its own render context (`Config::renderContexts = 2`) and passes the frame time to
+demorig draws a frame in strips of 60 rows. The upper half of a strip is drawn by
+core0 and the lower half by a task on core1 at the same time, into one of two strip
+buffers in internal RAM; while the next strip is drawn into the other buffer, the
+previous one goes out to the panel. The last strip of a frame stays in flight while
+the next frame is updated.
+
+grassland3d pipelines the update with the drawing instead: the scene is kept in two
+copies (`Demo::init()` takes a second renderer arena), and while core1 draws the
+frame presented, core0 updates and sorts the next one, then joins the drawing. The
+strips (40 rows) are taken by whichever core is free (an atomic strip counter), each
+core drawing into one of its own two buffers while its previous strip goes out
+through the PPA on its own queue, so the cores never wait for each other's pushes.
+The picture shows a touch one frame later than without the pipeline. Each core has
+its own render context (`Config::renderContexts = 2`), and the frame time goes to
 the scene, which adapts the density of the grass tufts to `Config::frameBudget`
 (1/20 s on the CoreP4X).
 
-The serial log shows, every 2 seconds, the frame rate, the zoom and the time per
-frame spent updating the scene, drawing on each core, waiting for core1 and
+The serial log of grassland3d shows, every 2 seconds, the frame rate and the time
+per frame spent updating the scene, drawing on each core (with the strips each one
+drew), waiting for core1 to finish its last strip and waiting for the panel, then
+the triangle, tuft and span counts and the time of each stage of the update.
+Before the pipeline (2026-12-12, 400 MHz, PSRAM HEX 200 MHz with XIP, QIO flash at
+80 MHz, 256 KB L2 cache) the update took 12 to 22 ms with core1 idle and the
+drawing 11 to 25 ms per core: 26 to 38 fps in most shots, 21 to 22 in those with
+trees or rocks near enough to be drawn as meshes or with the cubes filling the
+frame. With it the frame takes about the update plus the strips core0 draws after
+it: 36 to 49 fps in most shots, 29 to 30 in the heavy ones, core1 drawing 8 to 10
+of the 12 strips (18 to 35 ms) and core0 2 to 4 (4 to 11 ms). The update is now the
+limit in most shots.
+
+demorig's serial log shows, every 2 seconds, the frame rate, the zoom and the time
+per frame spent updating the scene, drawing on each core, waiting for core1 and
 waiting for the panel. `idf.py -DM5DEMORIG_DUAL_CORE=0 build` draws on core0
 alone for comparison (`-DM5DEMORIG_DUAL_CORE=1` switches back).
 
@@ -68,16 +89,15 @@ they do not fit. `dbones2cpp --out-format auto` (the parts that are translucent
 only along their edges copied with a key color instead of blended) gave 27 and
 56 fps but hard edges, and is not used; see docsrc/tools/dbones2cpp.rst.
 
-grassland3d on the CoreP4X (2026-12-12, 400 MHz, PSRAM HEX 200 MHz with XIP, QIO
-flash at 80 MHz, 256 KB L2 cache): the scene update takes 14 to 23 ms and the
-drawing 11 to 23 ms per core; 30 to 39 fps in most shots, 21 to 28 fps in those with
-trees or rocks near enough to be drawn as meshes or with the cubes filling the
-frame. The log prints, every 2 seconds,
-the frame rate, the time per frame (update, each core's drawing, the waits), the
-triangle, tuft and span counts and the time of each stage of the update (animation,
-environment map, sky, terrain, water, flora, grass, cubes, butterflies, sort). Per-span
-overhead dominates the drawing: the grass tufts, the flowers (a few hundred small
-cards, triangles and points) and the cloud and sky quads cost more than the textured terrain, whose spans take the
-rasterizer's copy path (white unlit vertices, texture in the target's format). Of
-the update, the refill of the cubes' 128 x 128 sphere map (every other row per
-frame) takes about 3.5 ms, the terrain recoloring and the grass 3 to 4 ms each.
+Where grassland3d's time goes on the CoreP4X: per-span overhead dominates the
+drawing. The grass tufts, the flowers (a few hundred small cards, triangles and
+points) and the cloud and sky quads cost more than the textured terrain, whose spans
+take the rasterizer's copy path (white unlit vertices, texture in the target's
+format); the cloud shadows over the ground are 16 pre-shaded copies of each ground
+texture, chosen per terrain ring, so that the shadowed ground stays on the copy
+path. Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
+is half, the refill of the cubes' 128 x 128 sphere map (every other row per frame)
+about 3.5 ms, the terrain and the grass 3 to 4 ms each. A frame is read back for
+the water (the lake plate is drawn in a key color and its pixels painted per row
+afterwards): about 2 ms per core, only over the rows under the horizon, two pixels
+per word.

@@ -9,6 +9,7 @@
 #include <freertos/task.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 #include "grassland3d.hpp"
@@ -26,40 +27,66 @@ constexpr uint32_t WORKER_STACK_BYTES = 16 * 1024;
 constexpr int64_t LOG_INTERVAL_US = 2000000;
 
 grassland3d::Demo g_demo;
-int g_w = 0, g_h = 0;
+int g_w = 0, g_h = 0, g_stripH = 0, g_strips = 0;
 
 // One 2D context per core, each with its own arena
 g2::Graphics2D g_gfx[2];
 alignas(8) uint8_t g_arena2d[2][ARENA2D_BYTES];
 
-// The rows core1 draws: written by core0 before the notification, read by
-// core1 after it, and not touched by core0 again until core1 notifies back
-struct Job {
-  uint16_t *pixels;
-  int y, rows;
+// The strips of the presented frame are drawn by whichever core takes them
+// first: core1 from the moment core0 hands the frame over, core0 once it
+// has built the next frame. Each core draws into the buffers of its own
+// panel queue, so neither waits for the other's pushes.
+std::atomic<int> g_nextStrip{0};
+int g_cur[2] = {0, 0};  // the buffer each queue draws into next
+
+// What core1 did on the frame: written before it notifies core0, read after
+struct CoreWork {
+  uint32_t drawUs = 0, drainUs = 0;
+  int strips = 0;
 };
-Job g_job;
-uint32_t g_workerUs = 0;  // core1 -> core0, likewise
+CoreWork g_work1;
 uint32_t g_stageUs[grassland3d::Demo::STAGE_COUNT];  // summed over the log interval
 
 uint32_t clockUs() { return (uint32_t)esp_timer_get_time(); }
 TaskHandle_t g_mainTask = nullptr;
 TaskHandle_t g_workerTask = nullptr;
 
-void drawRows(int ctx, uint16_t *pixels, int y, int rows) {
-  if (rows <= 0) return;
+// Draw the strips not yet taken with render context ctx (= the core = the
+// panel queue), until there are none left
+void drawStrips(int ctx, CoreWork &work) {
+  PanelOut &out = panelOut();
   g2::Graphics2D &g = g_gfx[ctx];
-  g.setTarget({g2::PixelFormat::RGB565_SWAPPED, (int16_t)g_w, (int16_t)rows, (uint32_t)(g_w * 2),
-               pixels});
-  g_demo.drawBand(ctx, g, y);
+  for (;;) {
+    const int s = g_nextStrip.fetch_add(1, std::memory_order_relaxed);
+    if (s >= g_strips) break;
+    const int y = s * g_stripH;
+    const int rows = std::min(g_stripH, g_h - y);
+    const int idx = g_cur[ctx];
+    g_cur[ctx] ^= 1;
+    // The buffer was last pushed two strips ago, and the drain before the
+    // previous strip's submit waited for that
+    const int64_t d0 = esp_timer_get_time();
+    g.setTarget({g2::PixelFormat::RGB565_SWAPPED, (int16_t)g_w, (int16_t)rows, (uint32_t)(g_w * 2),
+                 out.buffer(ctx, idx)});
+    g_demo.drawBand(ctx, g, y);
+    const int64_t d1 = esp_timer_get_time();
+    // Only now wait for the previous strip: it went out while this one was
+    // drawn
+    out.drain(ctx);
+    const int64_t d2 = esp_timer_get_time();
+    out.submit(ctx, idx, y, rows);
+    work.drawUs += (uint32_t)(d1 - d0);
+    work.drainUs += (uint32_t)(d2 - d1);
+    work.strips++;
+  }
 }
 
 void workerTask(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    const int64_t t0 = esp_timer_get_time();
-    drawRows(1, g_job.pixels, g_job.y, g_job.rows);
-    g_workerUs = (uint32_t)(esp_timer_get_time() - t0);
+    g_work1 = CoreWork();
+    drawStrips(1, g_work1);
     xTaskNotifyGive(g_mainTask);
   }
 }
@@ -112,6 +139,7 @@ void pollTouch(bool rotate180) {
 struct Stats {
   int frames = 0;
   int64_t updateUs = 0, draw0Us = 0, draw1Us = 0, joinUs = 0, drainUs = 0;
+  int64_t strips0 = 0, strips1 = 0;
   int64_t since = 0;
 };
 
@@ -122,10 +150,12 @@ void logStats(Stats &s, int64_t now) {
   const int fps10 = (int)(fps * 10 + 0.5f);
   const shapoco::gfx3d::Stats st = g_demo.renderer().getStats();
   std::printf(
-      "%d.%d fps, us/frame: update %lld, draw core0 %lld core1 %lld, wait core1 %lld, wait panel "
-      "%lld | tufts %d, tris %d (dropped %d), span peak %d/%d (dropped %d), tri bytes %u/%u\n",
-      fps10 / 10, fps10 % 10, s.updateUs / n, s.draw0Us / n, s.draw1Us / n, s.joinUs / n,
-      s.drainUs / n, g_demo.tuftCount(), st.triCount, st.triDropped, st.spanPeak,
+      "%d.%d fps, us/frame: update %lld, draw core0 %lld (%lld.%lld strips) core1 %lld (%lld.%lld "
+      "strips), wait core1 %lld, wait panel %lld | tufts %d, tris %d (dropped %d), span peak %d/%d "
+      "(dropped %d), tri bytes %u/%u\n",
+      fps10 / 10, fps10 % 10, s.updateUs / n, s.draw0Us / n, s.strips0 / n,
+      (s.strips0 * 10 / n) % 10, s.draw1Us / n, s.strips1 / n, (s.strips1 * 10 / n) % 10,
+      s.joinUs / n, s.drainUs / n, g_demo.tuftCount(), st.triCount, st.triDropped, st.spanPeak,
       st.spanCapacity, st.spanDropped, (unsigned)st.triBytes, (unsigned)st.triBytesTotal);
   std::printf("  update:");
   for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) {
@@ -157,24 +187,26 @@ void run(const Config &cfg) {
 
   g_w = M5.Display.width();
   g_h = M5.Display.height();
-  const int stripH = std::min(cfg.stripH, g_h);
-  std::printf("grassland3d on %s: frame %dx%d, strips of %d rows, two cores\n", cfg.name, g_w, g_h,
-              stripH);
+  g_stripH = std::min(cfg.stripH, g_h);
+  g_strips = (g_h + g_stripH - 1) / g_stripH;
+  std::printf("grassland3d on %s: frame %dx%d, %d strips of %d rows, two cores\n", cfg.name, g_w,
+              g_h, g_strips, g_stripH);
   std::printf("internal RAM free %u, largest block %u; PSRAM free %u\n",
               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
   PanelOut &out = panelOut();
-  if (!out.init(M5.Display, g_w, g_h, 1, stripH)) halt("panel output failed");
+  if (!out.init(M5.Display, g_w, g_h, 1, g_stripH, 2)) halt("panel output failed");
   for (int i = 0; i < 2; i++) g_gfx[i].init(g_arena2d[i], ARENA2D_BYTES);
 
   void *pool = allocBig(grassland3d::Demo::POOL_BYTES, "pool");
   void *arena = allocBig(grassland3d::Demo::ARENA_BYTES, "arena");
-  if (!pool || !arena) halt("out of memory");
+  void *arena2 = allocBig(grassland3d::Demo::ARENA_BYTES, "arena 2");
+  if (!pool || !arena || !arena2) halt("out of memory");
   const int64_t i0 = esp_timer_get_time();
   if (!g_demo.init(g_w, g_h, pool, grassland3d::Demo::POOL_BYTES, arena,
-                   grassland3d::Demo::ARENA_BYTES, 2)) {
+                   grassland3d::Demo::ARENA_BYTES, 2, arena2, grassland3d::Demo::ARENA_BYTES)) {
     halt("scene init failed");
   }
   g_demo.setFrameBudget(cfg.frameBudget);
@@ -196,11 +228,18 @@ void run(const Config &cfg) {
   const int64_t start = esp_timer_get_time();
   Stats stats;
   stats.since = start;
-  // Free running across frames: the last strip of a frame is still going out
-  // when the next frame starts, so its first strip takes the other buffer
-  int cur = 0;
+  // The first frame, so that the loop always has a presented frame to draw
+  g_demo.update(0.0f);
+  g_demo.present();
+  // Every turn of the loop draws the presented frame on core1 while core0
+  // builds the next one, then core0 joins the drawing; the last strip of
+  // each core's queue is still going out when the next frame starts, so its
+  // first strip takes the other buffer
   for (;;) {
     const int64_t t0 = esp_timer_get_time();
+    g_nextStrip.store(0, std::memory_order_relaxed);
+    xTaskNotifyGive(g_workerTask);
+
     M5.update();
     pollTouch(cfg.touchRotate180);
     g_demo.update((float)(t0 - start) * 1e-6f);
@@ -208,38 +247,25 @@ void run(const Config &cfg) {
     stats.updateUs += t1 - t0;
     for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) g_stageUs[i] += g_demo.stageUs()[i];
 
-    for (int y = 0; y < g_h; y += stripH) {
-      const int rows = std::min(stripH, g_h - y);
-      const int idx = cur;
-      cur ^= 1;
-      uint16_t *buf = out.buffer(idx);
+    CoreWork work0;
+    drawStrips(0, work0);
+    const int64_t t2 = esp_timer_get_time();
+    // Core1 may still be on its last strip
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    const int64_t t3 = esp_timer_get_time();
 
-      // The buffer was last pushed two strips ago, and the drain before the
-      // previous strip's submit waited for that
-      const int64_t d0 = esp_timer_get_time();
-      const int upper = rows / 2;
-      g_job = {buf + upper * g_w, y + upper, rows - upper};
-      xTaskNotifyGive(g_workerTask);
-      drawRows(0, buf, y, upper);
-      const int64_t d1 = esp_timer_get_time();
-      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-      stats.draw1Us += g_workerUs;
-      const int64_t d2 = esp_timer_get_time();
-      // Only now wait for the previous strip: it went out while this one
-      // was drawn
-      out.drain();
-      const int64_t d3 = esp_timer_get_time();
-      out.submit(idx, y, rows);
-
-      stats.draw0Us += d1 - d0;
-      stats.joinUs += d2 - d1;
-      stats.drainUs += d3 - d2;
-    }
-    g_demo.endFrame();
+    stats.draw0Us += work0.drawUs;
+    stats.strips0 += work0.strips;
+    stats.draw1Us += g_work1.drawUs;
+    stats.strips1 += g_work1.strips;
+    stats.drainUs += work0.drainUs + g_work1.drainUs;
+    stats.joinUs += t3 - t2;
     stats.frames++;
+    // Before present(): the renderer's statistics are those of the frame
+    // just drawn
+    if (t3 - stats.since >= LOG_INTERVAL_US) logStats(stats, t3);
 
-    const int64_t now = esp_timer_get_time();
-    if (now - stats.since >= LOG_INTERVAL_US) logStats(stats, now);
+    g_demo.present();
   }
 }
 

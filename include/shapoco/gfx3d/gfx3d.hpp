@@ -494,7 +494,10 @@ class Graphics3D {
   uint8_t *recTop_ = nullptr;    // lowest record stored so far
   uint8_t *recEnd_ = nullptr;    // end of the region
   uint16_t *entries_ = nullptr;  // == recBase_, sorted by beginRender()
-  int entryBytes_ = 4;  // per primitive: the entry and a link per context
+  int16_t *yRange_ = nullptr;    // 2 x triCount_: yMin, yMax of each entry in its
+                                 // sorted order, placed by beginRender() after the
+                                 // links; render() scans these instead of the records
+  int entryBytes_ = 8;  // per primitive: the entry, a link per context, the row range
   uint8_t recShift_ = 2;  // log2 of the record offset unit (4, 8 or 16 bytes)
   int triCount_ = 0;
   int linkedCount_ = -1;  // triCount_ when beginRender() placed the links (-1:

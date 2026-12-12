@@ -49,7 +49,9 @@ bool IRAM_ATTR onPpaDone(ppa_client_handle_t, ppa_event_data_t *, void *user) {
 
 class PpaPanelOut : public PanelOut {
  public:
-  bool init(m5gfx::M5GFX &gfx, int w, int h, int scale, int stripH) override {
+  bool init(m5gfx::M5GFX &gfx, int w, int h, int scale, int stripH, int queues) override {
+    if (queues < 1 || queues > QUEUES_MAX) return false;
+    queues_ = queues;
     auto *panel = static_cast<lgfx::Panel_DSI *>(gfx.getPanel());
     if (!panel || !panel->config_detail().buffer) {
       std::printf("no DSI panel framebuffer\n");
@@ -73,50 +75,55 @@ class PpaPanelOut : public PanelOut {
     offX_ = (panelW_ - w * scale) / 2;
     offY_ = (panelH_ - h * scale) / 2;
 
-    ppa_client_config_t cfg = {};
-    cfg.oper_type = PPA_OPERATION_SRM;
-    cfg.max_pending_trans_num = 2;
-    ppa_client_handle_t ppa = nullptr;
-    if (ppa_register_client(&cfg, &ppa) != ESP_OK) {
-      std::printf("ppa_register_client failed\n");
-      return false;
-    }
-    ppa_ = ppa;
-    done_ = xSemaphoreCreateBinary();
-    if (!done_) return false;
-    ppa_event_callbacks_t cbs = {};
-    cbs.on_trans_done = onPpaDone;
-    if (ppa_client_register_event_callbacks(ppa, &cbs) != ESP_OK) {
-      std::printf("ppa callbacks failed\n");
-      return false;
-    }
-
-    // Internal SRAM, so that the PPA's reads do not share the PSRAM bus with
-    // its writes and the DSI's scan-out; aligned to the L2 cache line for
-    // the msync
+    // A PPA client per queue, each with its own completion semaphore: the
+    // PPA serializes the transfers of all clients on the one SRM engine
     const size_t bytes = (size_t)w * stripH * 2;
-    for (int i = 0; i < 2; i++) {
-      buf_[i] = (uint16_t *)heap_caps_aligned_alloc(CONFIG_CACHE_L2_CACHE_LINE_SIZE, bytes,
-                                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-      if (!buf_[i]) {
-        std::printf("strip buffer (%u bytes) did not fit, largest block %u\n", (unsigned)bytes,
-                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
-                                                               MALLOC_CAP_8BIT));
+    for (int q = 0; q < queues_; q++) {
+      Queue &qu = q_[q];
+      ppa_client_config_t cfg = {};
+      cfg.oper_type = PPA_OPERATION_SRM;
+      cfg.max_pending_trans_num = 2;
+      ppa_client_handle_t ppa = nullptr;
+      if (ppa_register_client(&cfg, &ppa) != ESP_OK) {
+        std::printf("ppa_register_client failed\n");
         return false;
       }
-      memset(buf_[i], 0, bytes);
+      qu.ppa = ppa;
+      qu.done = xSemaphoreCreateBinary();
+      if (!qu.done) return false;
+      ppa_event_callbacks_t cbs = {};
+      cbs.on_trans_done = onPpaDone;
+      if (ppa_client_register_event_callbacks(ppa, &cbs) != ESP_OK) {
+        std::printf("ppa callbacks failed\n");
+        return false;
+      }
+      // Internal SRAM, so that the PPA's reads do not share the PSRAM bus
+      // with its writes and the DSI's scan-out; aligned to the L2 cache line
+      // for the msync
+      for (int i = 0; i < 2; i++) {
+        buf_[q][i] = (uint16_t *)heap_caps_aligned_alloc(CONFIG_CACHE_L2_CACHE_LINE_SIZE, bytes,
+                                                         MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!buf_[q][i]) {
+          std::printf("strip buffer (%u bytes) did not fit, largest block %u\n", (unsigned)bytes,
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
+                                                                 MALLOC_CAP_8BIT));
+          return false;
+        }
+        memset(buf_[q][i], 0, bytes);
+      }
     }
     esp_cache_msync(panelFb_, panelBytes_,
                     ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
     return true;
   }
 
-  void submit(int i, int y, int rows) override {
+  void submit(int q, int i, int y, int rows) override {
+    Queue &qu = q_[q];
     const uint32_t v0 = (uint32_t)y * scale_;
     const uint32_t strip = (uint32_t)rows * scale_;
 
     ppa_srm_oper_config_t op = {};
-    op.in.buffer = buf_[i];
+    op.in.buffer = buf_[q][i];
     op.in.pic_w = w_;
     op.in.pic_h = rows;
     op.in.block_w = w_;
@@ -136,10 +143,10 @@ class PpaPanelOut : public PanelOut {
     op.scale_y = (float)scale_;
     op.byte_swap = true;
     op.mode = PPA_TRANS_MODE_NON_BLOCKING;
-    op.user_data = done_;
+    op.user_data = qu.done;
 
-    flushForDma(buf_[i], (size_t)w_ * rows * 2);
-    const esp_err_t err = ppa_do_scale_rotate_mirror((ppa_client_handle_t)ppa_, &op);
+    flushForDma(buf_[q][i], (size_t)w_ * rows * 2);
+    const esp_err_t err = ppa_do_scale_rotate_mirror((ppa_client_handle_t)qu.ppa, &op);
     if (err != ESP_OK) {
       static bool complained = false;
       if (!complained) {
@@ -149,24 +156,29 @@ class PpaPanelOut : public PanelOut {
       }
       return;
     }
-    pending_ = true;
+    qu.pending = true;
   }
 
-  void drain() override {
-    if (!pending_) return;
-    xSemaphoreTake((SemaphoreHandle_t)done_, portMAX_DELAY);
-    pending_ = false;
+  void drain(int q) override {
+    Queue &qu = q_[q];
+    if (!qu.pending) return;
+    xSemaphoreTake((SemaphoreHandle_t)qu.done, portMAX_DELAY);
+    qu.pending = false;
   }
 
  private:
-  void *ppa_ = nullptr;
-  void *done_ = nullptr;
+  struct Queue {
+    void *ppa = nullptr;
+    void *done = nullptr;
+    bool pending = false;
+  };
+  Queue q_[QUEUES_MAX];
+  int queues_ = 1;
   uint16_t *panelFb_ = nullptr;
   uint32_t panelBytes_ = 0;
   int panelW_ = 0, panelH_ = 0, rotation_ = 0;
   int offX_ = 0, offY_ = 0;
   int w_ = 0, scale_ = 1;
-  bool pending_ = false;
 };
 
 }  // namespace

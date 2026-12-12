@@ -1,5 +1,6 @@
 #include "cubes.hpp"
 
+#include <cstring>
 
 namespace grassland3d {
 
@@ -19,13 +20,17 @@ bool Cubes::init(Pool &pool) {
     if (!faces_[i]) return false;
     for (int k = 0; k < FACE_N * FACE_N; k++) faces_[i][k] = g2::packRgb565Swapped(0.6f, 0.75f, 0.95f);
   }
-  sphere_ = pool.array<uint16_t>((size_t)SPHERE_N * SPHERE_N);
   verts_ = pool.array<g3::Vertex>((size_t)FACES_MAX * FACE_VERTS);
   idx_ = pool.array<uint16_t>((size_t)FACES_MAX * FACE_IDX);
-  if (!sphere_ || !verts_ || !idx_) return false;
-  sphereTex_ = {g3::PixelFormat::RGB565_SWAPPED, SPHERE_N, SPHERE_N, SPHERE_N * 2, sphere_};
-  mat_ = {{0.5f, 0.7f, 1.0f, 1}, {1, 1, 1, 1}, &sphereTex_, g3::BlendMode::NONE, 0, 0, 0,
-          g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
+  if (!verts_ || !idx_) return false;
+  for (int s = 0; s < 2; s++) {
+    sphere_[s] = pool.array<uint16_t>((size_t)SPHERE_N * SPHERE_N);
+    if (!sphere_[s]) return false;
+    for (int k = 0; k < SPHERE_N * SPHERE_N; k++) sphere_[s][k] = g2::packRgb565Swapped(0.6f, 0.75f, 0.95f);
+    sphereTex_[s] = {g3::PixelFormat::RGB565_SWAPPED, SPHERE_N, SPHERE_N, SPHERE_N * 2, sphere_[s]};
+    mat_[s] = {{0.5f, 0.7f, 1.0f, 1}, {1, 1, 1, 1}, &sphereTex_[s], g3::BlendMode::NONE, 0, 0, 0,
+               g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
+  }
   for (int i = 0; i < 8; i++) turned_[i] = mat4f::identity();
   return true;
 }
@@ -80,16 +85,23 @@ uint16_t Cubes::lookup(const vec3f &d) const {
   return faces_[face][v * FACE_N + u];
 }
 
-void Cubes::updateSphereMap(const Frame &f) {
+void Cubes::updateSphereMap(const Frame &f, int slot) {
   // The renderer maps the view-space reflection R to u = 0.5 + 0.5 R.x,
   // v = 0.5 - 0.5 R.y; the hemisphere facing the camera (R.z >= 0) is what
   // the visible faces reflect. Every other row is refilled per frame (the
   // camera moves slowly), and outside the disc the rim's texel is repeated.
+  // The rows not redone are the previous frame's: when that frame used the
+  // other slot, its map is copied over first.
+  uint16_t *sphere = sphere_[slot];
+  if (slot != sphereSlot_) {
+    std::memcpy(sphere, sphere_[sphereSlot_], sizeof(uint16_t) * SPHERE_N * SPHERE_N);
+    sphereSlot_ = slot;
+  }
   const vec3f cr = f.cam.right, cu = f.cam.up, cf = f.cam.forward;
   const int j0 = sphereRow_;
   sphereRow_ ^= 1;
   for (int j = j0; j < SPHERE_N; j += 2) {
-    uint16_t *row = sphere_ + j * SPHERE_N;
+    uint16_t *row = sphere + j * SPHERE_N;
     const float ry = 1 - (j + 0.5f) / SPHERE_N * 2;
     const float ry2 = ry * ry;
     // The disc's span on this row
@@ -185,10 +197,10 @@ mat4f Cubes::cubeMatrix(int i) const {
   return mat4f::translation(CUBES_CENTER.x, CUBES_CENTER.y, CUBES_CENTER.z) * group_ * local;
 }
 
-void Cubes::build(g3::Graphics3D &r, const Frame &f) {
+void Cubes::build(g3::Graphics3D &r, const Frame &f, int slot) {
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  r.setMaterial(mat_);
+  r.setMaterial(mat_[slot]);
   const float h = CUBE_SIZE * 0.5f;
   int nf = 0;
   for (int i = 0; i < 8; i++) {

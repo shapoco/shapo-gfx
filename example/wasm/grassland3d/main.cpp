@@ -6,6 +6,7 @@
 // quick checks without a browser.
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "grassland3d.hpp"  // example/common/grassland3d/
@@ -45,6 +46,17 @@ GL3D_EXPORT int grassland3d_set_screen(int w, int h) {
 }
 
 GL3D_EXPORT void grassland3d_init() {
+#ifndef __EMSCRIPTEN__
+  // GRASSLAND3D_TWO_ARENAS=1: the two-scene form of the demo (a device
+  // building a frame while the previous one is drawn), for checking that it
+  // draws the same picture
+  if (const char *two = std::getenv("GRASSLAND3D_TWO_ARENAS"); two && two[0] == '1') {
+    alignas(8) static uint8_t arena2[grassland3d::Demo::ARENA_BYTES];
+    ready = demo.init(screenW, screenH, pool, sizeof(pool), arena, sizeof(arena), 1, arena2,
+                      sizeof(arena2));
+    return;
+  }
+#endif
   ready = demo.init(screenW, screenH, pool, sizeof(pool), arena, sizeof(arena), 1);
 }
 
@@ -55,6 +67,7 @@ GL3D_EXPORT void grassland3d_pointer_up() { demo.pointerUp(); }
 GL3D_EXPORT void grassland3d_frame(float t) {
   if (!ready) return;
   demo.update(t);
+  demo.present();
   // Render in bands, as a device with a small transfer buffer would do
   constexpr int BAND_H = 80;
   g2::Graphics2D g;
@@ -65,7 +78,6 @@ GL3D_EXPORT void grassland3d_frame(float t) {
                  (uint32_t)(screenW * 2), fb + (size_t)y * screenW});
     demo.drawBand(0, g, y);
   }
-  demo.endFrame();
 }
 
 }  // extern "C"

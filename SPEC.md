@@ -1754,9 +1754,11 @@ and whose texture has the target's own format (RGB565_SWAPPED into an RGB565_SWA
 buffer, RGB565 into RGB565) is the texels themselves: the rasterizer copies them
 (`SoftTex::fetchRawNext()`) without the unpacking and the color multiply of the
 general loop. An unlit textured ground with white vertices takes this path (the
-terrain of grassland3d, whose cloud shadow is folded into the material's diffuse
-color only where it darkens). It is not taken at perspective correction level 2,
-whose texture coordinates are evaluated per sub-span.
+terrain of grassland3d, whose cloud shadow selects one of 16 pre-shaded copies of
+the ground texture, so the material stays white; a tinted material would cost the
+general loop, about twice the time per pixel on an ESP32-P4). It is not taken at
+perspective correction level 2, whose texture coordinates are evaluated per
+sub-span.
 
 ## Memory management
 
@@ -1777,10 +1779,11 @@ whose texture coordinates are evaluated per sub-span.
 The triangle buffer holds records of different sizes (see the table above), so it
 is a byte budget rather than a triangle count: the records are packed downwards
 from the end of the region while the entries (a 2-byte record offset, plus a
-2-byte scanline link per render context: 4 bytes with one context) grow upwards
-from its start, and the buffer is full when the two meet. The entries are
-contiguous; `beginRender()` places the links of every context in the space
-between them and the records, which the entry size reserves.
+2-byte scanline link per render context and a 4-byte row range: 8 bytes with one
+context) grow upwards from its start, and the buffer is full when the two meet.
+The entries are contiguous; `beginRender()` places the links of every context and
+the row ranges in the space between them and the records, which the entry size
+reserves.
 `Stats::triBytes` and `Stats::triBytesTotal` report both ends of it. Records are
 addressed by a 16-bit offset in units of 4, 8 or 16 bytes, the unit chosen by
 `init()` as the smallest that reaches the whole region: a region of 256 KB or
@@ -1966,7 +1969,10 @@ RGB565_SWAPPED, RGB565 and RGB444 are supported (others return without drawing).
 clipped to the screen and to the destination surface.
 
 For every scanline of the region, a list of the triangles that start intersecting on
-that line is built (in depth order, layer by layer). For each scanline this list is
+that line is built (in depth order, layer by layer) from the row ranges
+`beginRender()` stored next to the entries, a contiguous array of 4 bytes per
+primitive, so a call for a band of rows scans that array rather than the header of
+every record. For each scanline this list is
 merged into the active list, triangles that have been passed are removed, and then:
 
 1. The span lists are cleared.
@@ -2458,7 +2464,10 @@ served as a static site.
   zooming, tilting, orbiting or rising, with a lens of 36 to 55 degrees), fading to
   white and back; a tap or a click fades out at once while the move goes on, so the
   camera never jumps. The frame rate is drawn faintly in the top right corner.
-  `Demo::drawBand()` draws any band of rows, so two cores can share a frame, and
+  `Demo::drawBand()` draws any band of rows, so two cores can share a frame; given a
+  second renderer arena, `Demo` keeps two frames (scene, sky rows, water row
+  colors, sparks, sphere map, overlay), so `update()` can build the next one on one
+  core while other cores still draw the one `present()` made current, and
   `stageUs()` reports the time of each stage of the update for the device's log. The
   browser page takes `?screen=WxH` (default 480 x 320); the native build takes the
   time, the size, a frame count, the interval between frames (one file per frame,
@@ -2484,16 +2493,20 @@ served as a static site.
   400 MHz, 480 x 480 MIPI-DSI panel, touch), an ESP-IDF 5.5 project with M5GFX and
   M5Unified 0.3.1 and the components `grassland3d` (the scene) and `m5grassland3d`
   (the M5Unified front end, with the Tab5's PPA output generalized to rotation 0 and
-  a frame centered in the panel) of `example/m5common/`. A frame is drawn in strips
-  of 40 rows split between the two cores (one render context each) into two buffers
-  in internal RAM; a strip is pushed into the DSI framebuffer by the PPA while the
-  next one is drawn. The demo's pool and arena are in PSRAM (through the 256 KB L2
-  cache they cost the same as internal RAM here), the code runs from flash (QIO,
-  80 MHz) and PSRAM (XIP), and the blade density adapts to a budget of 1/20 s. The
-  serial console gets, every 2 seconds, the frame rate, the time per frame of the
-  update and of the drawing on each core, the triangle, blade and span counts and the
-  time of each stage of the update. Measured on 2026-12-12: the update takes 14 to
-  23 ms and the drawing 11 to 23 ms per core, 30 to 39 fps in most shots and 21 to 28
+  a frame centered in the panel) of `example/m5common/`. The update is pipelined
+  with the drawing: the scene is kept in two copies (two renderer arenas), core1
+  draws the frame presented while core0 builds the next one and then joins the
+  drawing; the frame is drawn in strips of 40 rows taken by whichever core is free
+  (one render context each), each core into one of its own two buffers in internal
+  RAM, a strip pushed into the DSI framebuffer by the PPA while the next one is
+  drawn. The demo's pool and arenas are in PSRAM (through the 256 KB L2 cache they
+  cost the same as internal RAM here), the code runs from flash (QIO, 80 MHz) and
+  PSRAM (XIP), and the blade density adapts to a budget of 1/20 s. The serial
+  console gets, every 2 seconds, the frame rate, the time per frame of the update
+  and of the drawing on each core (with the strips each drew), the triangle, blade
+  and span counts and the time of each stage of the update. Measured on 2026-12-12:
+  the update takes 13 to 25 ms, core1 draws 8 to 10 strips (18 to 35 ms) and core0
+  2 to 4 after the update (4 to 11 ms); 36 to 49 fps in most shots and 29 to 30
   fps in those with trees or rocks near enough to be drawn as meshes or with the
   cubes filling the frame.
 - `example/rp2350-touch-lcd-2/demo2d/`, `demo3d/`, `demorig/`: the three demos on the

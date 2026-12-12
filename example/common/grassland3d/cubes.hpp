@@ -62,9 +62,11 @@ class Cubes {
     for (int face = 0; face < 6; face++) blurFace(faces_[face], (uint16_t *)arena);
   }
   void update(const Frame &f);
-  // Refill the sphere map for the camera of f (call before build())
-  void updateSphereMap(const Frame &f);
-  void build(g3::Graphics3D &r, const Frame &f);
+  // Refill sphere map `slot` (0 or 1) for the camera of f: the other slot's
+  // map, which the previous frame used, with every other row redone. Call
+  // before build() of the same slot; the other slot may be read meanwhile.
+  void updateSphereMap(const Frame &f, int slot = 0);
+  void build(g3::Graphics3D &r, const Frame &f, int slot = 0);
   // The sun's image in the faces turned towards the camera, as screen
   // positions
   int sunFlares(const Frame &f, Flare *out, int max) const;
@@ -74,7 +76,7 @@ class Cubes {
   // The maps, for inspection (RGB565_SWAPPED, FACE_N x FACE_N and
   // SPHERE_N x SPHERE_N)
   const uint16_t *cubeMapFace(int face) const { return faces_[face]; }
-  const uint16_t *sphereMap() const { return sphere_; }
+  const uint16_t *sphereMap(int slot = 0) const { return sphere_[slot]; }
 
  private:
   static vec3f faceForward(int face);
@@ -89,13 +91,16 @@ class Cubes {
   uint16_t *faces_[6] = {};
   g3::Vertex *verts_ = nullptr;  // FACES_MAX x FACE_VERTS, the faces of a frame
   uint16_t *idx_ = nullptr;      // FACES_MAX x FACE_IDX
-  uint16_t *sphere_ = nullptr;
-  g3::Texture sphereTex_ = {};
-  g3::Material mat_ = {};
+  // The sphere map in two slots: a frame's renderer reads one while the
+  // next frame's is filled (the records point at the texture)
+  uint16_t *sphere_[2] = {};
+  g3::Texture sphereTex_[2] = {};
+  g3::Material mat_[2] = {};
   float t_ = 0;
   // Group rotation and the quarter turn in progress
   mat4f group_ = mat4f::identity();
-  int sphereRow_ = 0;  // the sphere map is refilled every other row per frame
+  int sphereRow_ = 0;   // the sphere map is refilled every other row per frame
+  int sphereSlot_ = 0;  // the slot updateSphereMap() filled last
   int turning_ = -1;
   float turnAngle_ = 0;
   int turnAxis_ = 0;

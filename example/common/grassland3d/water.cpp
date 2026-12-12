@@ -31,25 +31,26 @@ bool Water::init(Pool &pool, int width, int height) {
   width_ = width;
   height_ = height;
   rowBase_ = pool.array<uint16_t>((size_t)height);
-  rowColor_ = pool.array<uint16_t>((size_t)height);
+  rowColor_[0] = pool.array<uint16_t>((size_t)height);
+  rowColor_[1] = pool.array<uint16_t>((size_t)height);
   rowPhase1_ = pool.array<int32_t>((size_t)height);
   rowPhase2_ = pool.array<int32_t>((size_t)height);
   rowAmp_ = pool.array<uint8_t>((size_t)height);
   plateVerts_ = pool.array<g3::Vertex>((size_t)(1 + RINGS * SEG));
   plateIdx_ = pool.array<uint16_t>((size_t)(SEG * 3 + (RINGS - 1) * SEG * 6));
-  if (!rowBase_ || !rowColor_ || !rowPhase1_ || !rowPhase2_ || !rowAmp_ || !plateVerts_ || !plateIdx_) {
+  if (!rowBase_ || !rowColor_[0] || !rowColor_[1] || !rowPhase1_ || !rowPhase2_ || !rowAmp_ || !plateVerts_ || !plateIdx_) {
     return false;
   }
   for (int i = 0; i < 256; i++) sin8_[i] = (int8_t)std::lround(127.0f * std::sin(i * (2 * PI / 256)));
   for (int y = 0; y < height; y++) {
     rowAmp_[y] = 0;
-    rowBase_[y] = rowColor_[y] = 0;
+    rowBase_[y] = rowColor_[0][y] = rowColor_[1][y] = 0;
     rowPhase1_[y] = rowPhase2_[y] = 0;
   }
   return true;
 }
 
-void Water::update(const Frame &f) {
+void Water::update(const Frame &f, int slot) {
   const Camera &cam = f.cam;
   const float fy = (height_ * 0.5f) / std::tan(cam.fovY * 0.5f);
   const float above = std::fmax(0.05f, cam.eye.y - f.waterLevel);
@@ -57,6 +58,14 @@ void Water::update(const Frame &f) {
   const float fl = std::sqrt(cam.forward.x * cam.forward.x + cam.forward.z * cam.forward.z);
   const vec2f fwd = fl > 1e-4f ? vec2f{cam.forward.x / fl, cam.forward.z / fl} : vec2f{0, -1};
   const uint16_t haze = g2::packRgb565Swapped(f.hazeColor.r, f.hazeColor.g, f.hazeColor.b);
+  // The horizon's row: el = 0 at y = height / 2 - 0.5 + fy tan(pitch); the
+  // water lies under it (the eye is above the surface), the scan of fill()
+  // starts a row early for safety
+  {
+    const float yh = height_ * 0.5f - 0.5f + fy * std::tan(clampf(cam.pitch, -1.5f, 1.5f));
+    const float first = std::floor(yh) - 1.0f;
+    firstRow_[slot] = first <= 0 ? 0 : (first >= (float)height_ ? height_ : (int)first);
+  }
   // The gradient and the phases: every other row, alternating; the first
   // call does them all
   const int step = calls_ == 0 ? 1 : 2;
@@ -95,16 +104,17 @@ void Water::update(const Frame &f) {
   // This frame's colors: the gradient rocked by the waves on every row
   const int32_t t1 = (int32_t)(f.t * WAVE1_HZ * 65536.0f), t2 = (int32_t)(f.t * WAVE2_HZ * 65536.0f);
   const int amp = (int)(WAVE_ROWS * height_ / 480.0f * 256.0f / 127.0f);  // rows per 256 of wave x 127
+  uint16_t *rowColor = rowColor_[slot];
   for (int y = 0; y < height_; y++) {
     if (rowAmp_[y] == 0) {
-      rowColor_[y] = rowBase_[y];
+      rowColor[y] = rowBase_[y];
       continue;
     }
     const int s = (sin8_[((rowPhase1_[y] - t1) >> 8) & 255] * 153 + sin8_[((rowPhase2_[y] - t2) >> 8) & 255] * 102) >> 8;
     const int shift = (s * rowAmp_[y] * amp) >> 16;
     int src = y + shift;
     src = src < 0 ? 0 : (src >= height_ ? height_ - 1 : src);
-    rowColor_[y] = rowBase_[src];
+    rowColor[y] = rowBase_[src];
   }
 }
 
@@ -146,16 +156,28 @@ void Water::build(g3::Graphics3D &r, const Frame &f, bool keyed) {
   r.putPrimitive(prim);
 }
 
-void Water::fill(const g2::Surface &dst, int bandY) const {
+void Water::fill(const g2::Surface &dst, int bandY, int slot) const {
   const int rows = dst.height < height_ - bandY ? dst.height : height_ - bandY;
   const int w = dst.width < width_ ? dst.width : width_;
-  for (int i = 0; i < rows; i++) {
+  const int i0 = firstRow_[slot] - bandY > 0 ? firstRow_[slot] - bandY : 0;
+  const uint16_t *rowColor = rowColor_[slot];
+  const uint32_t key2 = (uint32_t)KEY | ((uint32_t)KEY << 16);
+  for (int i = i0; i < rows; i++) {
     const int y = bandY + i;
     uint16_t *p = (uint16_t *)dst.linePtr(i);
-    const uint16_t col = rowColor_[y];
-    for (int x = 0; x < w; x++) {
-      if (p[x] == KEY) p[x] = col;
+    const uint16_t col = rowColor[y];
+    int x = 0;
+    if (((uintptr_t)p & 3) != 0) {  // to a word boundary
+      if (p[0] == KEY) p[0] = col;
+      x = 1;
     }
+    // Two pixels per load: a key pixel makes a half of the xor zero
+    for (; x + 1 < w; x += 2) {
+      const uint32_t d = *(const uint32_t *)(p + x) ^ key2;
+      if ((d & 0xFFFFu) == 0) p[x] = col;
+      if ((d >> 16) == 0) p[x + 1] = col;
+    }
+    if (x < w && p[x] == KEY) p[x] = col;
   }
 }
 
