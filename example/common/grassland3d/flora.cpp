@@ -2,14 +2,17 @@
 
 #include <algorithm>
 
+#include "grass.hpp"
+
 namespace grassland3d {
 
 namespace {
 
-constexpr int TREE_TEX = 128, ROCK_TEX = 32, FLOWER_TEX = 32;
+constexpr int TREE_TEX = 128, ROCK_TEX = 64, FLOWER_TEX = 32;
 constexpr float TREE_EXTENT = 4.4f;  // the impostor spans +-TREE_EXTENT around the trunk
 constexpr float ROCK_EXTENT = 1.35f;
 constexpr float FLOWER_EXTENT = 1.15f;  // around the head, in head radii
+constexpr float FLOWER_MIN_UP = 1.0f;    // meters over the water: flowers grow where no sand shows
 constexpr uint16_t KEY = 0x1FF8;  // magenta, RGB565 byte-swapped (0xF81F)
 enum { PAINT_TREE, PAINT_ROCK, PAINT_FLOWER };
 
@@ -50,8 +53,33 @@ const g3::Material MAT_FLOWER_LIT = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::Bl
                                      g3::MaterialFlags::DOUBLE_SIDED};
 const g3::Material MAT_STEM = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                g3::MaterialFlags::VERTEX_COLOR};
-const g3::Material MAT_ROCK = {{0.93f, 0.91f, 0.87f, 1}, {0.93f, 0.91f, 0.87f, 1}, nullptr,
-                               g3::BlendMode::NONE, 0, 0, 0, 0, &SHADER_OBJECT};
+
+// The rocks. Towards the ground they take on its color, as if grown over:
+// the vertex shader mixes the lit stone with the lit ground by the height
+// over it, which is linear in the model's position (`above` meters at the
+// model's origin, `perModel` per unit of x, y and z).
+struct RockShade {
+  colorf tint, haze;     // as ObjectShade
+  colorf ground;         // lit, divided by the texture's average, with the tint's share of haze
+  vec3f perModel;
+  float above;
+  float invBand;         // 1 / the height at which the stone is bare
+};
+RockShade g_rockShade;
+void shadeRock(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+  const RockShade &o = *(const RockShade *)ctx.user;
+  const vec3f c = ctx.shade(in);
+  // The edge is uneven: the alpha of the vertex color, 0..255, is a noise
+  const float uneven = g2::colorA(in.color) * (0.9f / 255.0f) - 0.35f;
+  const float t = clampf((o.above + g3::dot(o.perModel, in.position)) * o.invBand - uneven, 0, 1);
+  const float w = t * t * (3.0f - 2.0f * t);
+  auto mix = [&](float stone, float ground, float tint, float haze) { return lerp(ground, stone * tint, w) + haze; };
+  out.color = {mix(c.x, o.ground.r, o.tint.r, o.haze.r), mix(c.y, o.ground.g, o.tint.g, o.haze.g),
+               mix(c.z, o.ground.b, o.tint.b, o.haze.b)};
+}
+const g3::Shader SHADER_ROCK = {shadeRock, nullptr, &g_rockShade};
+constexpr colorf STONE = {0.83f, 0.79f, 0.73f, 1}, MOSS = {0.42f, 0.52f, 0.20f, 1};
+
 const colorf STEM_GREEN = {0.22f, 0.5f, 0.14f, 1};
 
 // Icosahedron
@@ -64,31 +92,33 @@ const uint8_t ICO_F[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},   {0, 7, 10}, {
                               {3, 9, 4},  {3, 4, 2},  {3, 2, 6},   {3, 6, 8},  {3, 8, 9},
                               {4, 9, 5},  {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}};
 
-// A vertex of the unit sphere moved to where it sits on the rock: pushed in
-// or out by noise, and shifted along the surface by a random amount of its
-// own, so that the facets come in all sizes and no two corners look alike.
-// The random part hangs on the vertex' direction (rounded), so the corners
-// shared by neighboring faces move together and the rock stays closed.
-vec3f roughen(const vec3f &d, uint32_t seed) {
-  const int qx = (int)std::lround(d.x * 1000.0f), qy = (int)std::lround(d.y * 1000.0f),
-            qz = (int)std::lround(d.z * 1000.0f);
-  const uint32_t h = hash32(qx * 31 + qz, qy, seed + 9);
-  const float n = fbm(d.x * 1.7f + 5.0f, d.z * 1.7f + d.y * 1.1f, 3, seed);
-  const float n2 = fbm(d.y * 3.1f, d.x * 2.9f - d.z * 2.3f, 2, seed + 1);
-  const float bump = hash01(h) - 0.5f;
-  const vec3f slide = {hash01(h ^ 0x1111u) - 0.5f, hash01(h ^ 0x2222u) - 0.5f, hash01(h ^ 0x3333u) - 0.5f};
-  vec3f p = d + slide * 0.44f;  // along the surface, roughly: most of an edge at most
-  p = g3::normalize(p) * (1.0f + 0.30f * n + 0.10f * n2 + 0.26f * bump);
-  return p;
+// The radius of a boulder along the unit vector d: a ball cut by planes,
+// roughened by noise
+float rockRadius(const vec3f &d, uint32_t seed) {
+  Rng rng(seed);
+  float radius = 1.25f;
+  for (int i = 0; i < 13; i++) {
+    const float y = rng.range(-0.5f, 1.0f), az = rng.range(0, 2 * PI), q = std::sqrt(1 - y * y);
+    const float h = rng.range(0.72f, 1.0f);
+    const float c = d.x * q * std::cos(az) + d.y * y + d.z * q * std::sin(az);
+    if (c > 0.05f) radius = std::fmin(radius, h / c);
+  }
+  const float n = fbm(d.x * 3.1f + 5.0f, d.z * 3.1f + d.y * 2.7f, 3, seed) +
+                  fbm(d.y * 3.3f, d.x * 2.9f - d.z * 2.3f, 3, seed + 1);
+  return radius * (1.0f + 0.09f * n);
 }
-// The icosahedron subdivided once: 80 triangles on the unit sphere
+
+// The icosahedron subdivided twice: 320 triangles on the unit sphere
 template <typename F>
 void forEachSphereFace(F f) {
-  for (int fi = 0; fi < 20; fi++) {
-    const vec3f a = ICO_V[ICO_F[fi][0]], b = ICO_V[ICO_F[fi][1]], c = ICO_V[ICO_F[fi][2]];
-    const vec3f ab = g3::normalize(a + b), bc = g3::normalize(b + c), ca = g3::normalize(c + a);
-    const vec3f tris[4][3] = {{a, ab, ca}, {ab, b, bc}, {ca, bc, c}, {ab, bc, ca}};
-    for (int k = 0; k < 4; k++) f(tris[k]);
+  auto split = [](const vec3f *t, auto &&g) {
+    const vec3f ab = g3::normalize(t[0] + t[1]), bc = g3::normalize(t[1] + t[2]), ca = g3::normalize(t[2] + t[0]);
+    const vec3f tris[4][3] = {{t[0], ab, ca}, {ab, t[1], bc}, {ca, bc, t[2]}, {ab, bc, ca}};
+    for (int k = 0; k < 4; k++) g(tris[k]);
+  };
+  for (int i = 0; i < 20; i++) {
+    const vec3f face[3] = {ICO_V[ICO_F[i][0]], ICO_V[ICO_F[i][1]], ICO_V[ICO_F[i][2]]};
+    split(face, [&](const vec3f *t) { split(t, f); });
   }
 }
 
@@ -100,7 +130,86 @@ const float PETAL[6][2] = {{0.12f, 0}, {0.45f, 0.30f}, {0.85f, 0.26f},
 
 int Flora::treeTextureSize() { return TREE_TEX; }
 
+// The stone (tileable): relief of four scales with cracks, lit from one
+// side, and lichen. `work`: STONE_N x STONE_N floats
+void Flora::paintStone(float *work) {
+  constexpr int N = STONE_N;
+  auto noise = [](int x, int y, int cells, uint32_t seed) {
+    const float fx = (float)x * cells / N, fy = (float)y * cells / N;
+    const int i = (int)fx, j = (int)fy;
+    const float tx = smoothstep(0, 1, fx - i), ty = smoothstep(0, 1, fy - j);
+    auto at = [&](int p, int q) { return hash01(p % cells, q % cells, seed); };
+    return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), ty);
+  };
+  for (int y = 0; y < N; y++) {
+    for (int x = 0; x < N; x++) {
+      const float crack = std::fabs(noise(x, y, 5, 9) - 0.5f + 0.25f * (noise(x, y, 16, 10) - 0.5f));
+      work[y * N + x] = 0.5f * noise(x, y, 6, 1) + 0.28f * noise(x, y, 14, 2) + 0.16f * noise(x, y, 32, 3) +
+                        0.1f * noise(x, y, 64, 4) - 0.22f * clampf(1.0f - crack * 22.0f, 0, 1);
+    }
+  }
+  colorf sum = {0, 0, 0, 1};
+  for (int y = 0; y < N; y++) {
+    for (int x = 0; x < N; x++) {
+      const float h = work[y * N + x];
+      const float rise = 2 * h - work[y * N + ((x - 1) & (N - 1))] - work[((y - 1) & (N - 1)) * N + x];
+      const float l = clampf(0.36f + 0.55f * h + 1.5f * rise, 0.12f, 1.0f);
+      const float lichen = clampf((noise(x, y, 9, 21) + 0.35f * noise(x, y, 40, 22) - 0.88f) * 6.0f, 0, 1);
+      const colorf c = lerp(colorf{l, l * 0.97f, l * 0.92f, 1}, colorf{l * 0.98f, l, l * 0.70f, 1}, lichen);
+      stoneTex_[y * N + x] = g2::packRgb565Swapped(c.r, c.g, c.b);
+      sum = {sum.r + c.r, sum.g + c.g, sum.b + c.b, 1};
+    }
+  }
+  stoneMean_ = {sum.r / (N * N), sum.g / (N * N), sum.b / (N * N), 1};
+  stoneTexture_ = {g3::PixelFormat::RGB565_SWAPPED, N, N, N * 2, stoneTex_};
+  rockStone_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &stoneTexture_, g3::BlendMode::NONE, 0, 0, 0,
+                g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::TEXTURE, &SHADER_ROCK};
+}
+
+// The boulders (a vertex per corner): normals between the smooth ones and the
+// faces', the texture laid on along the axis a face looks to most, and in the
+// vertex colors stone with moss on top, darkened in the hollows and towards
+// the ground. Their alpha: see shadeRock()
+void Flora::buildRocks() {
+  for (int var = 0; var < ROCK_VARIANTS; var++) {
+    const uint32_t seed = 500 + (uint32_t)var * 31;
+    g3::Vertex *v = rockVerts_ + (size_t)var * ROCK_TRIS * 3;
+    auto at = [&](const vec3f &d) { const vec3f u = g3::normalize(d); return u * rockRadius(u, seed); };
+    forEachSphereFace([&](const vec3f *tri) {
+      const vec3f p[3] = {at(tri[0]), at(tri[1]), at(tri[2])};
+      const vec3f face = g3::normalize(g3::cross(p[1] - p[0], p[2] - p[0]));
+      const float ax = std::fabs(face.x), ay = std::fabs(face.y), az = std::fabs(face.z);
+      for (int j = 0; j < 3; j++) {
+        const vec3f &d = tri[j];
+        const vec3f e1 = g3::normalize(g3::cross(std::fabs(d.y) < 0.9f ? vec3f{0, 1, 0} : vec3f{1, 0, 0}, d));
+        const vec3f e2 = g3::cross(d, e1);
+        const vec3f smooth = g3::cross(at(d + e1 * 0.09f) - at(d - e1 * 0.09f), at(d + e2 * 0.09f) - at(d - e2 * 0.09f));
+        const vec3f n = g3::normalize(g3::normalize(smooth) * 0.65f + face * 0.35f);
+        float around = 0;
+        for (int k = 0; k < 8; k++) {
+          const float az8 = k * PI / 4;
+          around += rockRadius(g3::normalize(d + (e1 * std::cos(az8) + e2 * std::sin(az8)) * 0.3f), seed) / 8;
+        }
+        const float hollow = clampf(1.0f - 3.0f * (around - rockRadius(d, seed)), 0.5f, 1.12f);
+        const float open = hollow * (0.55f + 0.45f * smoothstep(-0.25f, 0.5f, p[j].y));
+        const float moss = clampf(smoothstep(0.55f, 0.95f, n.y) * 1.3f *
+                                      fbm(p[j].x * 2.3f + 9, p[j].z * 2.3f, 2, seed + 5), 0, 0.8f);
+        const colorf c = lerp(STONE, MOSS, moss);
+        const float uneven = clampf(0.5f + fbm(p[j].x * 2.9f + 3, p[j].z * 2.9f + p[j].y, 2, seed + 7), 0, 1);
+        const vec2f uv = ay > ax && ay > az ? vec2f{p[j].x, p[j].z}
+                         : ax > az          ? vec2f{p[j].z, p[j].y}
+                                            : vec2f{p[j].x, p[j].y};
+        *v++ = {p[j], n, {uv.x * 0.9f, uv.y * 0.9f},
+                g2::makeColorF({clampf(c.r * open, 0, 1), clampf(c.g * open, 0, 1), clampf(c.b * open, 0, 1), uneven})};
+      }
+    });
+  }
+}
+
 bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
+  stoneTex_ = pool.array<uint16_t>((size_t)STONE_N * STONE_N);
+  if (!stoneTex_ || arenaBytes < sizeof(float) * STONE_N * STONE_N) return false;
+  paintStone((float *)arena);
   rockVerts_ = pool.array<g3::Vertex>((size_t)ROCK_VARIANTS * ROCK_TRIS * 3);
   rockIdx_ = pool.array<uint16_t>((size_t)ROCK_TRIS * 3);
   treeVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * TREE_TRIS * 3);
@@ -155,19 +264,7 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
     q[n++] = s; q[n++] = (uint16_t)(s + 1); q[n++] = (uint16_t)(s + 2);
   }
 
-  // Rocks: the icosahedron subdivided once (80 faces), each vertex moved by
-  // roughen(), flat shaded (a vertex per corner)
-  for (int var = 0; var < ROCK_VARIANTS; var++) {
-    g3::Vertex *v = rockVerts_ + (size_t)var * ROCK_TRIS * 3;
-    const uint32_t seed = 500 + (uint32_t)var * 31;
-    int n = 0;
-    forEachSphereFace([&](const vec3f *tri) {
-      vec3f p[3];
-      for (int j = 0; j < 3; j++) p[j] = roughen(tri[j], seed);
-      const vec3f nrm = g3::normalize(g3::cross(p[1] - p[0], p[2] - p[0]));
-      for (int j = 0; j < 3; j++) v[n++] = {p[j], nrm, {0, 0}, g3::VERTEX_WHITE};
-    });
-  }
+  buildRocks();
 
   // Impostors
   g3::Graphics3D off;
@@ -232,6 +329,10 @@ void Flora::paintImpostor(g3::Graphics3D &off, uint16_t *rgb, uint16_t *out, int
     putTree(off, t);
   } else if (what == PAINT_ROCK) {
     Rock k = {{0, 0, 0}, {1, 1, 1}, 0.0f, 0};
+    // Standing on level grass, under the light at noon
+    Frame f;
+    f.sunDir = {0, 1, 0};
+    setRockShade(f, k, {0, 0.35f, 0}, {0, 1, 0}, 0, 0.5f, 0, 0);
     putRock(off, k);
   } else {
     // Seen from the side, a little above, as the camera mostly sees them
@@ -524,12 +625,29 @@ void Flora::putTree(g3::Graphics3D &r, const Tree &t) const {
   r.popState();
 }
 
+// For the rock k, put next, which stands at `foot` on ground of normal n
+void Flora::setRockShade(const Frame &f, const Rock &k, const vec3f &foot, const vec3f &n, float sand,
+                         float patch, float cover, float dist) const {
+  RockShade &o = g_rockShade;
+  const colorf t = f.shadowTint(cover), g = Grass::averageColor(f, n, cover, sand, patch);
+  const float h = f.haze(dist), clear = 1.0f - h;
+  o.tint = {t.r * clear, t.g * clear, t.b * clear, 1};
+  o.haze = {f.hazeColor.r * h, f.hazeColor.g * h, f.hazeColor.b * h, 1};
+  o.ground = {g.r * clear / stoneMean_.r, g.g * clear / stoneMean_.g, g.b * clear / stoneMean_.b, 1};
+  // The height over the ground's plane at a point of the model, which is
+  // scaled, turned by the yaw and moved
+  const float sx = n.x / n.y, sz = n.z / n.y, c = std::cos(k.yaw), s = std::sin(k.yaw);
+  o.perModel = {k.size.x * (sx * c - sz * s), k.size.y, k.size.z * (sx * s + sz * c)};
+  o.above = k.pos.y - foot.y;
+  o.invBand = 1.0f / (0.10f + 0.32f * k.size.y);
+}
+
 void Flora::putRock(g3::Graphics3D &r, const Rock &k) const {
   r.pushState();
   r.translate(k.pos);
   r.rotate(k.yaw, 0, 1, 0);
   r.scale(k.size);
-  r.setMaterial(MAT_ROCK);
+  r.setMaterial(rockStone_);
   g3::VertexBuffer vb = {(uint16_t)(ROCK_TRIS * 3), rockVerts_ + (size_t)k.variant * ROCK_TRIS * 3};
   g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(ROCK_TRIS * 3), &vb, rockIdx_, nullptr};
   r.putPrimitive(prim);
@@ -599,10 +717,16 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
     const float dist = std::sqrt(dx * dx + dz * dz);
     const float big = std::fmax(k.size.x, std::fmax(k.size.y, k.size.z));
     if (dist > 4.0f * big && !cam.inHorizontalFov(k.pos, cosLimit)) continue;
-    k.pos.y = f.groundAt(k.pos.x, k.pos.z) - k.size.y * 0.35f;
+    const float ground = f.groundAt(k.pos.x, k.pos.z);
+    k.pos.y = ground - k.size.y * 0.35f;
     if (k.pos.y + k.size.y * 1.3f < f.waterLevel) continue;  // sunk
     if (dist < ROCK_3D_DIST * big) {
-      setObjectShade(f, k.pos, dist);
+      const float e = 0.8f * big;
+      const vec3f n = g3::normalize({f.groundAt(k.pos.x - e, k.pos.z) - f.groundAt(k.pos.x + e, k.pos.z), 2 * e,
+                                     f.groundAt(k.pos.x, k.pos.z - e) - f.groundAt(k.pos.x, k.pos.z + e)});
+      const vec3f foot = {k.pos.x, ground, k.pos.z};
+      setRockShade(f, k, foot, n, World::sandiness(foot.x, foot.z, ground), Grass::patchAt(f, foot),
+                   World::cloudShadow(k.pos.x, k.pos.z, f.windPhase), dist);
       putRock(r, k);
     } else if (nc < CARDS_MAX && dist < 260.0f) {
       const colorf c = f.shade({1, 1, 1, 1}, {0, 1, 0}, dist,
@@ -660,7 +784,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
         const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
         const float s = 0.09f + 0.05f * hash01(h ^ 0x999u);
         const float ground = f.groundAt(x, z);
-        if (ground < f.waterLevel + 0.45f) continue;  // no flowers in the water and on the sand
+        if (ground < f.waterLevel + FLOWER_MIN_UP) continue;  // in the water, or on the sand
         const float height = 0.16f + 0.14f * hash01(h ^ 0x4321u);
         // The wind bends the stem: the head moves, the foot stays
         const vec2f sw = f.sway(x, z);

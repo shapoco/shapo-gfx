@@ -151,11 +151,11 @@ void logStats(Stats &s, int64_t now) {
   const shapoco::gfx3d::Stats st = g_demo.renderer().getStats();
   std::printf(
       "%d.%d fps, us/frame: update %lld, draw core0 %lld (%lld.%lld strips) core1 %lld (%lld.%lld "
-      "strips), wait core1 %lld, wait panel %lld | tufts %d, tris %d (dropped %d), span peak %d/%d "
+      "strips), wait core1 %lld, wait panel %lld | grass %d%%, tris %d (dropped %d), span peak %d/%d "
       "(dropped %d), tri bytes %u/%u\n",
       fps10 / 10, fps10 % 10, s.updateUs / n, s.draw0Us / n, s.strips0 / n,
       (s.strips0 * 10 / n) % 10, s.draw1Us / n, s.strips1 / n, (s.strips1 * 10 / n) % 10,
-      s.joinUs / n, s.drainUs / n, g_demo.tuftCount(), st.triCount, st.triDropped, st.spanPeak,
+      s.joinUs / n, s.drainUs / n, (int)(g_demo.grassDetail() * 100 + 0.5f), st.triCount, st.triDropped, st.spanPeak,
       st.spanCapacity, st.spanDropped, (unsigned)st.triBytes, (unsigned)st.triBytesTotal);
   std::printf("  update:");
   for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) {

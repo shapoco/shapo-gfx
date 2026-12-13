@@ -2,7 +2,7 @@
 #define GRASSLAND3D_GRASSLAND3D_HPP
 
 // grassland3d: a rolling grassland under a summer sky, lakes in its hollows
-// -- tufts of grass around the camera, flowers, trees, white rocks, butterflies shedding glitter, a
+// -- grass waving in the wind, flowers, trees, rocks, butterflies shedding glitter, a
 // block of mirror cubes floating high up reflecting the world, the sun with
 // its lens flare -- shown by a camera that cuts to a new view every twenty
 // seconds. Touching the screen takes the camera: drag to look around (the
@@ -30,7 +30,7 @@
 // drawBand() of frame N has returned. Everything drawBand() reads is kept in
 // two copies for that, so update() never touches what is being drawn.
 //
-// The pool holds the scene's buffers and textures (about 1.8 MB; PSRAM is
+// The pool holds the scene's buffers and textures (about 1.7 MB; PSRAM is
 // fine), the arena is the 3D renderer's working memory (512 KB recommended;
 // PSRAM is fine on the ESP32-P4).
 
@@ -89,7 +89,7 @@ class Demo {
   int height() const { return height_; }
   float fps() const { return fps_; }
   size_t poolUsed() const { return pool_.used(); }
-  int tuftCount() const { return grass_.tuftCount(); }
+  float grassDetail() const { return grass_.detail(); }  // 0.5..1, see setFrameBudget()
   // Every shot of one subject (Director::Subject), for looking at one thing
   void forceSubject(int s) { director_.forceSubject((Director::Subject)s); }
   // Adaptive detail: lower when a frame takes longer than the budget
@@ -109,7 +109,7 @@ class Demo {
   // Optional profiling: with a microsecond clock set, stageUs() holds the
   // time update() spent in each stage of the last frame
   typedef uint32_t (*ClockFn)();
-  enum Stage { ST_ANIM, ST_SKY, ST_TERRAIN, ST_WATER, ST_FLORA, ST_GRASS, ST_CUBES, ST_BUTTERFLIES,
+  enum Stage { ST_ANIM, ST_SKY, ST_TERRAIN, ST_WATER, ST_FLORA, ST_CUBES, ST_BUTTERFLIES,
                ST_SORT, STAGE_COUNT };
   void setClock(ClockFn clock) { clock_ = clock; }
   const uint32_t *stageUs() const { return stageUs_; }

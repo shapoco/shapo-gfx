@@ -4,7 +4,7 @@
 // The lakes: the hollows of the hills under the water level. The surface is
 // a plate at that height drawn into the 3D scene (the terrain mesh is cut at
 // the plane, so the plate meets the ground along the mesh's shoreline, and
-// what stands in the water -- rocks, tufts -- is sorted against it span by
+// what stands in the water -- rocks -- is sorted against it span by
 // span and sinks). A span shader paints it:
 //
 // - Waves: the slope of the surface is the sum of sines of 16 lengths from
@@ -24,8 +24,8 @@
 //   a map of it, and the waves calm down.
 //
 // The slopes are evaluated every 8 pixels, linear in between. (Custom
-// shaders are an option of the library, SHAPOGFX3D_SHADER; without it the
-// water has one plain color. The cubes' environment map traces the lakes
+// shaders are an option of the library, SHAPOGFX3D_SHADER, which the demo
+// needs. The cubes' environment map traces the lakes
 // itself, see envmap.hpp.)
 
 #include "common.hpp"

@@ -3,8 +3,9 @@
 
 // Trees, rocks and flowers. Near trees and rocks are drawn as geometry (a
 // bent trunk forking twice under a crown of loose triangles, large and sparse
-// at the heart, small and dense towards the edge; rocks are icospheres
-// roughened by noise with flat shading), the far ones as impostors:
+// at the heart, small and dense towards the edge; rocks are boulders of 320
+// triangles with a texture of stone made at start-up, which take on the
+// color of the ground towards their foot), the far ones as impostors:
 // camera-facing cards with a picture of the model that Graphics3D draws into
 // an off-screen surface at start-up (key color to ARGB4444). Flowers come in
 // three levels of detail by their size on the screen: near the camera a
@@ -60,7 +61,8 @@ class Flora {
     int crownY0, crownY1;
     int crownMid;          // the row of the crown's center: a shrub's card ends there
   };
-  static constexpr int ROCK_TRIS = 80;
+  static constexpr int ROCK_TRIS = 320;
+  static constexpr int STONE_N = 128;    // the texture of the stone
   static constexpr int TREE_TRIS = 400;  // the loose triangles of a crown
   // The bark: a trunk of three rings of 5 (bent at the middle one), two limbs
   // of two rings of 4 from its top, each forking into two branches of a ring
@@ -82,6 +84,10 @@ class Flora {
   void buildTree(int kind);
   void putTree(g3::Graphics3D &r, const Tree &t) const;
   void putShrub(g3::Graphics3D &r, const Tree &t) const;
+  void paintStone(float *work);
+  void buildRocks();
+  void setRockShade(const Frame &f, const Rock &k, const vec3f &foot, const vec3f &n, float sand,
+                    float patch, float cover, float dist) const;
   void putRock(g3::Graphics3D &r, const Rock &k) const;
   // The geometry of one flower into v (FLOWER_VERTS vertices): the head's
   // center, its normal and the two axes of its disc, the radius of the head,
@@ -96,6 +102,10 @@ class Flora {
 
   g3::Vertex *rockVerts_ = nullptr;   // ROCK_VARIANTS x ROCK_TRIS x 3
   uint16_t *rockIdx_ = nullptr;       // ROCK_TRIS x 3
+  uint16_t *stoneTex_ = nullptr;      // STONE_N x STONE_N
+  colorf stoneMean_ = {1, 1, 1, 1};
+  g3::Texture stoneTexture_ = {};
+  g3::Material rockStone_ = {};
   g3::Vertex *treeVerts_ = nullptr;   // TREE_KINDS x TREE_TRIS x 3 (the crowns)
   g3::Vertex *shrubVerts_ = nullptr;  // TREE_KINDS x TREE_TRIS x 3: the crown's upper half around the origin
   int shrubTris_[TREE_KINDS] = {};

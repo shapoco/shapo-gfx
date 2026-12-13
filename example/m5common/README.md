@@ -58,13 +58,13 @@ core drawing into one of its own two buffers while its previous strip goes out
 through the PPA on its own queue, so the cores never wait for each other's pushes.
 The picture shows a touch one frame later than without the pipeline. Each core has
 its own render context (`Config::renderContexts = 2`), and the frame time goes to
-the scene, which adapts the density of the grass tufts to `Config::frameBudget`
+the scene, which adapts the number of layers of the grass to `Config::frameBudget`
 (1/20 s on the CoreP4X).
 
 The serial log of grassland3d shows, every 2 seconds, the frame rate and the time
 per frame spent updating the scene, drawing on each core (with the strips each one
 drew), waiting for core1 to finish its last strip and waiting for the panel, then
-the triangle, tuft and span counts and the time of each stage of the update.
+the detail of the grass, the triangle and span counts and the time of each stage of the update.
 Before the pipeline (2026-12-12, 400 MHz, PSRAM HEX 200 MHz with XIP, QIO flash at
 80 MHz, 256 KB L2 cache) the update took 12 to 22 ms with core1 idle and the
 drawing 11 to 25 ms per core: 26 to 38 fps in most shots, 21 to 22 in those with
@@ -89,14 +89,13 @@ they do not fit. `dbones2cpp --out-format auto` (the parts that are translucent
 only along their edges copied with a key color instead of blended) gave 27 and
 56 fps but hard edges, and is not used; see docsrc/tools/dbones2cpp.rst.
 
-Where grassland3d's time goes on the CoreP4X: per-span overhead dominates the
-drawing. The grass tufts, the flowers (a few hundred small cards, triangles and
-points) and the cloud and sky quads cost more than the textured terrain, whose spans
-take the rasterizer's copy path (white unlit vertices, texture in the target's
-format); the cloud shadows over the ground are 16 pre-shaded copies of each ground
-texture, chosen per run of pixels, so that the shadowed ground stays on the copy
-path. Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
-is half, the terrain and the grass 3 to 4 ms each (the cubes' environment map is a
+Where grassland3d's time goes on the CoreP4X: the grass, which a span shader draws by
+following the ray of each pair of pixels through the layers of a height map, takes about
+120 cycles per pixel, a third of which is what it evaluates every 32 pixels: 32 ms of
+drawing, shared by the cores, where it fills 45% of the picture, 51 ms at 75%. That gives 27 to
+30 fps in ordinary views, 25 where grass fills the picture and 20 to 22 with trees near
+enough to be drawn as meshes (measured 2026-12-13; the numbers above are from before). Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
+is half, the terrain 3 to 4 ms (the cubes' environment map is a
 world-space map traced once at start-up, so nothing is refilled per frame). The water is
 painted by a span shader (no read-back), which takes 1 to 5 ms of the update for its
 rows and the land it mirrors, and up to 70 ms of drawing, shared by the cores, where it

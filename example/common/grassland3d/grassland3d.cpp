@@ -43,7 +43,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   for (int s = 0; s < 2; s++) out_[s] = FrameOut();
   frame_ = Frame();
   frame_.sunDir = SUN_DIR;
-  if (!terrain_.init(pool_, frame_.shade({1, 1, 1, 1}, {0, 1, 0}, 0), frame_.shadowColor) || !sky_.init(pool_, height) || !grass_.init(pool_) ||
+  if (!terrain_.init(pool_) || !grass_.init(pool_, frame_, width, renderContexts) || !sky_.init(pool_, height) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !envMap_.init(pool_) ||
       !cubes_.init(pool_, &envMap_.texture()) || !butterflies_.init(pool_)) {
     return false;
@@ -214,7 +214,8 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
   sky_.build(r, f, slot);
   mark(ST_SKY);
   r.beginLayer();
-  terrain_.build(r, f);
+  grass_.update(f, slot);
+  terrain_.build(r, f, grass_.material(slot));
   mark(ST_TERRAIN);
   // The lakes, where the sun shines into them
   const bool shaded = cubes_.occludes(f.cam.eye, {f.sunDir.x, -f.sunDir.y, f.sunDir.z});
@@ -223,8 +224,6 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
   mark(ST_WATER);
   flora_.build(r, f, world_);
   mark(ST_FLORA);
-  grass_.build(r, f);
-  mark(ST_GRASS);
   cubes_.build(r, f);
   mark(ST_CUBES);
   butterflies_.build(r, f);
@@ -233,7 +232,7 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
 
 const char *Demo::stageName(int stage) {
   static const char *const NAMES[STAGE_COUNT] = {"anim",  "sky",   "terrain",     "water", "flora",
-                                                 "grass", "cubes", "butterflies", "sort"};
+                                                 "cubes", "butterflies", "sort"};
   return stage >= 0 && stage < STAGE_COUNT ? NAMES[stage] : "?";
 }
 
@@ -261,8 +260,8 @@ void Demo::update(float t) {
     std::snprintf(fpsLabel_, sizeof(fpsLabel_), "%.1f fps", (double)fps_);
     if (budget_ > 0 && fps_ > 0) {
       const float frameTime = 1.0f / fps_;
-      if (frameTime > budget_ * 1.1f) grass_.setDensity(grass_.density() * 0.85f);
-      else if (frameTime < budget_ * 0.8f) grass_.setDensity(grass_.density() * 1.08f);
+      if (frameTime > budget_ * 1.1f) grass_.setDetail(grass_.detail() * 0.9f);
+      else if (frameTime < budget_ * 0.8f) grass_.setDetail(grass_.detail() * 1.05f);
     }
   }
 

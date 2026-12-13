@@ -1843,10 +1843,9 @@ An opaque flat span (`BlendMode::NONE`, equal vertex colors) whose color is whit
 and whose texture has the target's own format (RGB565_SWAPPED into an RGB565_SWAPPED
 buffer, RGB565 into RGB565) is the texels themselves: the rasterizer copies them
 (`SoftTex::fetchRawNext()`) without the unpacking and the color multiply of the
-general loop. An unlit textured ground with white vertices takes this path (the
-terrain of grassland3d, whose cloud shadow selects one of 16 pre-shaded copies of
-the ground texture, so the material stays white; a tinted material would cost the
-general loop, about twice the time per pixel on an ESP32-P4). It is not taken at
+general loop, which costs about twice the time per pixel on an ESP32-P4 (so a ground
+that needs a few shades is better drawn from pre-shaded copies of its texture, all
+with white vertices, than with a tinted material). It is not taken at
 perspective correction level 2, whose texture coordinates are evaluated per
 sub-span.
 
@@ -2562,14 +2561,22 @@ served as a static site.
   (`terrain.cpp`) is four rings of quads around the camera (cells of 0.5, 2, 8 and
   32 m, each ring snapped to its grid so the mesh does not crawl; the innermost ring
   is that fine because triangles crossing the near plane are dropped, not clipped),
-  whose heights, normals and base colors are cached per ring and rebuilt only when
-  the snapped center moves; the two inner rings are textured and unlit (the texture
-  has the lighting of level ground in the open baked in, so it matches the lit rings
-  around it and their border does not show) with the tint of the cloud shadow in
-  their vertices, which a span shader turns into one of 16 shades of the texture per
-  run of pixels, so their spans take the rasterizer's copy path; the outer rings are
-  lit, shadowed and hazed by a vertex shader. The edge of the cloud shadows is set by
-  `SHADOW_BEGIN` and `SHADOW_FULL` (`world.hpp`). The
+  whose heights, normals and sand are cached per ring and rebuilt only when the
+  snapped center moves. The edge of the cloud shadows is set by `SHADOW_BEGIN` and
+  `SHADOW_FULL` (`world.hpp`). All rings are drawn with the grass (`grass.cpp`): a span
+  shader that follows the ray of a pixel from the top of the grass (up to about 0.3 m
+  over the mesh) down to the mesh, in 2 to 20 layers by the height of the grass on the
+  screen, until it meets a blade of a height map (a tile of 1 m, 128 x 128 texels with
+  mip levels, drawn blade by blade at startup; there is no picture of grass), and colors
+  it by the height and the tint from a table per light and haze. The tints run from deep
+  green over bright to yellow green, in patches of three sizes of noise (2, 8 and 47 m),
+  and turn to yellow green within 4 m over a lake (`patchOf()`). A march starts a
+  little above where the ones to the left and in the row above ended, and two pixels share
+  one, so it reads about 1.5 texels per pixel. The vertices carry no color but
+  what the shader needs: the light (slope and cloud shadow), how steeply the ray meets
+  the ground, and the sand. Everything else (position, the grass' height, patches of
+  color, the warp of the map that hides its tile, the gusts of wind that shear the march)
+  is evaluated every 32 pixels (64 near the camera). The
   lakes (`water.cpp`): the hollows under the water level (`World::waterLevel()`, a
   tenth of the way up the range of heights over the fields) are water. The terrain
   mesh is cut at that plane: cells under it are left out and the triangles the
@@ -2579,10 +2586,10 @@ served as a static site.
   ground dipping under it, which it does per overlapping span interval, and the far
   shore would be jagged by whole spans. The surface is a plate at that height (a fan
   of rings around the camera, the sectors behind it left out) in the scene, so that
-  what stands in the water (rocks, tufts) is sorted against it span by span and sinks.
+  what stands in the water (rocks) is sorted against it span by span and sinks.
   It is painted by a span shader (see Custom shaders; the sample is built with
-  `SHAPOGFX3D_SHADER=1`, and without it the sky and the water have one plain color each
-  and the far ground and the near trees and rocks no shadow and haze). The slope of the
+  `SHAPOGFX3D_SHADER=1` and needs it: without it the ground shows the values meant for its
+  shader). The slope of the
   surface is a sum of 16 sines of 0.2 to 20 m, each going its own way at the speed of a
   deep-water wave of its length, so nothing repeats; a row shows the 8 its resolution
   fits. Because the camera never rolls, the point of the surface moves evenly along a
@@ -2601,22 +2608,15 @@ served as a static site.
   map traces the lakes itself.
   The beaches: ground up to about 0.2 m over the water is sand, wet at the edge, and
   gives way to grass up to about 0.5 m, both limits varying along the shore
-  (`World::sandiness`, `SAND_FULL` / `SAND_END` in `world.hpp`). Only the triangles of the
-  textured rings that have sand get a material of their own, whose span shader picks turf
-  or sand per texel in the order of a noise; the coarse rings take it into the vertex
-  colors, their triangles cut once more where the sand ends.
-  Trees and flowers do not grow in the water, rocks and tufts wholly under it are
+  (`World::sandiness`, `SAND_FULL` / `SAND_END` in `world.hpp`). The
+  grass' shader shows sand up to a height of the map that rises with the sandiness, so the
+  tallest blades go last; the triangles of the coarse rings are cut once more where the
+  sand ends.
+  Trees do not grow in the water nor flowers under 1 m over it (where sand may show), rocks wholly under it are
   left out, butterflies and the camera stay above it (the director's ground is the
   water where the ground is under it, and lake shots prefer viewpoints on the
   shore), and the sun's image in the surface gets a lens flare when it lies on water
-  in view (`Water::sunImage`). The
-  grass (`grass.cpp`) is tufts: camera-facing cards with one of three ARGB4444
-  pictures of a mound of blades (drawn at startup with `Graphics2D`: tall in the
-  middle, low at the sides, every foot on the bottom row in the ground's green so the
-  tuft grows out of the ground without a seam), at most one per 2 m cell within 34 m
-  but not within 1.2 m of the eye, of widths from a hand's breadth to a bush (most of
-  them small), leaning in the wind; the share of cells with a tuft adapts to a frame
-  budget. Trees and rocks (`flora.cpp`) are
+  in view (`Water::sunImage`). Trees and rocks (`flora.cpp`) are
   billboards from pictures of their meshes drawn at startup (a tree's billboard is
   two cards, the trunk's narrow strip and the crown's wide one, measured from the
   painted texels, so that little of the transparent picture is scanned), and the
@@ -2636,9 +2636,13 @@ served as a static site.
   (covering the inside cheaply), small and dense towards the edge (where the
   silhouette gets its detail), dark inside and underneath, light on top and at the
   edge with some randomness, and lit by normals pointing out of the crown (two
-  shapes, built at startup); a rock is an icosphere whose vertices are pushed in and
-  out by noise and slid along the surface by a hash of their direction (shared
-  corners move together), so its facets come in all sizes. The feet of the cards
+  shapes, built at startup); a rock is a ball of 320 triangles cut
+  by 13 planes and roughened by noise (three shapes), with normals between the smooth and
+  the flat ones, moss on top and occlusion in the vertex colors and a 128 x 128 texture of
+  stone with cracks and lichen made at startup. Towards the ground a vertex shader turns
+  its color into that of the lit grass or sand around it (`Grass::averageColor`), by the
+  height over the ground's plane with an uneven edge, so it seems to grow out of the
+  ground; the far ones' picture is painted the same way. The feet of the cards
   stand on the ground as the terrain mesh draws it (`Terrain::heightAt` follows the
   mesh's triangles), not on the heightfield, so the far ones do not float where the
   coarse rings cut across a slope. The flowers are at most one per 1 m cell within
@@ -2728,14 +2732,13 @@ served as a static site.
   RAM, a strip pushed into the DSI framebuffer by the PPA while the next one is
   drawn. The demo's pool and arenas are in PSRAM (through the 256 KB L2 cache they
   cost the same as internal RAM here), the code runs from flash (QIO, 80 MHz) and
-  PSRAM (XIP), and the blade density adapts to a budget of 1/20 s. The serial
+  PSRAM (XIP), and the number of layers of the grass adapts to a budget of 1/20 s. The serial
   console gets, every 2 seconds, the frame rate, the time per frame of the update
-  and of the drawing on each core (with the strips each drew), the triangle, blade
-  and span counts and the time of each stage of the update. Measured on 2026-12-12:
-  the update takes 13 to 25 ms, core1 draws 8 to 10 strips (18 to 35 ms) and core0
-  2 to 4 after the update (4 to 11 ms); 36 to 49 fps in most shots and 29 to 30
-  fps in those with trees or rocks near enough to be drawn as meshes or with the
-  cubes filling the frame.
+  and of the drawing on each core (with the strips each drew), the detail of the grass, the triangle
+  and span counts and the time of each stage of the update. Measured on 2026-12-13:
+  27 to 30 fps in ordinary views, 25 where grass fills the picture, 20 to 22 with trees
+  near enough to be drawn as meshes (the update takes 11 to 24 ms, the grass about 120
+  cycles per pixel).
 - `example/rp2350-touch-lcd-2/demo2d/`, `demo3d/`, `demorig/`: the three demos on the
   Waveshare RP2350-Touch-LCD-2 (RP2350A, 240 x 320 ST7789T3 on SPI used in landscape
   as 320 x 240, CST816D touch), Pico SDK projects sharing `example/rp2common/`: the

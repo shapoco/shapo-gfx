@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "grass.hpp"
 #include "sky.hpp"
 
 namespace grassland3d {
@@ -321,7 +322,7 @@ void Water::updateLand(const Frame &f, const World &world, Slot &s, int &firstRo
     int run = -1;
     bool wet = false;
     float prev = 0, prevDist = start, wetFrom = 0, wetTo = 0;
-    struct { int16_t row; float dist, rise; } top[2] = {{horizon, 0, 0}, {horizon, 0, 0}};
+    struct { int16_t row; float dist, rise, up; } top[2] = {{horizon, 0, 0, 0}, {horizon, 0, 0, 0}};
     s.shore[c] = NO_ISLAND;
     for (float d = start; d < 400.0f; d *= STEP) {
       const float g = f.groundAt(cam.eye.x + hx * d, cam.eye.z + hz * d) - f.waterLevel;
@@ -336,7 +337,7 @@ void Water::updateLand(const Frame &f, const World &world, Slot &s, int &firstRo
         wet = false;
         if (run >= 0) {
           const int16_t row = rowOf(d, -above - g);
-          if (row > top[run].row) top[run] = {row, d, (g - prev) / (d - prevDist)};
+          if (row > top[run].row) top[run] = {row, d, (g - prev) / (d - prevDist), g};
         }
       }
       prev = g;
@@ -356,8 +357,10 @@ void Water::updateLand(const Frame &f, const World &world, Slot &s, int &firstRo
       // Grass, lit by its slope along the view
       const float q = 1.0f / std::sqrt(1.0f + top[k].rise * top[k].rise);
       const vec3f n = {-fwd.x * top[k].rise * q, q, -fwd.y * top[k].rise * q};
-      const float cover = World::cloudShadow(cam.eye.x + hx * top[k].dist, cam.eye.z + hz * top[k].dist, f.windPhase);
-      s.hillColor[k][c] = pack565(f.shade({0.30f, 0.60f, 0.17f, 1}, n, top[k].dist * 1.2f, cover));
+      const vec3f p = {cam.eye.x + hx * top[k].dist, f.waterLevel + top[k].up, cam.eye.z + hz * top[k].dist};
+      const float cover = World::cloudShadow(p.x, p.z, f.windPhase);
+      const colorf grass = Grass::averageColor(f, n, cover, 0, Grass::patchAt(f, p));
+      s.hillColor[k][c] = pack565(lerp(grass, f.hazeColor, f.haze(top[k].dist * 1.2f)));
     }
     if (run < 1) {
       // One stretch of land: in front of it and, for want of water, behind

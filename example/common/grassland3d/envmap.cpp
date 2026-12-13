@@ -1,15 +1,16 @@
 #include "envmap.hpp"
 
+#include "grass.hpp"
+
 namespace grassland3d {
 
 namespace {
 constexpr float GROUND_REACH = 1500.0f;  // the terrain is marched this far, flat ground beyond
 constexpr float MARCH_STEP = 4.0f;        // near; farther the step grows with the texel's footprint
 constexpr float MARCH_GROWTH = 0.02f;     // step per meter of distance (about half the texel's footprint)
-constexpr colorf GRASS = {0.30f, 0.62f, 0.16f, 1};  // as terrain.cpp
 constexpr colorf DEEP = {0.05f, 0.20f, 0.28f, 1};   // the water's own color, as water.cpp
 constexpr colorf CROWN = {0.40f, 0.64f, 0.28f, 1};  // between the crowns' dark and light greens
-constexpr colorf ROCK = {0.93f, 0.91f, 0.87f, 1};   // as flora.cpp
+constexpr colorf ROCK = {0.52f, 0.49f, 0.43f, 1};   // the stone of flora.cpp, on average
 constexpr colorf CLOUD = {0.97f, 0.97f, 1.0f, 1};
 
 // The water's share of mirrored sky at an elevation below the horizon, as
@@ -181,9 +182,9 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
     const vec3f n = hit ? World::normalAt(p.x, p.z) : vec3f{0, 1, 0};
     const float var = 0.9f + 0.2f * valueNoise(p.x / 40.0f, p.z / 40.0f, 51);
     const float fl = World::flowerDensity(p.x, p.z) * 0.35f;
-    const colorf base = World::sandy({GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f, GRASS.b * var, 1},
-                                     World::sandiness(p.x, p.z, p.y));
-    c = f.shade(base, n, tHit, World::cloudShadow(p.x, p.z, f.windPhase));
+    const colorf g = Grass::averageColor(f, n, World::cloudShadow(p.x, p.z, f.windPhase),
+                                         World::sandiness(p.x, p.z, p.y), Grass::patchAt(f, p));
+    c = lerp({g.r * var + fl * 0.5f, g.g * var + fl * 0.15f, g.b * var, 1}, f.hazeColor, f.haze(tHit));
   }
 
   // The objects (all under the horizon from up here): each covers a share
