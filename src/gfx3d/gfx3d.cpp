@@ -3082,25 +3082,40 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
   auto fetch = [&](uint16_t vi) -> const CachedVertex & {
     return fetchVertex(vb, vi, ps);
   };
+  // Two vertices of one triangle that share a cache entry would overwrite
+  // each other while in use: such a triangle (rare) takes copies
+  auto putCopies = [&](uint16_t ia, uint16_t ib, uint16_t ic)
+                       __attribute__((noinline)) {
+    const CachedVertex a = fetch(ia), b = fetch(ib), c = fetch(ic);
+    putTriangle(a, b, c, ps);
+  };
+  auto put = [&](uint16_t ia, uint16_t ib, uint16_t ic) {
+    constexpr unsigned MASK = VCACHE_SIZE - 1;
+    if (!((ia ^ ib) & MASK) || !((ib ^ ic) & MASK) || !((ia ^ ic) & MASK)) {
+      putCopies(ia, ib, ic);
+    } else {
+      putTriangle(fetch(ia), fetch(ib), fetch(ic), ps);
+    }
+  };
 
   switch (prim.type) {
     case PrimitiveType::TRIANGLES:
       for (int i = 0; i + 2 < n; i += 3) {
-        putTriangle(fetch(idx[i]), fetch(idx[i + 1]), fetch(idx[i + 2]), ps);
+        put(idx[i], idx[i + 1], idx[i + 2]);
       }
       break;
     case PrimitiveType::TRIANGLE_STRIP:
       for (int i = 2; i < n; i++) {
         if (i & 1) {
-          putTriangle(fetch(idx[i - 1]), fetch(idx[i - 2]), fetch(idx[i]), ps);
+          put(idx[i - 1], idx[i - 2], idx[i]);
         } else {
-          putTriangle(fetch(idx[i - 2]), fetch(idx[i - 1]), fetch(idx[i]), ps);
+          put(idx[i - 2], idx[i - 1], idx[i]);
         }
       }
       break;
     case PrimitiveType::TRIANGLE_FAN:
       for (int i = 2; i < n; i++) {
-        putTriangle(fetch(idx[0]), fetch(idx[i - 1]), fetch(idx[i]), ps);
+        put(idx[0], idx[i - 1], idx[i]);
       }
       break;
     case PrimitiveType::POINTS:

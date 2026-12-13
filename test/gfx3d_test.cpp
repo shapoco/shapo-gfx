@@ -404,6 +404,52 @@ static void testVertexColorAndIndices() {
   }
 }
 
+// Vertices of one triangle that share an entry of the vertex cache (their
+// indices differ by a multiple of its size) must not replace each other
+static void testVertexCacheConflicts() {
+  static g3::Vertex verts[257];
+  static const uint16_t slots[2][4] = {{0, 1, 2, 3}, {0, 64, 256, 128}};
+  static const g3::vec3f corners[4] = {
+      {-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+  static const g3::Material mat = {
+      {1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0};
+  static const g3::PrimitiveType types[3] = {g3::PrimitiveType::TRIANGLES,
+                                             g3::PrimitiveType::TRIANGLE_STRIP,
+                                             g3::PrimitiveType::TRIANGLE_FAN};
+  static const uint8_t order[3][6] = {
+      {0, 1, 2, 0, 2, 3}, {0, 1, 3, 2, 0, 0}, {0, 1, 2, 3, 0, 0}};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  r.setOrthographicProjection(-2, 2, -2, 2, 0.1f, 10);
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  for (int type = 0; type < 3; type++) {
+    int covered[2] = {0, 0};
+    for (int far = 0; far < 2; far++) {
+      uint16_t idx[6];
+      for (int i = 0; i < 6; i++) idx[i] = slots[far][order[type][i]];
+      for (int i = 0; i < 4; i++) {
+        verts[slots[far][i]] = {corners[i], {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE};
+      }
+      const g3::VertexBuffer vb = {257, verts};
+      r.beginScene();
+      r.translate(0, 0, -3);
+      r.enableEnvironmentLight({1, 1, 1, 1});
+      r.putPrimitive({types[type], 0, (uint16_t)(type == 0 ? 6 : 4), &vb, idx, &mat});
+      r.endScene();
+      CHECK_EQ(r.getStats().triCount, 2);
+      r.beginRender();
+      r.render(0, 0, W, H, s);
+      r.endRender();
+      for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) covered[far] += pixelAt(s, x, y) == g2::Colors::WHITE;
+      }
+    }
+    CHECK(covered[0] > 0);
+    CHECK_EQ(covered[0], covered[1]);
+  }
+}
+
 #if SHAPOGFX3D_LINES && SHAPOGFX3D_POINTS
 // Points and lines: Bresenham-like coverage, end points, hidden-line removal,
 // point size, near-plane clipping, depth bias
@@ -1118,6 +1164,7 @@ void testGfx3D() {
 #endif
   testShapeWinding();
   testVertexColorAndIndices();
+  testVertexCacheConflicts();
   testBandsAndClear();
   testOutputFormats();
   testLayersAndConfig();
