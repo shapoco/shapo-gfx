@@ -23,6 +23,20 @@ float World::flowerNoise(float x, float z) {
 
 float World::flowerDensity(float x, float z) { return smoothstep(0.58f, 0.8f, flowerNoise(x, z)); }
 
+float World::sandiness(float x, float z, float h) {
+  const float up = h - waterLevel_;
+  if (up >= SAND_END * 1.4f) return 0.0f;
+  if (up <= 0.0f) return 1.0f;
+  const float k = 0.65f + 0.7f * valueNoise(x / 7.0f, z / 7.0f, 81);
+  const float s = SAND_ALL * smoothstep(SAND_END * k, SAND_FULL * k, up);
+  return s + (1.0f - SAND_ALL) * smoothstep(SAND_WET_END, 0.0f, up);
+}
+
+colorf World::sandy(const colorf &grass, float s) {
+  return s <= SAND_ALL ? lerp(grass, SAND_DRY, s / SAND_ALL)
+                       : lerp(SAND_DRY, SAND_WET, (s - SAND_ALL) / (1.0f - SAND_ALL));
+}
+
 float World::cloudShadow(float x, float z, float windPhase) {
   const float n = valueNoise(x / 180.0f - windPhase * 0.08f, z / 180.0f + 1000.0f, 5);
   // 0 = no shadow, which is most of the field (the near ground is then drawn

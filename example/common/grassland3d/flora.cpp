@@ -536,7 +536,7 @@ void Flora::putRock(g3::Graphics3D &r, const Rock &k) const {
   r.popState();
 }
 
-void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d) {
+void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
   const Camera &cam = f.cam;
   const float cosLimit = cam.cosHalfFovX(0.25f);
   Card *cards = cards_;
@@ -555,7 +555,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     const float dist = std::sqrt(dx * dx + dz * dz);
     if (dist > 8.0f * t.scale && !cam.inHorizontalFov(t.pos, cosLimit)) continue;
     t.pos.y = f.groundAt(t.pos.x, t.pos.z) - 0.1f * t.scale;
-    if (near3d && dist < tree3d_ * t.scale) {
+    if (dist < tree3d_ * t.scale) {
       setObjectShade(f, t.pos, dist);
       if (t.shrub) putShrub(r, t); else putTree(r, t);
     } else if (nc < CARDS_MAX) {
@@ -601,7 +601,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     if (dist > 4.0f * big && !cam.inHorizontalFov(k.pos, cosLimit)) continue;
     k.pos.y = f.groundAt(k.pos.x, k.pos.z) - k.size.y * 0.35f;
     if (k.pos.y + k.size.y * 1.3f < f.waterLevel) continue;  // sunk
-    if (near3d && dist < ROCK_3D_DIST * big) {
+    if (dist < ROCK_3D_DIST * big) {
       setObjectShade(f, k.pos, dist);
       putRock(r, k);
     } else if (nc < CARDS_MAX && dist < 260.0f) {
@@ -621,83 +621,81 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
   // head on the screen: geometry above about 18 pixels, a card above 4, a
   // point of 2 pixels beyond and of 1 pixel farther still.
   int n3 = 0, nStems = 0, nPts = 0;
-  if (near3d) {
-    constexpr int BLOCK = 4;
-    constexpr float HEAD = 0.23f;  // the typical diameter of a head, m
-    const float focal = f.height * 0.5f / std::tan(cam.fovY * 0.5f);  // pixels per radian, about
-    const float d3d = std::fmin(9.0f, HEAD * focal / 18.0f);
-    const float dCard = std::fmin(30.0f, HEAD * focal / 4.5f);
-    const float dStem = dCard * 0.6f;
-    const float dPoint2 = HEAD * focal / 2.5f;
-    const int bx0 = (int)std::floor(cam.eye.x / BLOCK), bz0 = (int)std::floor(cam.eye.z / BLOCK);
-    const int RB = (int)(FLOWER_RADIUS / BLOCK) + 1;
-    const float cosLimitWide = cam.cosHalfFovX(0.6f);
-    const float reach = FLOWER_RADIUS + BLOCK;
-    for (int ring = 0; ring <= RB && nPts < FLOWER_POINTS_MAX; ring++) {
-      const int blocks = ringCells(ring);
-      for (int k = 0; k < blocks && nPts < FLOWER_POINTS_MAX; k++) {
-        int dx, dz;
-        ringCell(ring, k, dx, dz);
-        const float bxc = (bx0 + dx + 0.5f) * BLOCK, bzc = (bz0 + dz + 0.5f) * BLOCK;
-        const float bdx = bxc - cam.eye.x, bdz = bzc - cam.eye.z;
-        const float bd2 = bdx * bdx + bdz * bdz;
-        if (bd2 > reach * reach) continue;
-        if (bd2 > 36.0f && !cam.inHorizontalFov({bxc, cam.eye.y, bzc}, cosLimitWide)) continue;
-        const float fill = 0.05f + 0.11f * World::flowerDensity(bxc, bzc);
-        for (int cj = 0; cj < BLOCK * BLOCK && nPts < FLOWER_POINTS_MAX; cj++) {
-          const int cx = (bx0 + dx) * BLOCK + (cj & 3), cz = (bz0 + dz) * BLOCK + (cj >> 2);
-          const uint32_t h = hash32(cx, cz, 140);
-          if (hash01(h ^ 0xabcu) > fill) continue;
-          const float x = cx + hash01(h), z = cz + hash01(h ^ 0x77777u);
-          const float ddx = x - cam.eye.x, ddz = z - cam.eye.z;
-          const float d2 = ddx * ddx + ddz * ddz;
-          if (d2 > FLOWER_RADIUS * FLOWER_RADIUS) continue;
-          if (d2 > 4.0f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
-          const float dist = std::sqrt(d2);
-          const float hue = hash01(h ^ 0x5555u);  // 0 yellow .. 1 red
-          const colorf petal = hue < 0.5f ? lerp({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
-                                          : lerp({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
-          const float cover = World::cloudShadow(x, z, f.windPhase);
-          const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
-          const float s = 0.09f + 0.05f * hash01(h ^ 0x999u);
-          const float ground = f.groundAt(x, z);
-          if (ground < f.waterLevel + 0.25f) continue;  // no flowers in the water
-          const float height = 0.16f + 0.14f * hash01(h ^ 0x4321u);
-          // The wind bends the stem: the head moves, the foot stays
-          const vec2f sw = f.sway(x, z);
-          const float bend = height * (0.8f + 0.4f * hash01(h ^ 0x8181u));
-          const vec3f head = {x + sw.x * bend, ground + height - (sw.x * sw.x + sw.y * sw.y) * bend,
-                              z + sw.y * bend};
-          if (dist < d3d && n3 < FLOWERS_3D_MAX) {
-            // Geometry: the head is a bowl tilted its own way, its normal
-            // leaning from vertical by `tilt` (up to 20 degrees, so that the
-            // switch to a card, which shows one seen from the side, does not
-            // show) towards the yaw direction
-            const float yaw = hash01(h ^ 0x2468u) * 2 * PI;
-            const float tilt = (20.0f * PI / 180.0f) * hash01(h ^ 0x1357u);
-            const float st = std::sin(tilt), ct = std::cos(tilt), sy = std::sin(yaw), cy = std::cos(yaw);
-            const vec3f nrm = {st * sy, ct, st * cy};
-            const vec3f a = {cy, 0, -sy};             // across the lean, horizontal
-            const vec3f b = {-ct * sy, st, -ct * cy};  // along the lean, up the slope of the disc
-            const colorf white = f.shade({1, 1, 0.95f, 1}, {0, 1, 0}, dist, cover);
-            const colorf stem = f.shade(STEM_GREEN, {0, 1, 0}, dist, cover);
-            putFlower(flowerVerts_ + n3 * FLOWER_VERTS, head, nrm, a, b, s,
-                      hash01(h ^ 0x6c6cu) * 2 * PI, {x, ground - 0.01f, z}, right, c, white, stem);
-            n3++;
-          } else if (dist < dCard && nc < CARDS_MAX) {
-            const float e = FLOWER_EXTENT * s;
-            cards[nc++] = {head - vec3f{0, e, 0}, right * e, {0, 2 * e, 0}, facing, &flowerMat_, g2::makeColorF(c),
-                           0, 0, 1, 1};
-            if (dist < dStem && nStems < FLOWER_CARDS_MAX) {
-              const g2::Color scol = g2::makeColorF(f.shade(STEM_GREEN, {0, 1, 0}, dist, cover));
-              stemVerts_[nStems * 2] = {{x, ground, z}, {0, 1, 0}, {0, 0}, scol};
-              stemVerts_[nStems * 2 + 1] = {head, {0, 1, 0}, {0, 0}, scol};
-              nStems++;
-            }
-          } else {
-            pointSize_[nPts] = dist < dPoint2 ? 2 : 1;
-            pointVerts_[nPts++] = {head, {0, 1, 0}, {0, 0}, g2::makeColorF(c)};
+  constexpr int BLOCK = 4;
+  constexpr float HEAD = 0.23f;  // the typical diameter of a head, m
+  const float focal = f.height * 0.5f / std::tan(cam.fovY * 0.5f);  // pixels per radian, about
+  const float d3d = std::fmin(9.0f, HEAD * focal / 18.0f);
+  const float dCard = std::fmin(30.0f, HEAD * focal / 4.5f);
+  const float dStem = dCard * 0.6f;
+  const float dPoint2 = HEAD * focal / 2.5f;
+  const int bx0 = (int)std::floor(cam.eye.x / BLOCK), bz0 = (int)std::floor(cam.eye.z / BLOCK);
+  const int RB = (int)(FLOWER_RADIUS / BLOCK) + 1;
+  const float cosLimitWide = cam.cosHalfFovX(0.6f);
+  const float reach = FLOWER_RADIUS + BLOCK;
+  for (int ring = 0; ring <= RB && nPts < FLOWER_POINTS_MAX; ring++) {
+    const int blocks = ringCells(ring);
+    for (int k = 0; k < blocks && nPts < FLOWER_POINTS_MAX; k++) {
+      int dx, dz;
+      ringCell(ring, k, dx, dz);
+      const float bxc = (bx0 + dx + 0.5f) * BLOCK, bzc = (bz0 + dz + 0.5f) * BLOCK;
+      const float bdx = bxc - cam.eye.x, bdz = bzc - cam.eye.z;
+      const float bd2 = bdx * bdx + bdz * bdz;
+      if (bd2 > reach * reach) continue;
+      if (bd2 > 36.0f && !cam.inHorizontalFov({bxc, cam.eye.y, bzc}, cosLimitWide)) continue;
+      const float fill = 0.05f + 0.11f * World::flowerDensity(bxc, bzc);
+      for (int cj = 0; cj < BLOCK * BLOCK && nPts < FLOWER_POINTS_MAX; cj++) {
+        const int cx = (bx0 + dx) * BLOCK + (cj & 3), cz = (bz0 + dz) * BLOCK + (cj >> 2);
+        const uint32_t h = hash32(cx, cz, 140);
+        if (hash01(h ^ 0xabcu) > fill) continue;
+        const float x = cx + hash01(h), z = cz + hash01(h ^ 0x77777u);
+        const float ddx = x - cam.eye.x, ddz = z - cam.eye.z;
+        const float d2 = ddx * ddx + ddz * ddz;
+        if (d2 > FLOWER_RADIUS * FLOWER_RADIUS) continue;
+        if (d2 > 4.0f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
+        const float dist = std::sqrt(d2);
+        const float hue = hash01(h ^ 0x5555u);  // 0 yellow .. 1 red
+        const colorf petal = hue < 0.5f ? lerp({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
+                                        : lerp({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
+        const float cover = World::cloudShadow(x, z, f.windPhase);
+        const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
+        const float s = 0.09f + 0.05f * hash01(h ^ 0x999u);
+        const float ground = f.groundAt(x, z);
+        if (ground < f.waterLevel + 0.45f) continue;  // no flowers in the water and on the sand
+        const float height = 0.16f + 0.14f * hash01(h ^ 0x4321u);
+        // The wind bends the stem: the head moves, the foot stays
+        const vec2f sw = f.sway(x, z);
+        const float bend = height * (0.8f + 0.4f * hash01(h ^ 0x8181u));
+        const vec3f head = {x + sw.x * bend, ground + height - (sw.x * sw.x + sw.y * sw.y) * bend,
+                            z + sw.y * bend};
+        if (dist < d3d && n3 < FLOWERS_3D_MAX) {
+          // Geometry: the head is a bowl tilted its own way, its normal
+          // leaning from vertical by `tilt` (up to 20 degrees, so that the
+          // switch to a card, which shows one seen from the side, does not
+          // show) towards the yaw direction
+          const float yaw = hash01(h ^ 0x2468u) * 2 * PI;
+          const float tilt = (20.0f * PI / 180.0f) * hash01(h ^ 0x1357u);
+          const float st = std::sin(tilt), ct = std::cos(tilt), sy = std::sin(yaw), cy = std::cos(yaw);
+          const vec3f nrm = {st * sy, ct, st * cy};
+          const vec3f a = {cy, 0, -sy};             // across the lean, horizontal
+          const vec3f b = {-ct * sy, st, -ct * cy};  // along the lean, up the slope of the disc
+          const colorf white = f.shade({1, 1, 0.95f, 1}, {0, 1, 0}, dist, cover);
+          const colorf stem = f.shade(STEM_GREEN, {0, 1, 0}, dist, cover);
+          putFlower(flowerVerts_ + n3 * FLOWER_VERTS, head, nrm, a, b, s,
+                    hash01(h ^ 0x6c6cu) * 2 * PI, {x, ground - 0.01f, z}, right, c, white, stem);
+          n3++;
+        } else if (dist < dCard && nc < CARDS_MAX) {
+          const float e = FLOWER_EXTENT * s;
+          cards[nc++] = {head - vec3f{0, e, 0}, right * e, {0, 2 * e, 0}, facing, &flowerMat_, g2::makeColorF(c),
+                         0, 0, 1, 1};
+          if (dist < dStem && nStems < FLOWER_CARDS_MAX) {
+            const g2::Color scol = g2::makeColorF(f.shade(STEM_GREEN, {0, 1, 0}, dist, cover));
+            stemVerts_[nStems * 2] = {{x, ground, z}, {0, 1, 0}, {0, 0}, scol};
+            stemVerts_[nStems * 2 + 1] = {head, {0, 1, 0}, {0, 0}, scol};
+            nStems++;
           }
+        } else {
+          pointSize_[nPts] = dist < dPoint2 ? 2 : 1;
+          pointVerts_[nPts++] = {head, {0, 1, 0}, {0, 0}, g2::makeColorF(c)};
         }
       }
     }

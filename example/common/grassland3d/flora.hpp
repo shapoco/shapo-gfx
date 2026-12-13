@@ -32,10 +32,8 @@ class Flora {
   // `arena` is working memory for the off-screen renderer that paints the
   // impostors (at least 64 KB)
   bool init(Pool &pool, void *arena, size_t arenaBytes);
-  // Add everything around the camera to the current layer. `near3d` false
-  // draws every tree and rock as an impostor and no flowers (the reflection
-  // map).
-  void build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d);
+  // Add everything around the camera to the current layer.
+  void build(g3::Graphics3D &r, const Frame &f, const World &w);
   void setTree3dDistance(float d) { tree3d_ = d; }
   float tree3dDistance() const { return tree3d_; }
   // The trees' pictures, for inspection (ARGB4444, treeTextureSize() square)

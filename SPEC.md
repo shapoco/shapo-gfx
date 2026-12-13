@@ -2582,16 +2582,29 @@ served as a static site.
   what stands in the water (rocks, tufts) is sorted against it span by span and sinks.
   It is painted by a span shader (see Custom shaders; the sample is built with
   `SHAPOGFX3D_SHADER=1`, and without it the sky and the water have one plain color each
-  and the far ground and the near trees and rocks no shadow and haze), one color per
-  row: the sky mirrored in the surface (`Sky::rowColor` at the row's elevation reflected),
-  mixed with the
-  water's own color by a Fresnel-like share that grows as the view gets steeper, and
-  hazed by the distance to the surface. Two waves travelling
-  over the surface in world space rock that gradient up and down: a row shows the
-  color of the row a few above or below, by the wave height at the point of the
-  surface under the row's center, so the gradient shimmers with no pattern of its
-  own (a wave fades out where its cycle spans only a few rows).
-  Nothing else is reflected (the cubes' environment map traces the lakes itself).
+  and the far ground and the near trees and rocks no shadow and haze). The slope of the
+  surface is a sum of 16 sines of 0.2 to 20 m, each going its own way at the speed of a
+  deep-water wave of its length, so nothing repeats; a row shows the 8 its resolution
+  fits. Because the camera never rolls, the point of the surface moves evenly along a
+  row and the phase of every wave is linear in the column; the slope is evaluated every
+  8 pixels and linear in between, the three longest waves shift the phases of the
+  others, and patches of wind scale it. The color is looked up in a ramp by the elevation
+  the surface reflects (the row's, plus the slope): the sky (`Sky::rowColor`) over the
+  water's own color by a Fresnel-like share, one ramp per step of the haze. On top come
+  the mirror images of the hills and trees beyond the water (silhouettes: the row they
+  reach down to, per 8 columns, from a march over the mesh's heights, up to two stretches
+  of land behind one another; clouds, rocks and cubes are not mirrored), the glitter of
+  the sun (where the slope is near the one that mirrors it), and in the shallows the
+  sand, by the depth from a 256 x 256 map of it (4 m per texel, made at startup).
+  `GRASSLAND3D_WATER_DETAIL` (`water.hpp`) leaves out the glitter (1) or the mirror images
+  too (0); only the rows the march found water on are prepared. The cubes' environment
+  map traces the lakes itself.
+  The beaches: ground up to about 0.2 m over the water is sand, wet at the edge, and
+  gives way to grass up to about 0.5 m, both limits varying along the shore
+  (`World::sandiness`, `SAND_FULL` / `SAND_END` in `world.hpp`). Only the triangles of the
+  textured rings that have sand get a material of their own, whose span shader picks turf
+  or sand per texel in the order of a noise; the coarse rings take it into the vertex
+  colors, their triangles cut once more where the sand ends.
   Trees and flowers do not grow in the water, rocks and tufts wholly under it are
   left out, butterflies and the camera stay above it (the director's ground is the
   water where the ground is under it, and lake shots prefer viewpoints on the
@@ -2640,7 +2653,7 @@ served as a static site.
   then 1); the cards collected in a frame go out as one primitive per material.
   The sky
   (`sky.cpp`): the gradient is a plate behind the scene, in a layer without depth, that
-  the span shader of the water paints one color per row (from the camera's pitch and
+  a span shader paints one color per row (from the camera's pitch and
   field of view); it covers the frame, so the clear is disabled; the clouds are alpha-textured quads cropped to their picture; the
   sun is a glow with a lens flare whose strength follows the cloud cover in its
   direction, and a smaller flare appears at the sun's image in each cube face turned

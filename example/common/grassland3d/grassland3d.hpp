@@ -30,7 +30,7 @@
 // drawBand() of frame N has returned. Everything drawBand() reads is kept in
 // two copies for that, so update() never touches what is being drawn.
 //
-// The pool holds the scene's buffers and textures (about 1.2 MB; PSRAM is
+// The pool holds the scene's buffers and textures (about 1.8 MB; PSRAM is
 // fine), the arena is the 3D renderer's working memory (512 KB recommended;
 // PSRAM is fine on the ESP32-P4).
 
@@ -50,7 +50,7 @@ namespace grassland3d {
 
 class Demo {
  public:
-  static constexpr size_t POOL_BYTES = 1536 * 1024;
+  static constexpr size_t POOL_BYTES = 2048 * 1024;
   static constexpr size_t ARENA_BYTES = 512 * 1024;
 
   // `arena2` (optional) is the working memory of a second renderer, for

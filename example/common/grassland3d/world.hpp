@@ -19,6 +19,14 @@ constexpr int ROCK_VARIANTS = 3;
 // edge; their middle sets how much of the land lies in shadow
 constexpr float SHADOW_BEGIN = 0.57f, SHADOW_FULL = 0.65f;
 
+// The beaches. The height over the water up to which the ground is all sand,
+// the one from which it is all grass (both vary along the shore by a third),
+// and up to which the sand is wet
+constexpr float SAND_FULL = 0.22f, SAND_END = 0.55f, SAND_WET_END = 0.12f;
+constexpr colorf SAND_DRY = {0.80f, 0.70f, 0.47f, 1}, SAND_WET = {0.54f, 0.46f, 0.31f, 1};
+// The sandiness of the ground: 0 grass, SAND_ALL dry sand, 1 wet sand
+constexpr float SAND_ALL = 0.75f;
+
 struct Tree {
   vec3f pos;    // base on the ground
   float scale;  // 1 = a 7 m tree
@@ -50,6 +58,10 @@ class World {
   // 0..1 density of flowers at a point
   static float flowerDensity(float x, float z);
   static float flowerNoise(float x, float z);  // the noise behind the density, 0..1
+  // The sandiness (see SAND_ALL) of a point whose ground is at height h,
+  // and the color of ground that is `grass` inland
+  static float sandiness(float x, float z, float h);
+  static colorf sandy(const colorf &grass, float sandiness);
   // 0..1 cover of a point by the shadow of the clouds (moves with the
   // wind); Frame::shadowColor is what the shadow does to the colors
   static float cloudShadow(float x, float z, float windPhase);

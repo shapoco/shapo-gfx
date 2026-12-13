@@ -6,17 +6,11 @@ namespace grassland3d {
 
 namespace {
 
-constexpr int DOME_SEG = 16;
-constexpr float DOME_EL[] = {-20, -5, 0, 6, 15, 30, 50};  // degrees; plus the pole
 // The clouds' colors: where the sun hits them, and in their own shade (the
 // undersides and the hollows, which the sky lights blue)
 constexpr colorf CLOUD_LIT = {1.0f, 1.0f, 1.0f, 1};
 constexpr colorf CLOUD_SHADE = {0.5f, 0.7f, 0.9f, 1};
-constexpr int DOME_ROWS = sizeof(DOME_EL) / sizeof(DOME_EL[0]);
 
-const g3::Material MAT_DOME = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE,
-                               0, 0, 0,
-                               g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
 const g3::Material MAT_SUN = {{1.0f, 0.97f, 0.85f, 1}, {1, 1, 1, 1}, nullptr,
                               g3::BlendMode::ADD, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED};
 const uint16_t QUAD_IDX[6] = {0, 2, 1, 0, 3, 2};
@@ -60,34 +54,13 @@ bool Sky::init(Pool &pool, int height) {
     plateShader_[s] = {nullptr, shadeRows, rowColor_[s]};
     plateMat_[s] = {plain, plain, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0, &plateShader_[s]};
   }
-  // Dome: rows of DOME_SEG vertices and the pole
-  domeVertCount_ = DOME_ROWS * DOME_SEG + 1;
-  domeIdxCount_ = (DOME_ROWS - 1) * DOME_SEG * 6 + DOME_SEG * 3;
-  domeVerts_ = pool.array<g3::Vertex>(domeVertCount_);
-  domeIdx_ = pool.array<uint16_t>(domeIdxCount_);
   quadVerts_ = pool.array<g3::Vertex>((CLOUDS + 3) * 4);
   glowTex_ = pool.array<uint16_t>(64 * 64);
   for (int i = 0; i < CLOUD_TEXTURES; i++) cloudTex_[i] = pool.array<uint16_t>(CLOUD_W * CLOUD_H);
-  if (!domeVerts_ || !domeIdx_ || !quadVerts_ || !glowTex_) return false;
+  if (!quadVerts_ || !glowTex_) return false;
   for (int i = 0; i < CLOUD_TEXTURES; i++) {
     if (!cloudTex_[i]) return false;
   }
-  int n = 0;
-  for (int row = 0; row + 1 < DOME_ROWS; row++) {
-    for (int s = 0; s < DOME_SEG; s++) {
-      const int a = row * DOME_SEG + s, b = row * DOME_SEG + (s + 1) % DOME_SEG;
-      const int c = a + DOME_SEG, d = b + DOME_SEG;
-      domeIdx_[n++] = a; domeIdx_[n++] = b; domeIdx_[n++] = c;
-      domeIdx_[n++] = b; domeIdx_[n++] = d; domeIdx_[n++] = c;
-    }
-  }
-  const int pole = DOME_ROWS * DOME_SEG;
-  for (int s = 0; s < DOME_SEG; s++) {
-    const int a = (DOME_ROWS - 1) * DOME_SEG + s;
-    const int b = (DOME_ROWS - 1) * DOME_SEG + (s + 1) % DOME_SEG;
-    domeIdx_[n++] = a; domeIdx_[n++] = b; domeIdx_[n++] = pole;
-  }
-
   // Sun glow: a radial falloff
   for (int y = 0; y < 64; y++) {
     for (int x = 0; x < 64; x++) {
@@ -187,11 +160,11 @@ float Sky::cover(const vec3f &d) const {
   return best;
 }
 
-void Sky::build(g3::Graphics3D &r, const Frame &f, bool withDome, int slot) {
+void Sky::build(g3::Graphics3D &r, const Frame &f, int slot) {
   r.beginLayer(g3::LayerFlags::NO_DEPTH);
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  if (withDome) buildDome(r, f); else buildPlate(r, f, slot);
+  buildPlate(r, f, slot);
   buildSun(r, f);
   buildClouds(r, f);
 }
@@ -210,41 +183,18 @@ void Sky::buildPlate(g3::Graphics3D &r, const Frame &f, int slot) {
     const colorf c = el > 0 ? skyColor(el) : f.hazeColor;
     rows[y] = g2::packRgb565Swapped(c.r, c.g, c.b);
   }
-  const float halfH = DOME_R * tanHalf * 1.02f;
+  const float halfH = SKY_R * tanHalf * 1.02f;
   g3::Vertex *v = quadVerts_ + (CLOUDS + 2) * 4;
-  makeQuad(v, cam.eye + cam.forward * DOME_R, cam.right, cam.up, halfH * cam.aspect, halfH,
+  makeQuad(v, cam.eye + cam.forward * SKY_R, cam.right, cam.up, halfH * cam.aspect, halfH,
            g3::VERTEX_WHITE);
   const g3::VertexBuffer vb = {4, v};
   const g3::Primitive p = {g3::PrimitiveType::TRIANGLES, 0, 6, &vb, QUAD_IDX, &plateMat_[slot]};
   r.putPrimitive(p);
 }
 
-void Sky::buildDome(g3::Graphics3D &r, const Frame &f) {
-  const vec3f eye = f.cam.eye;
-  for (int row = 0; row < DOME_ROWS; row++) {
-    const float el = DOME_EL[row] * PI / 180.0f;
-    for (int s = 0; s < DOME_SEG; s++) {
-      const float az = s * (2 * PI / DOME_SEG);
-      const vec3f d = dirOf(az, el);
-      // Warmer and brighter around the sun, strongest near the horizon
-      const float toSun = std::fmax(0.0f, g3::dot(d, f.sunDir));
-      const float glow = std::pow(toSun, 6.0f) * 0.25f + std::pow(toSun, 24.0f) * 0.35f;
-      colorf c = skyColor(el);
-      c = lerp(c, {1.0f, 0.95f, 0.85f, 1}, glow);
-      domeVerts_[row * DOME_SEG + s] = {eye + d * DOME_R, -d, {0, 0}, g2::makeColorF(c)};
-    }
-  }
-  domeVerts_[DOME_ROWS * DOME_SEG] = {eye + vec3f{0, DOME_R, 0}, {0, -1, 0}, {0, 0},
-                                      g2::makeColorF(skyColor(PI / 2))};
-  g3::VertexBuffer vb = {(uint16_t)domeVertCount_, domeVerts_};
-  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)domeIdxCount_, &vb, domeIdx_,
-                        &MAT_DOME};
-  r.putPrimitive(prim);
-}
-
 void Sky::buildSun(g3::Graphics3D &r, const Frame &f) {
   // The glow (textured, additive) and the disc, both facing the camera
-  const vec3f center = f.cam.eye + f.sunDir * (DOME_R * 0.95f);
+  const vec3f center = f.cam.eye + f.sunDir * (SKY_R * 0.95f);
   const vec3f right = g3::normalize(g3::cross(f.sunDir, {0, 1, 0}));
   const vec3f up = g3::cross(right, f.sunDir);
   g3::Vertex *glow = quadVerts_ + CLOUDS * 4, *disc = glow + 4;

@@ -181,7 +181,8 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
     const vec3f n = hit ? World::normalAt(p.x, p.z) : vec3f{0, 1, 0};
     const float var = 0.9f + 0.2f * valueNoise(p.x / 40.0f, p.z / 40.0f, 51);
     const float fl = World::flowerDensity(p.x, p.z) * 0.35f;
-    const colorf base = {GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f, GRASS.b * var, 1};
+    const colorf base = World::sandy({GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f, GRASS.b * var, 1},
+                                     World::sandiness(p.x, p.z, p.y));
     c = f.shade(base, n, tHit, World::cloudShadow(p.x, p.z, f.windPhase));
   }
 

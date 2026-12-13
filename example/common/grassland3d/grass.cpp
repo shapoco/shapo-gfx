@@ -97,7 +97,10 @@ void Grass::build(g3::Graphics3D &r, const Frame &f) {
       // Sizes from a hand's breadth to a bush, most of them small
       const float u = hash01(h ^ 0xabcdefu);
       const float s = 0.45f + 1.4f * u * u * u;
-      const float y = f.groundAt(x, z) - 0.04f * s;
+      const float ground = f.groundAt(x, z);
+      const float y = ground - 0.04f * s;
+      // Few on the dry sand; reeds at the water's edge stay
+      if (ground > f.waterLevel + 0.08f && (h & 0x30000u) && World::sandiness(x, z, ground) > 0.5f * SAND_ALL) continue;
       const float halfW = 1.2f * s, height = 0.4f * s * (0.85f + 0.3f * hash01(h ^ 0x5a5au));
       if (y + height < f.waterLevel) continue;  // sunk (the water hides the rest of a wet one)
       const vec2f sw = f.sway(x, z);

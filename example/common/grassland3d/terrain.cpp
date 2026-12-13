@@ -28,6 +28,21 @@ void shadeFarGround(const g3::VertexShaderContext &ctx, const g3::Vertex &in, ui
   out.color = {c.r, c.g, c.b};
 }
 
+// How many of n pixels have one shade (16.16 at the first of them, stepping
+// by dlv), and which
+inline int shadeRun(int32_t lv, int32_t dlv, int n, int &step) {
+  step = lv >> 16;
+  if (dlv != 0) {
+    // Pixels until the shade reaches the next step
+    const int32_t left = dlv > 0 ? ((step + 1) << 16) - lv : lv - (step << 16) + 1;
+    const int32_t rate = dlv > 0 ? dlv : -dlv;
+    const int32_t pixels = (left + rate - 1) / rate;
+    if (pixels < n) n = pixels;
+  }
+  step = step < 0 ? 0 : (step >= Terrain::TINT_LEVELS ? Terrain::TINT_LEVELS - 1 : step);
+  return n;
+}
+
 // Span shader of the textured rings: the vertex color is the tint of the
 // cloud shadow (white in the open). Instead of multiplying the texels by it,
 // each run of the span with one step of it is drawn with the texture of that
@@ -39,16 +54,8 @@ void shadeNearGround(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
   const int32_t dlv = (int32_t)(-(int64_t)a.dr * s.perRed >> 16);
   a.setColor(g3::VERTEX_WHITE);
   while (a.n > 0) {
-    int k = a.n;
-    int step = lv >> 16;
-    if (dlv != 0) {
-      // Pixels until the shade reaches the next step
-      const int32_t left = dlv > 0 ? ((step + 1) << 16) - lv : lv - (step << 16) + 1;
-      const int32_t rate = dlv > 0 ? dlv : -dlv;
-      const int32_t pixels = (left + rate - 1) / rate;
-      if (pixels < k) k = pixels;
-    }
-    step = step < 0 ? 0 : (step >= Terrain::TINT_LEVELS ? Terrain::TINT_LEVELS - 1 : step);
+    int step;
+    const int k = shadeRun(lv, dlv, a.n, step);
     a.setTexture(&s.texture[step]);
     if (k == a.n) {
       ctx.drawStandard(a);
@@ -56,6 +63,47 @@ void shadeNearGround(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
     }
     ctx.drawStandard(a.first(k));
     a.advance(k);
+    lv += dlv * k;
+  }
+}
+
+// Span shader of the beaches in the textured rings: the red of the vertex
+// color is the shade, as above, the blue the sandiness (255 grass, 0 wet
+// sand). Where grass gives way to sand it does so texel by texel, in the
+// order of a noise, so the turf ends in tufts and patches.
+void shadeBeach(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
+  const Terrain::GroundShades &s = *(const Terrain::GroundShades *)a.user;
+  if (a.format != g3::PixelFormat::RGB565_SWAPPED) {
+    shadeNearGround(ctx, a);
+    return;
+  }
+  uint16_t *out = (uint16_t *)a.row + a.x;
+  int32_t lv = (int32_t)(((int64_t)(255 << 16) - a.r) * s.perRed >> 16) + (1 << 15);
+  const int32_t dlv = (int32_t)(-(int64_t)a.dr * s.perRed >> 16);
+  uint32_t u = (uint32_t)a.u, v = (uint32_t)a.v;
+  int32_t code = (255 << 16) - a.b;
+  constexpr int32_t ALL = (int32_t)(SAND_ALL * 255.0f);
+  while (a.n > 0) {
+    int step;
+    const int k = shadeRun(lv, dlv, a.n, step);
+    const uint16_t *grass = (const uint16_t *)s.texture[step].pixels;
+    const uint16_t *const *sand = s.sand[step * Terrain::SAND_SHADES / Terrain::TINT_LEVELS];
+    for (int i = 0; i < k; i++) {
+      const uint32_t t = ((v >> 16) & (TEX_N - 1)) * TEX_N + ((u >> 16) & (TEX_N - 1));
+      const int32_t c = code >> 16;
+      if (c <= s.turf[t]) {
+        *out++ = grass[t];
+      } else {
+        // Dry to wet in steps, their edges broken up by the same noise
+        int32_t wet = c > ALL ? (c - ALL + (s.turf[t] >> 3)) >> 4 : 0;
+        if (wet > Terrain::SAND_WETS - 1) wet = Terrain::SAND_WETS - 1;
+        *out++ = sand[wet][t];
+      }
+      u += (uint32_t)a.du;
+      v += (uint32_t)a.dv;
+      code -= a.db;
+    }
+    a.n -= k;
     lv += dlv * k;
   }
 }
@@ -81,13 +129,17 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 
 bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColor) {
   verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
-  indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 12);
+  indices_ = pool.array<uint16_t>(INDICES);
   inView_ = pool.array<float>((size_t)VERTS * VERTS);
   if (!verts_ || !indices_ || !inView_) return false;
   for (int k = 0; k < TINT_LEVELS; k++) {
     groundTex_[k] = pool.array<uint16_t>((size_t)TEX_N * TEX_N);
     if (!groundTex_[k]) return false;
   }
+  uint16_t *sandTex = pool.array<uint16_t>((size_t)SAND_SHADES * SAND_WETS * TEX_N * TEX_N);
+  if (!sandTex) return false;
+  turf_ = pool.array<uint8_t>((size_t)TEX_N * TEX_N);
+  if (!turf_) return false;
 
   // Tileable grass texture whose average is GRASS under the flat light
   // (the textured rings are unlit, so the light is baked in; the rings
@@ -109,32 +161,50 @@ bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColo
         const colorf t = lerp({1, 1, 1, 1}, shadowColor, (float)lv / (TINT_LEVELS - 1));
         groundTex_[lv][y * TEX_N + x] = g2::packRgb565Swapped(c.r * t.r, c.g * t.g, c.b * t.b);
       }
+      // The sand, fine grain, in its shades and wetnesses; and the
+      // sandiness (0 .. 255 x SAND_ALL) up to which the texel is turf
+      const float grain = 0.91f + 0.07f * a + 0.10f * (hash01(x, y, 104) - 0.5f) + 0.06f * b;
+      for (int lv = 0; lv < SAND_SHADES; lv++) {
+        const colorf t = lerp({1, 1, 1, 1}, shadowColor, (float)lv / (SAND_SHADES - 1));
+        for (int w = 0; w < SAND_WETS; w++) {
+          const colorf q = lerp(SAND_DRY, SAND_WET, (float)w / (SAND_WETS - 1));
+          uint16_t *tex = sandTex + (size_t)(lv * SAND_WETS + w) * TEX_N * TEX_N;
+          shades_.sand[lv][w] = tex;
+          tex[y * TEX_N + x] = g2::packRgb565Swapped(clampf(q.r * flatLight.r * grain * t.r, 0, 1),
+                                                     clampf(q.g * flatLight.g * grain * t.g, 0, 1),
+                                                     clampf(q.b * flatLight.b * grain * t.b, 0, 1));
+        }
+      }
+      const float order = clampf(0.5f + 1.1f * (0.45f * a + 0.35f * b + 0.20f * s - 0.5f), 0.04f, 0.96f);
+      turf_[y * TEX_N + x] = (uint8_t)(order * SAND_ALL * 255.0f);
     }
   }
   for (int lv = 0; lv < TINT_LEVELS; lv++) {
     shades_.texture[lv] = {g3::PixelFormat::RGB565_SWAPPED, TEX_N, TEX_N, TEX_N * 2, groundTex_[lv]};
   }
+  shades_.turf = turf_;
   shades_.perRed = (int32_t)((TINT_LEVELS - 1) * 65536.0f / (255.0f * (1.0f - shadowColor.r)));
   nearShader_ = {nullptr, shadeNearGround, &shades_};
   nearMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &shades_.texture[0], g3::BlendMode::NONE, 0, 0, 0,
               g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR, &nearShader_};
+  beachShader_ = {nullptr, shadeBeach, &shades_};
+  beachMat_ = nearMat_;
+  beachMat_.shader = &beachShader_;
   // Under an even sky the textures go to the screen as they are
   openMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &shades_.texture[0], g3::BlendMode::NONE, 0, 0, 0,
               g3::MaterialFlags::TEXTURE};
   shadowMat_ = openMat_;
   shadowMat_.texture = &shades_.texture[TINT_LEVELS - 1];
-  fullShadow_ = g2::makeColorF(shadowColor);
+  fullShadow_ = g2::makeColorF(shadowColor) | 255u;
   farShader_ = {shadeFarGround, nullptr, nullptr};  // the Frame is set by build()
   farMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
              g3::MaterialFlags::VERTEX_COLOR, &farShader_};
   return true;
 }
 
-void Terrain::build(g3::Graphics3D &r, const Frame &f, bool textured) {
+void Terrain::build(g3::Graphics3D &r, const Frame &f) {
   farShader_.user = (void *)&f;
-  // An untextured build (an off-screen view from far up) has no use for the
-  // fine rings
-  for (int level = textured ? 0 : 2; level < RINGS; level++) buildRing(r, f, level, textured);
+  for (int level = 0; level < RINGS; level++) buildRing(r, f, level);
 }
 
 float Terrain::heightAt(float x, float z) const {
@@ -162,7 +232,7 @@ float Terrain::heightAt(float x, float z) const {
   return World::heightAt(x, z);
 }
 
-void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textured) {
+void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level) {
   const Camera &cam = f.cam;
   const float cell = RING_CELL[level];
   const float half = cell * CELLS * 0.5f;
@@ -170,7 +240,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   const float cz = snapTo(cam.eye.z, RING_SNAP[level]);
   const float x0 = cx - half, z0 = cz - half;
   g3::Vertex *vb = verts_ + (size_t)level * RING_VERTS;
-  const bool inner = level <= 1 && textured;
+  const bool inner = level <= 1;
   const bool edgeFit = level < RINGS - 1;  // outer edge follows the coarser ring
   const float cosLimit = cam.cosHalfFovX(0.4f);
   // The horizontal test means nothing to a camera looking up or down:
@@ -213,8 +283,10 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
         // textured rings replace it by the tint of the cloud shadow below)
         const float var = 0.9f + 0.2f * valueNoise(x / 40.0f, z / 40.0f, 51);
         const float fl = World::flowerDensity(x, z) * 0.35f;
-        v.color = g2::makeColorF({GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f,
-                                  GRASS.b * var, 1});
+        const float sand = World::sandiness(x, z, h);
+        sand_[level][j * VERTS + i] = (uint8_t)(sand * 255.0f + 0.5f);
+        v.color = g2::makeColorF(World::sandy(
+            {GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f, GRASS.b * var, 1}, sand));
       }
     }
   }
@@ -227,7 +299,8 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
       inView_[j * VERTS + i] = allInView || cam.inHorizontalFov(v.position, cosLimit) ? 1.0f : 0.0f;
       if (!inner) continue;
       const float cover = World::cloudShadow(v.position.x, v.position.z, f.windPhase);
-      v.color = cover > 0 ? g2::makeColorF(f.shadowTint(cover)) : g3::VERTEX_WHITE;
+      const g2::Color tint = cover > 0 ? g2::makeColorF(f.shadowTint(cover)) : g3::VERTEX_WHITE;
+      v.color = (tint | 255u) - sand_[level][j * VERTS + i];  // the blue: see shadeBeach()
     }
   }
 
@@ -245,45 +318,75 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   // A triangle of the grid, cut at the water level: whole when above it,
   // left out when under it, otherwise clipped to the plane (the crossing
   // points go after the grid's vertices; when they run out the triangle
-  // goes in whole and the water's plate has to sort it)
+  // goes in whole and the water's plate has to sort it). In the coarse
+  // rings, whose cells are wider than a beach, it is cut once more where
+  // the beach ends, so that the sand does not run up to the next vertex.
   const float wl = f.waterLevel;
   int nExtra = 0;
-  auto tri = [&](int a, int b, int c) {
-    const int ids[3] = {a, b, c};
-    int above = 0;
-    for (int k = 0; k < 3; k++) above += vb[ids[k]].position.y >= wl ? 1 : 0;
-    if (above == 0) return;
-    if (above == 3 || nExtra > EXTRA - 2) {
-      indices_[n++] = (uint16_t)a; indices_[n++] = (uint16_t)b; indices_[n++] = (uint16_t)c;
-      return;
+  // The point of the edge from v0 to v1 at height y
+  auto cut = [&](int i0, int i1, float y, bool shore) {
+    const g3::Vertex &v0 = vb[i0], &v1 = vb[i1];
+    const float t = (y - v0.position.y) / (v1.position.y - v0.position.y);
+    const int at = VERTS * VERTS + nExtra++;
+    g3::Vertex &nv = vb[at];
+    nv.position = g3::lerp(v0.position, v1.position, t);
+    nv.position.y = y;
+    nv.normal = g3::lerp(v0.normal, v1.normal, t);
+    nv.uv = {lerp(v0.uv.x, v1.uv.x, t), lerp(v0.uv.y, v1.uv.y, t)};
+    if (inner) {
+      // The tint between the two, and wet sand
+      const int ti = (int)(t * 256.0f);
+      const uint32_t c0 = v0.color, c1 = v1.color;
+      const uint32_t rr = (((c0 >> 16) & 255) * (256 - ti) + ((c1 >> 16) & 255) * ti) >> 8;
+      const uint32_t gg = (((c0 >> 8) & 255) * (256 - ti) + ((c1 >> 8) & 255) * ti) >> 8;
+      nv.color = 0xFF000000u | (rr << 16) | (gg << 8);
+    } else {
+      nv.color = shore ? g2::makeColorF(SAND_WET) : (v0.position.y > v1.position.y ? v0 : v1).color;
     }
-    int poly[4], np = 0;
-    for (int e = 0; e < 3; e++) {
-      const int i0 = ids[e], i1 = ids[(e + 1) % 3];
-      const g3::Vertex &v0 = vb[i0], &v1 = vb[i1];
-      const bool in0 = v0.position.y >= wl, in1 = v1.position.y >= wl;
-      if (in0) poly[np++] = i0;
-      if (in0 != in1) {
-        const float t = (wl - v0.position.y) / (v1.position.y - v0.position.y);
-        g3::Vertex &nv = vb[VERTS * VERTS + nExtra];
-        nv.position = g3::lerp(v0.position, v1.position, t);
-        nv.position.y = wl;
-        nv.normal = g3::lerp(v0.normal, v1.normal, t);
-        nv.uv = {lerp(v0.uv.x, v1.uv.x, t), lerp(v0.uv.y, v1.uv.y, t)};
-        const int ti = (int)(t * 256.0f);
-        const uint32_t c0 = v0.color, c1 = v1.color;
-        const uint32_t rr = (((c0 >> 16) & 255) * (256 - ti) + ((c1 >> 16) & 255) * ti) >> 8;
-        const uint32_t gg = (((c0 >> 8) & 255) * (256 - ti) + ((c1 >> 8) & 255) * ti) >> 8;
-        const uint32_t bb = ((c0 & 255) * (256 - ti) + (c1 & 255) * ti) >> 8;
-        nv.color = 0xFF000000u | (rr << 16) | (gg << 8) | bb;
-        poly[np++] = VERTS * VERTS + nExtra;
-        nExtra++;
+    return at;
+  };
+  // Cut a polygon at height y: what lies above it into `up`, below into `down`
+  auto split = [&](const int *poly, int np, float y, bool shore, int *up, int &nu, int *down, int &nd) {
+    nu = nd = 0;
+    for (int e = 0; e < np; e++) {
+      const int i0 = poly[e], i1 = poly[(e + 1) % np];
+      const float h0 = vb[i0].position.y, h1 = vb[i1].position.y;
+      if (h0 >= y) up[nu++] = i0; else down[nd++] = i0;
+      if ((h0 >= y) != (h1 >= y)) {
+        const int at = h0 == y ? i0 : h1 == y ? i1 : cut(i0, i1, y, shore);
+        if (at != i0 && at != i1) up[nu++] = at;
+        down[nd++] = at;
       }
     }
-    indices_[n++] = (uint16_t)poly[0]; indices_[n++] = (uint16_t)poly[1]; indices_[n++] = (uint16_t)poly[2];
-    if (np == 4) {
-      indices_[n++] = (uint16_t)poly[0]; indices_[n++] = (uint16_t)poly[2]; indices_[n++] = (uint16_t)poly[3];
+  };
+  auto fan = [&](const int *poly, int np) {
+    for (int k = 2; k < np && n + 3 <= INDICES; k++) {
+      indices_[n++] = (uint16_t)poly[0];
+      indices_[n++] = (uint16_t)poly[k - 1];
+      indices_[n++] = (uint16_t)poly[k];
     }
+  };
+  const float sandTop = wl + SAND_END;
+  auto tri = [&](int a, int b, int c) {
+    const int ids[3] = {a, b, c};
+    const float ha = vb[a].position.y, hb = vb[b].position.y, hc = vb[c].position.y;
+    const float lo = std::fmin(ha, std::fmin(hb, hc)), hi = std::fmax(ha, std::fmax(hb, hc));
+    if (hi < wl) return;
+    const bool beach = !inner && lo < sandTop && hi > sandTop;
+    if ((lo >= wl && !beach) || nExtra > EXTRA - 4 || n > INDICES - 18) {
+      fan(ids, 3);
+      return;
+    }
+    int dry[8], under[8], grass[8], sand[8], nd = 3, nu, ng, ns;
+    if (lo < wl) split(ids, 3, wl, true, dry, nd, under, nu);
+    else dry[0] = a, dry[1] = b, dry[2] = c;
+    if (!beach) {
+      fan(dry, nd);
+      return;
+    }
+    split(dry, nd, sandTop, false, grass, ng, sand, ns);
+    fan(grass, ng);
+    fan(sand, ns);
   };
   for (int j = 0; j < CELLS; j++) {
     for (int i = 0; i < CELLS; i++) {
@@ -323,10 +426,12 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
     return;
   }
   // The textured rings, in runs of triangles wholly in the open, wholly in
-  // the shadow or across its edge: only the last need the span shader
+  // the shadow, across its edge or with sand: only the last two need a span
+  // shader
   auto materialOf = [&](int k) -> const g3::Material & {
-    const g2::Color c = vb[indices_[k]].color;
-    if (c != vb[indices_[k + 1]].color || c != vb[indices_[k + 2]].color) return nearMat_;
+    const g2::Color c = vb[indices_[k]].color, c1 = vb[indices_[k + 1]].color, c2 = vb[indices_[k + 2]].color;
+    if ((c & c1 & c2 & 255u) != 255u) return beachMat_;
+    if (c != c1 || c != c2) return nearMat_;
     return c == g3::VERTEX_WHITE ? openMat_ : c == fullShadow_ ? shadowMat_ : nearMat_;
   };
   int first = 0;

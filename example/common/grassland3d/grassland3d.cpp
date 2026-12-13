@@ -43,8 +43,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   for (int s = 0; s < 2; s++) out_[s] = FrameOut();
   frame_ = Frame();
   frame_.sunDir = SUN_DIR;
-  if (!terrain_.init(pool_, frame_.shade({1, 1, 1, 1}, {0, 1, 0}, 0), frame_.shadowColor) || !water_.init(pool_, width, height) ||
-      !sky_.init(pool_, height) || !grass_.init(pool_) ||
+  if (!terrain_.init(pool_, frame_.shade({1, 1, 1, 1}, {0, 1, 0}, 0), frame_.shadowColor) || !sky_.init(pool_, height) || !grass_.init(pool_) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !envMap_.init(pool_) ||
       !cubes_.init(pool_, &envMap_.texture()) || !butterflies_.init(pool_)) {
     return false;
@@ -54,6 +53,7 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   frame_.waterLevel = World::waterLevel();
   frame_.ground = &terrain_;
   frame_.windDir = {0.8f, 0.6f};
+  if (!water_.init(pool_, width, height, frame_)) return false;
   director_.init(world_, width, height, 20261211u);
 
   // The environment of the cubes: the world seen from their center, with
@@ -211,16 +211,17 @@ void Demo::updateControl(float t, float dt) {
 }
 
 void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
-  sky_.build(r, f, false, slot);
+  sky_.build(r, f, slot);
   mark(ST_SKY);
   r.beginLayer();
-  terrain_.build(r, f, true);
+  terrain_.build(r, f);
   mark(ST_TERRAIN);
-  // The lakes, and the row colors their span shader paints them with
-  water_.update(f, slot);
+  // The lakes, where the sun shines into them
+  const bool shaded = cubes_.occludes(f.cam.eye, {f.sunDir.x, -f.sunDir.y, f.sunDir.z});
+  water_.update(f, world_, shaded ? 0.0f : 1.0f - 0.85f * f.sunCover, slot);
   water_.build(r, f, slot);
   mark(ST_WATER);
-  flora_.build(r, f, world_, true);
+  flora_.build(r, f, world_);
   mark(ST_FLORA);
   grass_.build(r, f);
   mark(ST_GRASS);

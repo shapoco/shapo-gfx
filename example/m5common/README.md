@@ -94,10 +94,11 @@ drawing. The grass tufts, the flowers (a few hundred small cards, triangles and
 points) and the cloud and sky quads cost more than the textured terrain, whose spans
 take the rasterizer's copy path (white unlit vertices, texture in the target's
 format); the cloud shadows over the ground are 16 pre-shaded copies of each ground
-texture, chosen per terrain ring, so that the shadowed ground stays on the copy
+texture, chosen per run of pixels, so that the shadowed ground stays on the copy
 path. Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
 is half, the terrain and the grass 3 to 4 ms each (the cubes' environment map is a
-world-space map traced once at start-up, so nothing is refilled per frame). A frame is read back for
-the water (the lake plate is drawn in a key color and its pixels painted per row
-afterwards): about 2 ms per core, only over the rows under the horizon, two pixels
-per word.
+world-space map traced once at start-up, so nothing is refilled per frame). The water is
+painted by a span shader (no read-back), which takes 1 to 5 ms of the update for its
+rows and the land it mirrors, and up to 70 ms of drawing, shared by the cores, where it
+fills the picture: 22 fps then, 30 to 39 where it takes about half of it or less
+(measured 2026-12-13).
