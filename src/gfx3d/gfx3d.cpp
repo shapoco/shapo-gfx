@@ -148,6 +148,7 @@ static_assert(SHAPOGFX3D_DEPTH_BITS == 32 || SHAPOGFX3D_DEPTH_BITS == 16,
 #endif
 // Architecture hooks (SHAPOGFX3D_RP2_INTERP is decided there)
 #include "../common/intmath.hpp"
+#include "../common/pie.hpp"
 #include "arch/arch.hpp"
 
 namespace shapoco::gfx3d {
@@ -3849,6 +3850,17 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
   // With equal vertex colors and no texture, the color is constant over the
   // span
   if constexpr (B == BlendMode::NONE && FLAT && !TEX) {
+#if SHAPOGFX_PIE
+    if constexpr (OUT == PixelFormat::RGB565_SWAPPED) {
+      pie::fillRow((uint16_t *)line + x, n,
+                   gfx2d::bswap16(O::pack(col.r5(), col.g6(), col.b5())));
+      return;
+    } else if constexpr (OUT == PixelFormat::RGB565) {
+      pie::fillRow((uint16_t *)line + x, n,
+                   (uint16_t)O::pack(col.r5(), col.g6(), col.b5()));
+      return;
+    }
+#endif
     cur.fill(n, O::pack(col.r5(), col.g6(), col.b5()));
     return;
   }
@@ -3872,6 +3884,49 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
         uint16_t *out = (uint16_t *)line + x;
         for (int i = 0; i < n; i++) {
           out[i] = tx.fetchRawNext();
+        }
+        return;
+      }
+    }
+#endif
+#if SHAPOGFX_PIE && SHAPOGFX3D_PERSPECTIVE != 2
+    // A 16-bit texture onto an RGB565 target, opaque or (ARGB4444) blended
+    // with the texel alpha: the texels of a chunk are gathered as stored and
+    // the kernel of pie.hpp modulates, packs and writes them, taking the
+    // vertex color of a smoothly shaded span at the middle of each block of
+    // 8 pixels (a Gouraud step of 8, see SHAPOGFX3D_GOURAUD_STEP)
+    if constexpr ((OUT == PixelFormat::RGB565_SWAPPED ||
+                   OUT == PixelFormat::RGB565) &&
+                  (T == TexFmt::RGB565_SWAPPED || T == TexFmt::RGB565 ||
+                   T == TexFmt::ARGB4444) &&
+                  (B == BlendMode::NONE ||
+                   (B == BlendMode::ALPHA && T == TexFmt::ARGB4444))) {
+      if (n >= pie::LANES) {
+        constexpr bool SWAP = OUT == PixelFormat::RGB565_SWAPPED;
+        constexpr bool SWAP_TEX = T == TexFmt::RGB565_SWAPPED;
+        constexpr pie::Tex PT = T != TexFmt::ARGB4444 ? pie::Tex::RGB565
+                                : B == BlendMode::NONE ? pie::Tex::ARGB_SKIP
+                                                       : pie::Tex::ARGB;
+        constexpr int CHUNK = 64;
+        const uint32_t aMul = (a64 * 1093u + 32u) >> 6;  // see rasterLoop
+        SoftTex<T> tx;
+        tx.init(tex, st.log2w, st.log2h, u0, v0, du0, dv0);
+        uint16_t *out = (uint16_t *)line + x;
+        alignas(16) uint16_t buf[CHUNK + pie::LANES];
+        for (int i = 0; i < n; i += CHUNK) {
+          const int k = std::min(CHUNK, n - i);
+          uint16_t *bp = buf + pie::texelRowStart(out);
+          for (int j = 0; j < k; j++) bp[j] = tx.fetchRawNext();
+          pie::texelRow<SWAP, PT, SWAP_TEX>(
+              out, buf, k, aMul,
+              [&](int cnt, uint32_t &cr, uint32_t &cg, uint32_t &cb) {
+                if constexpr (!FLAT) col.advance(cnt >> 1);
+                cr = (col.r8() + 1) * 8;
+                cg = (col.g8() + 1) * 8;
+                cb = (col.b8() + 1) * 8;
+                if constexpr (!FLAT) col.advance(cnt - (cnt >> 1));
+              });
+          out += k;
         }
         return;
       }
@@ -3906,6 +3961,15 @@ using FillFn = void (*)(uint8_t *, int, int, uint32_t);
 template <PixelFormat OUT>
 static SHAPOGFX3D_HOT_ATTR void fillLineT(uint8_t *line, int x, int n,
                                           uint32_t native) {
+#if SHAPOGFX_PIE
+  if constexpr (OUT == PixelFormat::RGB565_SWAPPED) {
+    pie::fillRow((uint16_t *)line + x, n, gfx2d::bswap16((uint16_t)native));
+    return;
+  } else if constexpr (OUT == PixelFormat::RGB565) {
+    pie::fillRow((uint16_t *)line + x, n, (uint16_t)native);
+    return;
+  }
+#endif
   typename OutTraits<OUT>::Cursor cur;
   cur.init(line, x);
   cur.fill(n, native);

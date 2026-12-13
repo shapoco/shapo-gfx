@@ -185,6 +185,7 @@ CMake も PlatformIO も使わない
    "``SHAPOGFX2D_RIG``", "1", "0 でボーンアニメーション (``rig.hpp``) を除去する。``rig::Instance::init()`` は false を返し、他は何もしない (``src/gfx2d`` のみ)"
    "``SHAPOGFX2D_ANTIALIAS``", "1", "0 でベクタ描画 (``fillPath()`` など) と面の塗りつぶしのアンチエイリアスを除去する。``setAntialias()`` に関係なく多角形と同じ描き方になる (``src/gfx2d`` のみ)"
    "``SHAPOGFX_ARCH_SPLIT_MUL64``", "Cortex-M0/M0+ と ESP8266 で 1、他は 0", "1 にすると 32x32→64 ビットの積をライブラリ呼び出しでなく 16x16 ビットの積 4 つで作る (乗算器が下位 32 ビットしか出さないコア向け。固定小数点の頂点段・セットアップ・透視補正除算)。結果は同じ"
+   "``SHAPOGFX_PIE``", "ESP32-S3 / ESP32-P4 で 1、他は 0", "1 にすると、RGB565 / RGB565_SWAPPED のターゲットの行処理をチップの 128 ビット SIMD (PIE、``src/common/pie.hpp``) で行う: 単色の塗り・ブレンド・加算、アルファ付き Color の書き込み (グラデーション、アンチエイリアスの縁、LVGL フォント)、ARGB4444 スプライト (等倍・拡大縮小・変換付き)、1 ビットマスク (文字、``drawBitmap()``)、3D の 16 ビットテクスチャのスパン (不透明またはテクセルのアルファでブレンド。スムーズシェーディングの色は 8 ピクセルごと、``SHAPOGFX3D_GOURAUD_STEP`` 8 相当)。結果は同じで、ピクセルあたりのサイクルは 1/3〜1/7。割り込みハンドラからの描画には使えない。Kconfig では ``CONFIG_SHAPOGFX_PIE``"
    "``SHAPOGFX_ARCH_WORD_LOADS``", "ESP8266 で 1、他は 0", "1 にすると、拡大縮小・変換付きの ``drawImage()`` / ``drawSilhouette()`` の元画像の画素 (GRAY1 と 16 ビットのフォーマット) と、``drawBitmap()`` や文字のビットを、それを含む 4 バイト境界の 32 ビットワードで読む (定数データの 8 / 16 ビットのロードが遅いコア向け。ESP8266 は Flash 上のデータに対するそれを例外ハンドラでエミュレートする)。リトルエンディアンが前提。結果は同じ"
    "``SHAPOGFX3D_DEPTH_BITS``", "32", "レコードの深度の精度 (32 または 16)。16 で深度付きレコードが 4 バイト小さくなる (``gfx3d.cpp`` のみ)"
    "``SHAPOGFX3D_TEXTURE``", "1", "0 でテクスチャ/環境マッピングを除去 (``gfx3d.cpp`` のみ)"
@@ -240,8 +241,8 @@ CMake も PlatformIO も使わない
 
    "RP2350 (Cortex-M33 + FPU)", "既定の float ビルド。``SHAPOGFX3D_RP2_INTERP`` と ``SHAPOGFX2D_RP2_INTERP`` は ``hardware_interp`` があれば既定で有効 (回転・拡大するスプライトは幅 16 / 32 / 64 などストライドが 2 の冪になるようにすると後者が効く)。``SHAPOGFX3D_HOT_ATTR`` と ``SHAPOGFX3D_HOT_INSTANTIATE=1`` でラスタライズ側を RAM に置き、``Config::renderContexts = 2`` で 2 コア描画。RISC-V (Hazard3) モードでは FPU がないので ``SHAPOGFX3D_FIXED_POINT=1``"
    "RP2040 (Cortex-M0+、FPU なし)", "``SHAPOGFX3D_FIXED_POINT=1``、ラスタライズ側を RAM に、2 コア描画。XIP フラッシュ上のテクスチャはコードと 16 KB のキャッシュを奪い合うので、小さくよく使うテクスチャは RAM へコピーする。使わない 16 ビット出力フォーマットは無効化 (RAM 上のコードが約 20 KB 減る)。メモリや速度が足りなければ ``SHAPOGFX3D_DEPTH_BITS=16``、``SHAPOGFX3D_GOURAUD_STEP=4``"
-   "ESP32-S3 (Xtensa LX7 + FPU)", "float ビルド。アリーナは PSRAM ではなく内部 SRAM に置く。``RGB565`` に描いて ``esp_lcd`` 側でバイトスワップし、2 つのレンダリングコンテキストで 2 コア描画 (各コアに固定したタスクから)"
-   "ESP32-P4 (RISC-V + FPU、2 コア)", "S3 と同様。アリーナは内部メモリ (L2MEM) に。大きな 2D の転送や塗りはアプリ側で PPA / 2D-DMA に任せられる (3D レンダラでは使えない)"
+   "ESP32-S3 (Xtensa LX7 + FPU)", "float ビルド。アリーナは PSRAM ではなく内部 SRAM に置く。``RGB565`` に描いて ``esp_lcd`` 側でバイトスワップし、2 つのレンダリングコンテキストで 2 コア描画 (各コアに固定したタスクから)。``SHAPOGFX_PIE`` (既定で有効) が RGB565 系ターゲットの行処理を SIMD 化する"
+   "ESP32-P4 (RISC-V + FPU、2 コア)", "S3 と同様 (``SHAPOGFX_PIE`` も)。アリーナは内部メモリ (L2MEM) に。大きな 2D の転送や塗りはアプリ側で PPA / 2D-DMA に任せられる (3D レンダラでは使えない)"
 
 最小のサンプル: 2D
 ================================================================================

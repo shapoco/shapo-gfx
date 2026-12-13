@@ -1,7 +1,11 @@
 # The M5Stack front end of grassland3d: the frame loop on two cores, the
 # touch input and the panel output (PPA + MIPI-DSI on the CoreP4X).
+# Every project under example/m5*/ sees this directory; one for another
+# target (the CoreS3 demorig) must not fail on it, so there the component is
+# registered empty and only a project that requires it fails.
 if(NOT IDF_TARGET STREQUAL "esp32p4")
-    message(FATAL_ERROR "m5grassland3d has a panel output for the ESP32-P4 (PPA) only")
+    idf_component_register()
+    return()
 endif()
 
 idf_component_register(

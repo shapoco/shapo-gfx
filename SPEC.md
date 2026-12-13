@@ -84,6 +84,7 @@ in git.
 | `SHAPOGFX3D_HOT_ATTR` | (empty) | Attribute put on the rasterization side (`render()` and the per-span functions, ~14 KB on Cortex-M0+), e.g. `__attribute__((section(".time_critical.gfx3d")))` to run it from RAM on the Pico SDK |
 | `SHAPOGFX3D_HOT_INSTANTIATE` | 0 | 1 also instantiates the per-span function templates explicitly with `SHAPOGFX3D_HOT_ATTR` (GCC ignores a section attribute on a template otherwise); see "Placing the rasterization side" |
 | `SHAPOGFX_ARCH_SPLIT_MUL64` | 1 on Cortex-M0/M0+ and ESP8266, else 0 | 1 forms 32x32 -> 64-bit products from four 16x16-bit ones inline instead of calling a library routine, for a core whose multiplier yields only the low 32 bits (fixed-point vertex stage, setup, perspective division); same results either way |
+| `SHAPOGFX_PIE` | 1 on the ESP32-S3 / ESP32-P4, else 0 | 1 runs the rows of an RGB565 / RGB565_SWAPPED target through the 128-bit SIMD unit of the chip (the PIE, `src/common/pie.hpp`): fills, blends and additive blends of one color, Colors with alpha (gradients, antialiased edges, LVGL glyphs), ARGB4444 sprites (plain, scaled and transformed), 1-bit masks (text, `drawBitmap()`), and the opaque or alpha-blended 16-bit textured spans of the 3D renderer (which then take the vertex color of a smooth span per block of 8 pixels, like `SHAPOGFX3D_GOURAUD_STEP` 8). Same pixels as the portable code, 3 to 7 times fewer cycles per pixel (see the architecture layer below). Not for drawing from an interrupt handler |
 | `SHAPOGFX_ARCH_WORD_LOADS` | 1 on the ESP8266, else 0 | 1 reads the source pixels of a scaled or transformed `drawImage()` / `drawSilhouette()` (GRAY1 and the 16-bit formats) and the bits of `drawBitmap()` and of text as the aligned 32-bit word around them, for a core where an 8- or 16-bit load from constant data is slow (the ESP8266 emulates it in an exception handler when the data is in flash). Needs a little-endian CPU; same pixels either way (see the architecture layer below) |
 | `SHAPOGFX3D_FIXED_POINT` | 0 | Vertex stage and primitive setup in fixed point, for cores without an FPU (see "Fixed-point vertex stage") |
 | `SHAPOGFX3D_DEPTH_BITS` | 32 | Depth resolution of the records: 32 (8.24) or 16 (1.15, 4 bytes less per record with depth; see "Memory management") |
@@ -181,6 +182,41 @@ the same aligned word and therefore of the same page and memory region: it canno
 fault whatever the buffer, and the address sanitizer is told not to instrument it.
 The pixels are the same either way; an image in RAM costs 5 instructions more per
 pixel on the lx106 (17 instead of 12 for a transformed copy).
+
+With `SHAPOGFX_PIE` (on by default on the ESP32-S3 and the ESP32-P4 under ESP-IDF,
+detected like the architecture macros) the row operations of an RGB565 or
+RGB565_SWAPPED target that the kernels of `src/common/pie.hpp` cover go eight pixels
+at a time through the chip's 128-bit SIMD unit (`ee.*` instructions on the Xtensa
+S3, `esp.*` on the RISC-V P4, from the same kernel sources behind a few macros).
+Every kernel computes exactly the pixels of the portable code it stands in for: the
+target row is read and written in aligned 16-byte blocks, the lanes of a partial
+block at either end of a span go through a small aligned buffer so that no byte
+outside the span is written, and a source (sprite, texels, Colors) is loaded
+unaligned, never from a 16-byte block that holds none of its bytes. The kernels:
+`fillSpanT()` (fill, blend and additive blend of one color: every opaque or
+translucent shape), `writeColorsT()` with alpha (`paintAlphaRow()` of the LVGL
+fonts, gradients, antialiased edges), the ARGB4444 sprite blend of
+`drawImage()` (untransformed through `blendRowT()`; scaled and transformed by
+gathering the stored pixels of a chunk of 64 and blending them in one go), the
+1-bit masks (`drawBitmap()`, glyphs: a fill through `maskPixelsT()`, a foreground
+and background fill through `maskPlain()`), and the 16-bit textured spans of
+the 3D renderer (`rasterSpanT()`: an RGB565 / RGB565_SWAPPED / ARGB4444 texture
+onto an RGB565 target, opaque or alpha-blended by the texel alpha, at perspective
+levels 0 and 1; the texels of a chunk of 64 are gathered as stored, and a smoothly
+shaded span takes its vertex color at the middle of each block of 8 pixels, which
+is `SHAPOGFX3D_GOURAUD_STEP` 8 in effect). Spans shorter than 8 pixels, the other
+formats and everything else keep the portable code. Measured on 320-pixel rows,
+cycles per pixel of the portable code and the kernel (ESP32-S3 / ESP32-P4):
+ARGB4444 sprite blend 57 / 15 and 56 / 15, one-color blend 24 / 6 and 23 / 7,
+Colors with alpha 55 / 15 and 49 / 15, mask fill 10 / 5 and 14 / 5, opaque RGB565
+texels 34 / 7 and 45 / 7, blended ARGB4444 texels 77 / 13 and 80 / 15. What a
+frame gains depends on how much of it is such rows: demo3d at 320x240 renders 5 to
+7% faster (the texel fetch and the per-span setup, which stay scalar, are most of
+its time), demorig is unchanged (its sprites are copies, which the kernels do not
+touch), and a frame of fills, text, ARGB4444 sprites or Colors with alpha gains in
+proportion. The S3's PIE registers are coprocessor 3 and the P4's a coprocessor of
+its own, saved and restored by ESP-IDF's FreeRTOS ports per task, so the kernels
+may run in any task on both cores, but not in an interrupt handler.
 
 ### Optional features of the 3D renderer
 

@@ -83,6 +83,21 @@ static void blendRowT(uint8_t *dl, int dx, const uint8_t *sl, int sx, int n,
   dst.init(dl, dx);
   if constexpr (S == PixelFormat::ARGB4444) {
     (void)opacity64;
+#if SHAPOGFX_PIE
+    if constexpr (arch::PIE_565<D>) {
+      if (n >= pie::LANES) {
+        constexpr bool SWAP = D == PixelFormat::RGB565_SWAPPED;
+        uint16_t *d = (uint16_t *)dl + dx;
+        const uint16_t *sp = (const uint16_t *)sl + sx;
+        if (key <= 0xFFFFu) {
+          pie::blendArgbRow<SWAP, true>(d, sp, n, alphaMul, key);
+        } else {
+          pie::blendArgbRow<SWAP, false>(d, sp, n, alphaMul, key);
+        }
+        return;
+      }
+    }
+#endif
     for (int i = 0; i < n; i++) {
       const uint32_t p = src.read();
       const uint32_t a = p == key ? 0u : argbAlpha1024(p, alphaMul);
@@ -191,6 +206,19 @@ struct OpCopy16 {
     p += n;
   }
 };
+
+#if SHAPOGFX_PIE
+// The stored 16-bit pixels into a buffer, for a row kernel of pie.hpp
+struct OpGather16 {
+  static constexpr PixelFormat SRC = PixelFormat::RGB565;  // any 16-bit one
+  uint16_t *p;
+  void put(uint32_t raw) { *p++ = (uint16_t)raw; }
+  void run(uint32_t raw, int n) {
+    fill16(p, n, (uint16_t)raw);
+    p += n;
+  }
+};
+#endif
 
 // Same format, GRAY1 or RGB444
 template <PixelFormat D>
@@ -585,6 +613,29 @@ __attribute__((noinline)) void blitRow(const ImageBlit &b, uint8_t *dl, int x,
       break;
     case BlitPath::BLEND_ARGB:
 #if SHAPOGFX_FORMAT_ARGB4444
+#if SHAPOGFX_PIE
+      // An RGB565 target: the sprite's pixels of a chunk are gathered as
+      // stored, then blended by the kernel
+      if (n >= pie::LANES && arch::pie565(b.dst, [&](auto swap) {
+            constexpr bool SWAP = decltype(swap)::value;
+            alignas(16) uint16_t tmp[IMAGE_CHUNK];
+            uint16_t *d = (uint16_t *)dl + x;
+            const bool keyed = b.key <= 0xFFFFu;
+            for (int i = 0; i < n; i += IMAGE_CHUNK) {
+              const int k = std::min(IMAGE_CHUNK, n - i);
+              OpGather16 op{tmp};
+              walk(op, k);
+              if (keyed) {
+                pie::blendArgbRow<SWAP, true>(d, tmp, k, b.alphaMul, b.key);
+              } else {
+                pie::blendArgbRow<SWAP, false>(d, tmp, k, b.alphaMul, b.key);
+              }
+              d += k;
+            }
+          })) {
+        break;
+      }
+#endif
       withFormat(b.dst, [&](auto tag) {
         OpBlendArgb<decltype(tag)::value> op;
         op.cur.init(dl, x);
@@ -2474,6 +2525,16 @@ void maskPixelsT(const Surface &target, const MaskSource &m, int sx, int sy,
     cur.init(target.linePtr(dst.y + j), dst.x);
     uint32_t bi = m.base + (uint32_t)(sy + j) * m.stride + (uint32_t)sx;
     if (p.op == PaintOp::FILL) {
+#if SHAPOGFX_PIE
+      if constexpr (arch::PIE_565<F>) {
+        if (dst.width >= pie::LANES) {
+          pie::maskRow<F == PixelFormat::RGB565_SWAPPED, false>(
+              (uint16_t *)target.linePtr(dst.y + j) + dst.x, dst.width, m.bits,
+              bi, p.native, 0);
+          continue;
+        }
+      }
+#endif
       for (int i = 0; i < dst.width; i++, bi++) {
         if (maskBit(m, bi)) cur.write(p.native);
         cur.next();
@@ -2508,6 +2569,22 @@ void maskPlain(const Raster &ras, const MaskSource &m, const Rect &src, int x,
   const Rect dst = Rect{x, y, src.width, src.height}.intersect(ras.clip);
   if (dst.isEmpty()) return;
   const int sx = src.x + dst.x - x, sy = src.y + dst.y - y;
+#if SHAPOGFX_PIE
+  // Two plain fills on an RGB565 target: the rows go to the kernel, which
+  // picks a color per pixel from the bits
+  if (fg && bg && fg->op == PaintOp::FILL && bg->op == PaintOp::FILL &&
+      dst.width >= pie::LANES &&
+      arch::pie565(ras.target.format, [&](auto swap) {
+        for (int j = 0; j < dst.height; j++) {
+          pie::maskRow<decltype(swap)::value, true>(
+              (uint16_t *)ras.target.linePtr(dst.y + j) + dst.x, dst.width,
+              m.bits, m.base + (uint32_t)(sy + j) * m.stride + (uint32_t)sx,
+              fg->native, bg->native);
+        }
+      })) {
+    return;
+  }
+#endif
   for (int j = 0; j < dst.height; j++) {
     const MaskSink sink = {&ras, fg, bg, dst.y + j};
     uint32_t bi = m.base + (uint32_t)(sy + j) * m.stride + (uint32_t)sx;

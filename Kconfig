@@ -36,6 +36,16 @@ menu "ShapoGFX"
 
     endmenu
 
+    config SHAPOGFX_PIE
+        bool "Row kernels on the PIE (ESP32-S3 / ESP32-P4 SIMD)"
+        depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4
+        default y
+        help
+            The rows of an RGB565 / RGB565_SWAPPED target (fills, blends,
+            sprites, masks, textured 3D spans) through the 128-bit SIMD
+            instructions of the chip; same pixels as the portable code.
+            Not for drawing from an interrupt handler.
+
     config SHAPOGFX_COORD_BITS
         int "Bits of a screen coordinate"
         range 1 15

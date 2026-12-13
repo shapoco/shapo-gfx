@@ -2,6 +2,7 @@
 // blend, color key), pixels, rectangles, lines and text. Ellipses, rounded
 // rectangles and polygons are in shapes.cpp, images and masks in images.cpp.
 
+#include "arch.hpp"
 #include "internal.hpp"
 
 namespace shapoco::gfx2d {
@@ -16,6 +17,24 @@ using namespace detail;
 // opaque shape, and a plain fill of the cursor.
 template <PixelFormat F>
 static void fillSpanT(uint8_t *line, int x, int n, const Paint &p) {
+#if SHAPOGFX_PIE
+  if constexpr (arch::PIE_565<F>) {
+    constexpr bool SWAP = F == PixelFormat::RGB565_SWAPPED;
+    uint16_t *d = (uint16_t *)line + x;
+    if (p.op == PaintOp::FILL) {
+      pie::fillRow(d, n, SWAP ? bswap16((uint16_t)p.native) : (uint16_t)p.native);
+      return;
+    } else if (n < pie::LANES) {
+      // (a short span: the portable loop below)
+    } else if (BLEND && p.op == PaintOp::ADD) {
+      pie::addConstRow<SWAP>(d, n, p.native);
+      return;
+    } else {
+      pie::blendConstRow<SWAP>(d, n, p.native, p.alpha64);
+      return;
+    }
+  }
+#endif
   typename FormatTraits<F>::Cursor cur;
   cur.init(line, x);
   if (p.op == PaintOp::FILL) {
@@ -48,6 +67,16 @@ static void readColorsT(const uint8_t *line, int x, int n, Color *out) {
 template <PixelFormat F>
 static void writeColorsT(uint8_t *line, int x, int n, const Color *src,
                          WriteMode mode, uint32_t opacity64) {
+#if SHAPOGFX_PIE
+  if constexpr (arch::PIE_565<F>) {
+    if (n >= pie::LANES && mode != WriteMode::COPY &&
+        mode != WriteMode::COPY_KEYED && (!BLEND || mode == WriteMode::ALPHA)) {
+      pie::blendColorsRow<F == PixelFormat::RGB565_SWAPPED>(
+          (uint16_t *)line + x, src, n, opacity64);
+      return;
+    }
+  }
+#endif
   typename FormatTraits<F>::Cursor cur;
   cur.init(line, x);
   for (int i = 0; i < n; i++) {

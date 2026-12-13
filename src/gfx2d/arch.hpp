@@ -17,6 +17,13 @@
 // default where the compiler reports hardware float; define it as 0 or 1 to
 // choose.
 //
+// SHAPOGFX_PIE (ESP32-S3 / ESP32-P4, see ../common/pie.hpp): the rows of
+// an RGB565 / RGB565_SWAPPED target go through the 128-bit SIMD kernels of
+// pie.hpp: fills, blends and additive blends of one color, Colors with alpha
+// (gradients, antialiased edges, LVGL glyphs), ARGB4444 sprites (plain,
+// scaled and transformed), and 1-bit masks (text, drawBitmap()). Same
+// pixels as the portable code.
+//
 // SHAPOGFX_ARCH_WORD_LOADS (ESP8266, see arch_detect.hpp): loadBit() and
 // loadPixel16() read the aligned 32-bit word that holds the pixel and
 // extract it, instead of loading 8 or 16 bits. This needs a little-endian
@@ -28,8 +35,11 @@
 #include <cmath>
 #include <cstdint>
 
+#include <type_traits>
+
 #include "../common/arch_detect.hpp"
 #include "../common/intmath.hpp"
+#include "../common/pie.hpp"
 #include "shapoco/gfx2d/surface.hpp"
 
 #ifndef SHAPOGFX2D_FPU_SQRT
@@ -52,6 +62,32 @@ static inline uint32_t isqrt32(uint32_t m) {
 #else
   return gfx::intmath::isqrt32(m);
 #endif
+}
+
+// With the PIE: a 16-bit RGB565 target format (either byte order) that is
+// compiled in. PIE_565 is true for one; pie565() calls f(std::bool_constant
+// SWAP) for one at run time and returns whether it did.
+template <PixelFormat F>
+constexpr bool PIE_565 =
+    SHAPOGFX_PIE && (F == PixelFormat::RGB565_SWAPPED || F == PixelFormat::RGB565);
+template <typename Fn>
+static inline bool pie565(PixelFormat fmt, Fn &&f) {
+#if SHAPOGFX_PIE
+#if SHAPOGFX_FORMAT_RGB565_SWAPPED
+  if (fmt == PixelFormat::RGB565_SWAPPED) {
+    f(std::true_type{});
+    return true;
+  }
+#endif
+#if SHAPOGFX_FORMAT_RGB565
+  if (fmt == PixelFormat::RGB565) {
+    f(std::false_type{});
+    return true;
+  }
+#endif
+#endif
+  (void)fmt, (void)f;
+  return false;
 }
 
 }  // namespace shapoco::gfx2d::arch
