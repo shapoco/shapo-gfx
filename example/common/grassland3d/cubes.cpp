@@ -1,6 +1,6 @@
 #include "cubes.hpp"
 
-#include "envmap.hpp"
+#include <initializer_list>
 
 namespace grassland3d {
 
@@ -15,12 +15,36 @@ constexpr float TURN_TIME = 2.2f;    // duration of one
 }  // namespace
 
 bool Cubes::init(Pool &pool, const g3::Texture *env) {
-  verts_ = pool.array<g3::Vertex>((size_t)FACES_MAX * FACE_VERTS);
-  idx_ = pool.array<uint16_t>((size_t)FACES_MAX * FACE_IDX);
-  if (!verts_ || !idx_) return false;
+  const float h = CUBE_SIZE * 0.5f;
+  for (Grid &g : grids_) {
+    const int divs = g.divs, stride = divs + 1;
+    g.verts = pool.array<g3::Vertex>((size_t)6 * stride * stride);
+    g.idx = pool.array<uint16_t>((size_t)divs * divs * 6);
+    if (!g.verts || !g.idx) return false;
+    g3::Vertex *vt = g.verts;
+    for (int face = 0; face < 6; face++) {
+      const vec3f n = FACE_FWD[face], u = FACE_RIGHT[face], v = FACE_UP[face];
+      for (int j = 0; j <= divs; j++) {
+        for (int k = 0; k <= divs; k++) {
+          const float s = (2.0f * k / divs - 1.0f) * h, t = (2.0f * j / divs - 1.0f) * h;
+          *vt++ = {n * h + u * s + v * t, n, {0, 0}, g3::VERTEX_WHITE};
+        }
+      }
+    }
+    // Front faces are counter-clockwise seen from outside: with right x up
+    // = forward, (k, j) then (k, j + 1) then (k + 1, j) turns that way
+    uint16_t *ix = g.idx;
+    for (int j = 0; j < divs; j++) {
+      for (int k = 0; k < divs; k++) {
+        const uint16_t a = (uint16_t)(j * stride + k), b = (uint16_t)(a + 1);
+        const uint16_t c = (uint16_t)(a + stride), d = (uint16_t)(c + 1);
+        for (uint16_t i : {a, c, b, b, c, d}) *ix++ = i;
+      }
+    }
+  }
   // A blue-tinted mirror
   mat_ = {{0.5f, 0.7f, 1.0f, 1}, {1, 1, 1, 1}, env, g3::BlendMode::NONE, 0, 0, 0,
-          g3::MaterialFlags::TEXTURE};
+          g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
   for (int i = 0; i < 8; i++) turned_[i] = mat4f::identity();
   return true;
 }
@@ -95,61 +119,23 @@ void Cubes::build(g3::Graphics3D &r, const Frame &f) {
   r.disableEnvironmentLight();
   r.setMaterial(mat_);
   const float h = CUBE_SIZE * 0.5f;
-  int nf = 0;
   for (int i = 0; i < 8; i++) {
     const mat4f m = cubeMatrix(i);
     const vec3f c = m.transformPoint({0, 0, 0});
     // The nearer the cube, the finer its faces
     const float dist = g3::length(c - f.cam.eye);
-    const int divs = dist < 130.0f ? DIVS_MAX : dist < 200.0f ? 4 : dist < 320.0f ? 3 : dist < 520.0f ? 2 : 1;
+    const Grid &g = grids_[dist < 130.0f ? 4 : dist < 200.0f ? 3 : dist < 320.0f ? 2 : dist < 520.0f ? 1 : 0];
+    const int faceVerts = (g.divs + 1) * (g.divs + 1);
     r.pushState();
     r.transform(m);
-    const int first = nf;
-    for (int face = 0; face < 6 && nf < FACES_MAX; face++) {
+    for (int face = 0; face < 6; face++) {
       // Only the faces towards the camera
-      const vec3f n = FACE_FWD[face];
-      const vec3f nw = m.transformDir(n);
-      const vec3f fc = c + nw * h;
-      if (g3::dot(nw, fc - f.cam.eye) >= 0) continue;
-      const vec3f u = FACE_RIGHT[face], v = FACE_UP[face];
-      // The reflection of each vertex, in the world, picks its texel of the
-      // environment map (the face's normal in the world is nw, unit as the
-      // cube's matrix is a rotation)
-      const vec3f uw = m.transformDir(u), vw = m.transformDir(v);
-      g3::Vertex *vt = verts_ + (size_t)nf * FACE_VERTS;
-      uint16_t *ix = idx_ + (size_t)nf * FACE_IDX;
-      const int stride = divs + 1;
-      for (int j = 0; j <= divs; j++) {
-        for (int k = 0; k <= divs; k++) {
-          const float s = (2.0f * k / divs - 1.0f) * h, t = (2.0f * j / divs - 1.0f) * h;
-          const vec3f pw = fc + uw * s + vw * t;
-          const vec3f in = g3::normalize(pw - f.cam.eye);
-          const vec3f refl = in - nw * (2.0f * g3::dot(nw, in));
-          vt[j * stride + k] = {n * h + u * s + v * t, n, EnvMap::uvOf(refl), g3::VERTEX_WHITE};
-        }
-      }
-      // Front faces are counter-clockwise seen from outside: with right x up
-      // = forward, (k, j) then (k, j + 1) then (k + 1, j) turns that way
-      const uint16_t base = (uint16_t)(nf * FACE_VERTS);
-      int q = 0;
-      for (int j = 0; j < divs; j++) {
-        for (int k = 0; k < divs; k++) {
-          const uint16_t a = (uint16_t)(base + j * stride + k), b = (uint16_t)(a + 1);
-          const uint16_t cc = (uint16_t)(a + stride), d = (uint16_t)(cc + 1);
-          ix[q++] = a; ix[q++] = cc; ix[q++] = b;
-          ix[q++] = b; ix[q++] = cc; ix[q++] = d;
-        }
-      }
-      nf++;
-    }
-    if (nf > first) {
-      // One primitive per face added (the indices are absolute within verts_)
-      const g3::VertexBuffer vb = {(uint16_t)(nf * FACE_VERTS), verts_};
-      for (int fi = first; fi < nf; fi++) {
-        const g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(divs * divs * 6), &vb,
-                                    idx_ + (size_t)fi * FACE_IDX, nullptr};
-        r.putPrimitive(prim);
-      }
+      const vec3f nw = m.transformDir(FACE_FWD[face]);
+      if (g3::dot(nw, c + nw * h - f.cam.eye) >= 0) continue;
+      const g3::VertexBuffer vb = {(uint16_t)faceVerts, g.verts + face * faceVerts};
+      const g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(g.divs * g.divs * 6), &vb,
+                                  g.idx, nullptr};
+      r.putPrimitive(prim);
     }
     r.popState();
   }

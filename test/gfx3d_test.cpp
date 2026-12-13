@@ -984,8 +984,134 @@ static void testLargeTriangleBuffer() {
   CHECK(g2::colorG(right) > 180 && g2::colorR(right) < 60);
 }
 
+// The projection of the environment maps and its inverse
+static void testEnvMapProjection() {
+  auto near = [](const g3::vec3f &a, const g3::vec3f &b) {
+    return g3::length(a - b) < 1e-3f;
+  };
+  CHECK(near(g3::envMapDir(0.5f, 0.5f), {0, -1, 0}));
+  CHECK(near(g3::envMapDir(0.0f, 0.0f), {0, 1, 0}));
+  const g3::vec2f right = g3::envMapUV({1, 0, 0}), up = g3::envMapUV({0, 1, 0});
+  CHECK(std::fabs(right.x - 0.85355f) < 1e-4f &&
+        std::fabs(right.y - 0.5f) < 1e-4f);
+  CHECK(std::fabs(std::hypot(up.x - 0.5f, up.y - 0.5f) - 0.5f) < 1e-4f);
+  bool ok = true;
+  for (int i = 0; i < 200; i++) {
+    const float el = -1.5f + 3.0f * (i % 20) / 19.0f, az = i * 0.7f;
+    const g3::vec3f d = {std::cos(el) * std::cos(az), std::sin(el),
+                         std::cos(el) * std::sin(az)};
+    const g3::vec2f uv = g3::envMapUV(d);
+    ok &= near(g3::envMapDir(uv.x, uv.y), d);
+  }
+  CHECK(ok);
+}
+
+#if SHAPOGFX3D_TEXTURE
+// ENV_MAP reflects the world: what a mirror shows depends on where the world's
+// axes are, the far side of the world is not mistaken for the near one, and
+// no triangle near the zenith cuts through the ground
+static void testEnvironmentMap() {
+  constexpr int N = 64;
+  static uint16_t map[N * N];
+  // Red: north (-Z), green: south, blue: east / west; black under the horizon
+  for (int y = 0; y < N; y++) {
+    for (int x = 0; x < N; x++) {
+      const g3::vec3f d = g3::envMapDir((x + 0.5f) / N, (y + 0.5f) / N);
+      const bool ns = std::fabs(d.z) > std::fabs(d.x);
+      map[y * N + x] =
+          d.y < -0.1f ? 0
+                      : g2::packRgb565Swapped(ns && d.z < 0, ns && d.z > 0, !ns);
+    }
+  }
+  const g3::Texture tex = {g3::PixelFormat::RGB565_SWAPPED, N, N, N * 2, map};
+  const g3::Material mat = {
+      {1, 1, 1, 1}, {1, 1, 1, 1}, &tex, g3::BlendMode::NONE, 0, 0, 0,
+      g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setPerspectiveProjection(0.6f, (float)W / H, 0.1f, 50);
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  auto render = [&]() {
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s.surface());
+    r.endRender();
+  };
+  auto isColor = [&](int x, int y, int cr, int cg, int cb) {
+    const g2::Color c = pixelAt(s.surface(), x, y);
+    return (g2::colorR(c) > 128) == (cr != 0) &&
+           (g2::colorG(c) > 128) == (cg != 0) &&
+           (g2::colorB(c) > 128) == (cb != 0);
+  };
+  // A wall across the view mirrors what is behind the camera, whichever way
+  // the camera looks; lookAt() sets the axes by itself
+  const float dirs[4][2] = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+  for (const auto &d : dirs) {
+    r.beginScene();
+    r.lookAt({-d[0] * 3, 0.1f, -d[1] * 3}, {0, 0.1f, 0});
+    r.setMaterial(mat);
+    r.putCube({0, 0, 0}, {2, 2, 2});
+    render();
+    CHECK(isColor(W / 2, H / 2, d[1] > 0, d[1] < 0, d[1] == 0));
+  }
+  // The same through the matrix functions and setEnvironmentMapAxes()
+  r.beginScene();
+  r.translate(0, -0.1f, -3);
+  r.rotate(1.5707963f, 0, 1, 0);  // looking along +X
+  r.setEnvironmentMapAxes();
+  r.setMaterial(mat);
+  r.pushState();
+  r.rotate(3.14159265f, 1, 0, 0);  // the object's own pose changes nothing
+  r.putCube({0, 0, 0}, {2, 2, 2});
+  r.popState();
+  render();
+  CHECK(isColor(W / 2, H / 2, 0, 0, 1));
+  // A mirror at 45 degrees shows what lies beyond the far side of the view:
+  // looking north at a slope that faces up and south reflects the sky, one
+  // turned just past it the north, not the south behind the camera
+  static const g3::Vertex slope[4] = {
+      {{-1, -1, 0}, {0, 0.94f, 0.342f}, {0, 0}, g3::VERTEX_WHITE},
+      {{1, -1, 0}, {0, 0.94f, 0.342f}, {0, 0}, g3::VERTEX_WHITE},
+      {{1, 1, -1}, {0, 0.94f, 0.342f}, {0, 0}, g3::VERTEX_WHITE},
+      {{-1, 1, -1}, {0, 0.94f, 0.342f}, {0, 0}, g3::VERTEX_WHITE}};
+  static const uint16_t fan[4] = {0, 1, 2, 3};
+  const g3::VertexBuffer vb = {4, slope};
+  const g3::Primitive prim = {
+      g3::PrimitiveType::TRIANGLE_FAN, 0, 4, &vb, fan, nullptr};
+  r.beginScene();
+  r.lookAt({0, 0, 3}, {0, 0, 0});
+  r.setMaterial(mat);
+  r.putPrimitive(prim);
+  render();
+  CHECK(isColor(W / 2, H / 2, 1, 0, 0));
+
+  // A coarse sphere from above reflects nothing but sky around its top, even
+  // in the triangles on the zenith
+  bool sky = true;
+  for (int k = 0; k < 24; k++) {
+    const float a = k * 0.27f;
+    r.beginScene();
+    r.lookAt({3 * std::sin(a), 2.5f, 3 * std::cos(a)}, {0, 1, 0});
+    r.setMaterial(mat);
+    r.putSphereUV({0, 0, 0}, 1, 12, 8);
+    render();
+    for (int y = H / 2; y < H / 2 + 12; y++) {
+      for (int x = W / 2 - 10; x <= W / 2 + 10; x++) {
+        const g2::Color c = pixelAt(s.surface(), x, y);
+        sky &= g2::colorR(c) > 128 || g2::colorG(c) > 128 || g2::colorB(c) > 128;
+      }
+    }
+  }
+  CHECK(sky);
+}
+#endif
+
 void testGfx3D() {
   genTextures();
+  testEnvMapProjection();
+#if SHAPOGFX3D_TEXTURE
+  testEnvironmentMap();
+#endif
   testLargeTriangleBuffer();
 #if SHAPOGFX3D_LINES && SHAPOGFX3D_POINTS
   testPointsAndLines();

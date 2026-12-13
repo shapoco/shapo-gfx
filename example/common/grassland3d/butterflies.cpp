@@ -148,7 +148,7 @@ void Butterflies::build(g3::Graphics3D &r, const Frame &f, int slot) {
     if (x < 0 || y < 0 || x >= f.width || y >= f.height) continue;
     const float a = clampf(s.life / 0.8f, 0, 1);
     const float twinkle = 0.6f + 0.4f * std::sin(f.t * 23.0f + k);
-    const colorf c = lerpc({1.0f, 0.85f, 0.4f, 1}, {1, 1, 1, 1}, a);
+    const colorf c = lerp({1.0f, 0.85f, 0.4f, 1}, {1, 1, 1, 1}, a);
     const float m = a * twinkle * 255.0f;
     dots[n++] = {(int16_t)x, (int16_t)y, (uint8_t)(c.r * m), (uint8_t)(c.g * m), (uint8_t)(c.b * m)};
   }

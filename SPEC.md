@@ -37,7 +37,7 @@ test/                    self-checking tests
 ```
 
 Users include `shapoco/gfx2d/gfx2d.hpp` and/or `shapoco/gfx3d/gfx3d.hpp` (and the
-optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`
+optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`, `noise.hpp`
 and `rig.hpp`) and compile
 `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.
@@ -970,7 +970,8 @@ Reserved Font Name), and commercial fonts often forbid conversion.
 `vec2f`, `colorf` (float RGBA used by the 3D API), `vec2i`, `Rect` (with `right()`,
 `bottom()`, `contains`, `normalized`, `intersect`, `offset`), `RectF` (its float
 counterpart, constructible from a `Rect`: `right()`, `bottom()`, `isEmpty`, `normalized`,
-`offset`), `clamp01`, `clampInt`, `lerp`, and `affine2f`:
+`offset`), `clamp01`, `clampf(v, lo, hi)` (NaN becomes `lo`), `clampInt(lo, hi, v)`,
+`lerp`, `smoothstep(e0, e1, x)`, and `affine2f`:
 
 ```c++
 struct affine2f {            // x' = a x + c y + tx, y' = b x + d y + ty
@@ -993,6 +994,15 @@ are radians and turn clockwise on screen. The member functions work like a canva
 context: `translation(x, y).rotate(a).scale(s).translate(-w / 2, -h / 2)` centers an
 image on `(x, y)`, which is what `placement(x, y, a, s, s, w / 2, h / 2)` builds
 directly.
+
+### Hashes and noise (`noise.hpp`, optional)
+
+Header-only helpers for procedural textures, terrain and particles, with the same
+result on every target and run: `hash32(x)` and `hash32(x, y, seed)` (32 mixed bits),
+`hash01(...)` of the same arguments (a float, `0 <= v < 1`), `valueNoise(x, y, seed =
+0)` (0..1), `fbm(x, y, octaves, seed = 0)` (its fractal sum, -1..1) and `Rng` (a
+xorshift32 generator: `next()`, `uniform()`, `range(lo, hi)`, `below(n)`). No other
+header includes it.
 
 ### Vector graphics (`vg.hpp`)
 
@@ -1414,11 +1424,16 @@ are counter-clockwise in screen space. All angles are in radians.
 
 ### `math3d.hpp`
 
-- Re-exports `vec2f`, `colorf`, `clamp01` and `lerp` from `gfx2d`
-- `vec3f` with `+`, `-`, unary `-`, `*` (scalar), `dot`, `cross`, `length`, `normalize`, `lerp`
+- Re-exports `vec2f`, `colorf`, `clamp01`, `clampf`, `lerp` and `smoothstep` from `gfx2d`
+- `vec3f` with `+`, `-`, unary `-`, `*` (scalar), `dot`, `cross`, `length`, `normalize`, `lerp`,
+  `reflect(in, n)` (a direction of travel after a mirror of unit normal `n`)
 - `mat4f`: 4x4 column-major matrix with `identity`, `translation`, `rotation(angle, axis)`,
   `scaling`, `perspective(fovY, aspect, zNear, zFar)`, `orthographic(l, r, b, t, zNear, zFar)`,
   `operator*`, `transformPoint`, `transformPoint4` (also returns w), `transformDir`
+- `projectToScreen(viewProj, p, w, h, out)`: the pixel position of a 3D point, for
+  placing 2D things on a scene; false behind the camera
+- `envMapUV(d)` and its inverse `envMapDir(u, v)`: the projection of the environment
+  maps (see Environment mapping)
 
 ### Data structures
 
@@ -1446,7 +1461,7 @@ struct VertexBuffer {
 
 namespace MaterialFlags {
 constexpr uint32_t TEXTURE = 1u << 0;       // enable texture mapping
-constexpr uint32_t ENV_MAP = 1u << 1;       // use the texture as an environment map
+constexpr uint32_t ENV_MAP = 1u << 1;       // use the texture as a world-space environment map
 constexpr uint32_t DOUBLE_SIDED = 1u << 2;  // disable back-face culling
 constexpr uint32_t VERTEX_COLOR = 1u << 3;  // multiply the lit color by Vertex::color
 }
@@ -1582,6 +1597,7 @@ class Graphics3D {
   void enableParallelLight(const vec3f &dir, const colorf &col);  // dir transformed by the current matrix
   void disableParallelLight();
   void enableEnvironmentLight(const colorf &col); void disableEnvironmentLight();
+  void setEnvironmentMapAxes();   // the current matrix's axes are the world's, for ENV_MAP
 
   void setClearColor(const colorf &);   // background for uncovered pixels (enables clearing)
   void disableClear();                  // uncovered pixels keep the target content
@@ -1766,14 +1782,47 @@ to view space and normalized per vertex.
 
 ### Environment mapping
 
-With `ENV_MAP` the texture coordinates come from the reflection of the view vector
-at the vertex: `I` is the unit vector from the eye to the view-space vertex position,
-`n` the unit view-space normal, `R = I - 2 (n . I) n`, and `u = 0.5 + 0.5 R.x`,
-`v = 0.5 - 0.5 R.y`. The reflection depends on the vertex position, so a flat face
-whose vertices share a normal still gets a gradient across it under perspective; a
-vertex seen head-on (`n = (0, 0, 1)` at the screen center) maps to the center of the
-texture. The texture is a sphere map in the plain sense: the environment seen in the
-mirror ball, sky at the top and ground at the bottom, with no radial correction.
+A material with `TEXTURE | ENV_MAP` is a mirror of its surroundings: the texture holds
+the environment in every direction of the world, and the texture coordinates come from
+the reflection of the view vector at the vertex (`Vertex::uv` is ignored). `I` is the
+unit vector from the eye to the view-space vertex position, `n` the unit view-space
+normal, `R = I - 2 (n . I) n`, then turned into the world's axes. The reflection
+depends on the vertex position, so a flat face whose vertices share a normal still
+gets a gradient across it under perspective.
+
+**The map.** With `R` in the world (+Y up),
+
+```
+(u, v) = 0.5 + (R.x, R.z) / (2 sqrt(R.x^2 + R.z^2 + (1 - R.y)^2))
+```
+
+which is a sphere map with its axis pointing down: straight down is the center of the
+texture, the horizon the circle of radius 0.354 around it (+X right, +Z down), straight
+up the rim of the inscribed disc; the corners should hold the color of the zenith.
+One square texture holds all directions without a seam, with the detail in the middle
+where the ground is and the one singular direction in the sky. Every texel of the disc
+covers the same solid angle, `16 / N^2` steradians of an `N x N` map. `envMapUV()`
+and `envMapDir()` (`math3d.hpp`) convert between directions and coordinates; a map is
+filled by evaluating the environment at `envMapDir((i + 0.5) / N, (j + 0.5) / N)`. The
+environment is infinitely far away: the map does not depend on where the surface is.
+
+**The world's axes.** The current matrix is the camera times the object's pose, so the
+renderer has to be told which part is the camera: `setEnvironmentMapAxes()` takes the
+axes of the current matrix for the world's, and is called where a light in world
+space would be set. `lookAt()` calls it by itself while the stack is empty. The axes
+stay set until the next call, over `beginScene()` too; until the first call they are
+those of the view, so the reflections turn with the camera.
+
+**Accuracy.** The coordinates are interpolated linearly across each triangle (with the
+perspective correction of any texture), while the true course of the reflections in the
+map is curved; a large flat mirror close to the camera needs subdividing. At the
+zenith, the rim, the interpolation would cut straight through the disc, horizon and
+ground included. An edge whose middle would come out too low that way (by 0.05 of the
+range of `(1 + R.y) / 2`) is recognized when the triangle is added, and the triangle
+keeps the height of each vertex's reflection but takes the azimuth of the lowest for
+all three: the sky's gradient stays right and continuous with the neighboring triangles,
+clouds right at the zenith are smeared within that triangle. This costs some ten
+multiplications per environment-mapped triangle and no memory.
 
 ### Textures
 
@@ -2496,20 +2545,13 @@ served as a static site.
   purple), so nothing hides them. The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
   rolls a quarter turn: at startup the world around them is traced from the block's
-  center into a 256 x 256 world-space environment map (`envmap.cpp`: a sphere map
-  whose axis points down, straight down at the center, the horizon a ring, the
-  zenith the rim, so it has no seam and stretches only the plain sky; above the
+  center into a 256 x 256 environment map for the renderer's `ENV_MAP` (`envmap.cpp`: above the
   horizon each texel is the sky's gradient, the glow and the disc of the sun and the
   clouds, below it the terrain marched along the ray, shaded by its slope, the
   flowers and the cloud shadows and hazed by the distance, the lakes where the ray
   meets the water first, and the trees' crowns and the rocks as ellipsoids blended
   in by the share of the texel's cone they cover, so that even those smaller than a
-  texel leave their color). The cubes compute the map's coordinates of each
-  vertex's reflection vector themselves, in the world, and sample the map as a plain
-  texture: the map covers every direction, where the renderer's `ENV_MAP` (the
-  reflection's x and y in view space) folds the hemisphere away from the camera onto
-  the one towards it, which showed the ground around the sun's image in a face seen
-  from below. The renderer interpolates the map's coordinates
+  texel leave their color). The renderer interpolates the map's coordinates
   linearly between vertices, which a face filling the screen cannot hide (the horizon
   is a curve in the map, so a straight run of coordinates across a face can pass from
   sky through ground to sky): the faces turned towards the camera are put as grids of

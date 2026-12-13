@@ -3,12 +3,9 @@
 
 // The object in the sky: eight mirror cubes, each 88 m across, in a 2 x 2 x 2
 // block 200 m up that turns slowly while one cube at a time rolls a quarter
-// turn. They reflect the world-space environment map (envmap.hpp): each
-// vertex of a face gets the map's coordinates of its reflection vector, R = I
-// - 2 (n . I) n for the view vector I, computed here, so the renderer
-// samples the map as a plain texture and the reflections stay put while the
-// camera turns. The faces that reflect the sun into the camera are reported
-// for the lens flare.
+// turn. They mirror the environment map (envmap.hpp) as a material with the
+// renderer's ENV_MAP. The faces that reflect the sun into the camera are
+// reported for the lens flare.
 
 #include "common.hpp"
 #include "world.hpp"
@@ -22,9 +19,6 @@ class Cubes {
   // environment map's coordinates are interpolated linearly between the
   // vertices, which a face that fills the screen cannot hide
   static constexpr int DIVS_MAX = 6;
-  static constexpr int FACE_VERTS = (DIVS_MAX + 1) * (DIVS_MAX + 1);
-  static constexpr int FACE_IDX = DIVS_MAX * DIVS_MAX * 6;
-  static constexpr int FACES_MAX = 8 * 3;  // at most three faces of a cube show
 
   struct Flare {
     float sx, sy;      // screen position
@@ -46,8 +40,16 @@ class Cubes {
  private:
   mat4f cubeMatrix(int i) const;
 
-  g3::Vertex *verts_ = nullptr;  // FACES_MAX x FACE_VERTS, the faces of a frame
-  uint16_t *idx_ = nullptr;      // FACES_MAX x FACE_IDX
+  // The six faces of a cube as grids of divs x divs quads, for each divs the
+  // distance selects (the indices are those of any face)
+  struct Grid {
+    int divs;
+    g3::Vertex *verts;  // 6 x (divs + 1)^2
+    uint16_t *idx;      // divs^2 x 6
+  };
+  static constexpr int GRIDS = 5;
+  Grid grids_[GRIDS] = {{1, nullptr, nullptr}, {2, nullptr, nullptr}, {3, nullptr, nullptr},
+                        {4, nullptr, nullptr}, {DIVS_MAX, nullptr, nullptr}};
   g3::Material mat_ = {};
   float t_ = 0;
   // Group rotation and the quarter turn in progress

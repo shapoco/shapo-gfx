@@ -2,14 +2,8 @@
 #define GRASSLAND3D_ENVMAP_HPP
 
 // The environment the cubes reflect: the world seen from the block's
-// center, traced once at start-up into one world-space map (a sphere map
-// whose axis points down: the direction R maps to the disc point
-// (R.x, R.z) / (2 sqrt(R.x^2 + R.z^2 + (1 - R.y)^2)) + 1/2, so straight down
-// is the center, the horizon the ring at radius 0.354 and the zenith the
-// rim; it has no seam, and the only direction it stretches is the zenith,
-// which is plain sky). The cubes compute the map's coordinates of each
-// vertex's reflection themselves, so the map covers every direction and
-// never has to be re-projected for the camera.
+// center, traced once at start-up into one map of every direction of the
+// world, in the projection of the renderer's ENV_MAP (g3::envMapDir).
 //
 // Each texel is one ray from the block's center: above the horizon the sky
 // (its gradient, the glow around the sun and the sun itself, the clouds),
@@ -33,11 +27,6 @@ class EnvMap {
   // Trace the map for the world seen from `eye` with the lighting, the haze
   // and the clouds of f (and the cloud shadows at its wind phase)
   void render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye);
-  // The map's coordinates (0..1) of a unit direction
-  static vec2f uvOf(const vec3f &d);
-  // The unit direction of the map's coordinates (the inverse of uvOf;
-  // beyond the rim the zenith)
-  static vec3f dirOf(float u, float v);
   const g3::Texture &texture() const { return texture_; }
   const uint16_t *texels() const { return tex_; }
 

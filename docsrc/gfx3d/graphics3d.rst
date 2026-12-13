@@ -62,7 +62,7 @@ Material
 
    namespace MaterialFlags {
    constexpr uint32_t TEXTURE = 1u << 0;       // テクスチャを使う
-   constexpr uint32_t ENV_MAP = 1u << 1;       // テクスチャを環境マップとして使う
+   constexpr uint32_t ENV_MAP = 1u << 1;       // テクスチャをワールド全方向の環境マップとして使う
    constexpr uint32_t DOUBLE_SIDED = 1u << 2;  // 両面描画 (バックフェイスカリング無効)
    constexpr uint32_t VERTEX_COLOR = 1u << 3;  // Vertex::color を乗算する
    }
@@ -182,7 +182,7 @@ Stats
    "``void rotate(float angle, const vec3f &axis)`` / ``rotate(angle, x, y, z)``", "回転 (ラジアン、軸は正規化不要)"
    "``void scale(const vec3f &)`` / ``scale(x, y, z)``", "スケール"
    "``void transform(const mat4f &)``", "任意の行列を右から乗じる"
-   "``void lookAt(const vec3f &eye, const vec3f &target, const vec3f &up = {0, 1, 0})``", "視点行列を右から乗じる (gluLookAt 相当)"
+   "``void lookAt(const vec3f &eye, const vec3f &target, const vec3f &up = {0, 1, 0})``", "視点行列を右から乗じる (gluLookAt 相当)。スタックが空なら ``setEnvironmentMapAxes()`` も行う"
    "``bool pushState()``", "現在の行列とマテリアルをスタックに保存する。満杯なら false を返して何もしない"
    "``void popState()``", "復元する"
    "``void setMaterial(const Material &)``", "現在のマテリアルを設定する (ポインタを保持するので endRender() まで有効なオブジェクトを渡す)"
@@ -197,6 +197,7 @@ Stats
    :header: "メンバー", "説明"
 
    "``void enableParallelLight(const vec3f &dir, const colorf &col)``", "平行光源。``dir`` は呼び出し時の行列で変換される"
+   "``void setEnvironmentMapAxes()``", "現在の行列の座標軸を環境マップ (``ENV_MAP``) のワールドの軸とする。カメラを設定した直後に呼ぶ"
    "``void disableParallelLight()``", ""
    "``void enableEnvironmentLight(const colorf &col)`` / ``disableEnvironmentLight()``", "環境光"
    "``void setClearColor(const colorf &)``", "背景色を設定し、背景の塗りを有効にする"

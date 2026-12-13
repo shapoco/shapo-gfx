@@ -13,7 +13,8 @@
    "``vec2i { int x, y; }``", "整数座標。``+``, ``-``, ``*`` (整数)、``==``, ``!=``"
    "``colorf { float r, g, b, a; }``", "float 色 (3D API のマテリアルとライトで使用)。``+``, ``*`` (色・スカラ)、``lerp()``"
    "``Rect { int x, y, width, height; }``", "半開区間の矩形。``right()``, ``bottom()``, ``isEmpty()``, ``contains(x, y)``, ``normalized()``, ``intersect(r)``, ``offset(dx, dy)``"
-   "``clamp01(float)``, ``clampInt(lo, hi, v)``", "クランプ"
+   "``clamp01(float)``, ``clampf(v, lo, hi)``, ``clampInt(lo, hi, v)``", "クランプ。``clampf`` は NaN を ``lo`` にする"
+   "``lerp(a, b, t)``, ``smoothstep(e0, e1, x)``", "float の線形補間と、e0 で 0、e1 で 1 になる S 字の補間"
    "``RectF { float x, y, width, height; }``", "``Rect`` の float 版 (連続座標)。``Rect`` から暗黙変換できる。``right()``, ``bottom()``, ``isEmpty()``, ``normalized()``, ``offset(dx, dy)``"
    "``affine2f { float a, b, c, d, tx, ty; }``", "2D アフィン変換。下記"
 
@@ -62,10 +63,26 @@ affine2f
    // 同じもの
    g2::affine2f m2 = g2::affine2f::placement(x, y, angle, 2, 2, w * 0.5f, h * 0.5f);
 
+ハッシュとノイズ (``noise.hpp``)
+================================================================================
+
+ヘッダ: ``shapoco/gfx2d/noise.hpp`` (任意。ほかのヘッダからは include されません)
+
+手続き的なテクスチャや地形、パーティクルのための関数です (``shapoco::gfx2d``)。どの環境でも毎回同じ値を返します。
+
+.. csv-table::
+   :header: "関数", "説明"
+
+   "``hash32(x)``, ``hash32(x, y, seed)``", "よく混ざった 32 bit 値"
+   "``hash01(x)``, ``hash01(x, y, seed)``", "同じものを 0 以上 1 未満の float で"
+   "``valueNoise(x, y, seed = 0)``", "バリューノイズ (0..1)"
+   "``fbm(x, y, octaves, seed = 0)``", "バリューノイズのフラクタル和 (-1..1)"
+   "``Rng``", "小さな乱数生成器 (xorshift32)。``next()``, ``uniform()``, ``range(lo, hi)``, ``below(n)``"
+
 3D 型 (``shapoco::gfx3d``)
 ================================================================================
 
-``vec2f``, ``colorf``, ``clamp01``, ``lerp`` は ``gfx2d`` のものが再公開されています。
+``vec2f``, ``colorf``, ``clamp01``, ``clampf``, ``lerp``, ``smoothstep`` は ``gfx2d`` のものが再公開されています。
 
 vec3f
 --------------------------------------------------------------------------------
@@ -74,7 +91,8 @@ vec3f
 
    struct vec3f { float x, y, z; };
 
-``+``, ``-``, 単項 ``-``, ``*`` (スカラ), ``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``
+``+``, ``-``, 単項 ``-``, ``*`` (スカラ), ``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``,
+``reflect(in, n)`` (進行方向 ``in`` を単位法線 ``n`` の鏡で反射した向き)
 
 mat4f
 --------------------------------------------------------------------------------
@@ -105,4 +123,14 @@ mat4f
    "``transformPoint4(v, wOut)``", "点の変換。w も返す"
    "``transformDir(v)``", "方向ベクトルの変換 (平行移動を無視)"
 
-集成体なので ``{{1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  tx, ty, tz, 1}}`` のように列優先で直接初期化できます。
+投影と環境マップ
+--------------------------------------------------------------------------------
+
+.. csv-table::
+   :header: "関数", "説明"
+
+   "``bool projectToScreen(viewProj, p, w, h, out)``", "点 ``p`` の画面上の位置 (ピクセル)。3D の上に 2D のラベルなどを置くときに使う。カメラの後ろなら false"
+   "``vec2f envMapUV(d)``", "単位方向ベクトルに対応する環境マップのテクスチャ座標"
+   "``vec3f envMapDir(u, v)``", "その逆。マップを作るときに各テクセルの方向を得る"
+
+``mat4f`` は集成体なので ``{{1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  tx, ty, tz, 1}}`` のように列優先で直接初期化できます。

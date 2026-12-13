@@ -88,7 +88,11 @@ struct VertexBuffer {
 
 namespace MaterialFlags {
 constexpr uint32_t TEXTURE = 1u << 0;  // enable texture mapping
-constexpr uint32_t ENV_MAP = 1u << 1;  // use the texture as an environment map
+constexpr uint32_t ENV_MAP =
+    1u << 1;  // use the texture as an environment map: a world-space map of
+              // every direction (see envMapUV() in math3d.hpp) that the
+              // surface mirrors; Vertex::uv is ignored. The renderer must
+              // know the world's axes: Graphics3D::setEnvironmentMapAxes()
 constexpr uint32_t DOUBLE_SIDED =
     1u << 2;  // draw both sides (disable back-face culling)
 constexpr uint32_t VERTEX_COLOR =
@@ -361,7 +365,8 @@ class Graphics3D {
   void scale(float x, float y, float z);  // same
   void transform(const mat4f &m);         // multiply the current matrix by m
   // Multiply the current matrix by a view matrix looking from eye towards
-  // target
+  // target. With nothing on the stack this is taken for the camera, and
+  // setEnvironmentMapAxes() is called as well.
   void lookAt(const vec3f &eye, const vec3f &target,
               const vec3f &up = {0, 1, 0});
 
@@ -437,6 +442,13 @@ class Graphics3D {
 
   void enableEnvironmentLight(const colorf &col);  // set the ambient light
   void disableEnvironmentLight();
+
+  // Take the axes of the current matrix for those of the environment maps
+  // (MaterialFlags::ENV_MAP). Call it where the current matrix holds just the
+  // camera, as for a light given in world space; a further rotation first
+  // turns the environment. Kept until the next call, over beginScene() too;
+  // initially the axes of the view (+Y up on the screen).
+  void setEnvironmentMapAxes();
 
   // Background: pixels not covered by any span are filled with the clear color.
   // With the clear disabled they keep the previous content of the target, so a
@@ -534,6 +546,9 @@ class Graphics3D {
   vec3f lightDir_ = {0, 0, -1};  // view space, normalized
   colorf lightCol_ = {1, 1, 1, 1};
 
+  // The world's axes in view space, unit length (setEnvironmentMapAxes())
+  vec3f envAxes_[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+
   bool envEnabled_ = false;
   colorf envCol_ = {0, 0, 0, 1};
 
@@ -554,6 +569,8 @@ class Graphics3D {
   detail::MatQ curQ_ = {};
   detail::ProjQ projQ_ = {};
   detail::LightQ lightQ_ = {};
+  int32_t envAxesQ_[3][3] = {  // envAxes_, Q15
+      {1 << 15, 0, 0}, {0, 1 << 15, 0}, {0, 0, 1 << 15}};
   bool curQDirty_ = true;
   bool projQDirty_ = true;
   void refreshFixed();  // bring curQ_ / projQ_ up to date with cur_ / proj_
@@ -586,6 +603,17 @@ class Graphics3D {
                     const detail::CachedVertex &b,
                     const detail::CachedVertex &c, const Material *mat,
                     const Texture *tex);
+  // A triangle of putPrimitive(): emitTriangle(), by way of emitEnvTriangle()
+  // when it is environment-mapped
+  void putTriangle(const detail::CachedVertex &a, const detail::CachedVertex &b,
+                   const detail::CachedVertex &c, const Material *mat,
+                   const detail::PrimSetup &ps);
+  // emitTriangle() for an environment-mapped triangle, with the coordinates
+  // adjusted when its reflections pass over the zenith
+  void emitEnvTriangle(const detail::CachedVertex &a,
+                       const detail::CachedVertex &b,
+                       const detail::CachedVertex &c, const Material *mat,
+                       const detail::PrimSetup &ps);
   // Reserve `size` bytes for a primitive record and register its entry;
   // nullptr when the triangle buffer is full. openLayer() is called first, so
   // the record belongs to the current layer.

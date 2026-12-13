@@ -28,9 +28,9 @@ float tileNoise(float x, float y, int period, uint32_t seed) {
   float fx = x - fx0, fy = y - fy0;
   fx = fx * fx * (3 - 2 * fx);
   fy = fy * fy * (3 - 2 * fy);
-  const float n0 = lerpf(hash2(xi, yi, seed), hash2(xj, yi, seed), fx);
-  const float n1 = lerpf(hash2(xi, yj, seed), hash2(xj, yj, seed), fx);
-  return lerpf(n0, n1, fy);
+  const float n0 = lerp(hash01(xi, yi, seed), hash01(xj, yi, seed), fx);
+  const float n1 = lerp(hash01(xi, yj, seed), hash01(xj, yj, seed), fx);
+  return lerp(n0, n1, fy);
 }
 
 float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
@@ -65,7 +65,7 @@ bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColo
                         clampf(lit.b * k - yellow * 0.5f, 0, 1), 1};
       // The same texel in every shade of the cloud shadow
       for (int lv = 0; lv < TINT_LEVELS; lv++) {
-        const colorf t = lerpc({1, 1, 1, 1}, shadowColor, (float)lv / (TINT_LEVELS - 1));
+        const colorf t = lerp({1, 1, 1, 1}, shadowColor, (float)lv / (TINT_LEVELS - 1));
         groundTex_[lv][y * TEX_N + x] = g2::packRgb565Swapped(c.r * t.r, c.g * t.g, c.b * t.b);
       }
     }
@@ -148,7 +148,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
           const float t = (float)(k - k0) * 0.25f;
           const float ax = alongX ? x0 + k0 * cell : x, az = alongX ? z : z0 + k0 * cell;
           const float bx = alongX ? x0 + k1 * cell : x, bz = alongX ? z : z0 + k1 * cell;
-          h = lerpf(World::heightAt(ax, az), World::heightAt(bx, bz), t);
+          h = lerp(World::heightAt(ax, az), World::heightAt(bx, bz), t);
           n = g3::normalize(g3::lerp(World::normalAt(ax, az), World::normalAt(bx, bz), t));
         } else {
           h = World::heightAt(x, z);
@@ -187,7 +187,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
         const float cover = World::cloudShadow(x, z, f.windPhase);
         const float dx = x - cam.eye.x, dz = z - cam.eye.z;
         const float dist = std::sqrt(dx * dx + dz * dz);
-        v.color = toColor(f.shade(base[j * VERTS + i], v.normal, dist, cover));
+        v.color = g2::makeColorF(f.shade(base[j * VERTS + i], v.normal, dist, cover));
       }
     }
   }
@@ -230,7 +230,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
         nv.position = g3::lerp(v0.position, v1.position, t);
         nv.position.y = wl;
         nv.normal = g3::lerp(v0.normal, v1.normal, t);
-        nv.uv = {lerpf(v0.uv.x, v1.uv.x, t), lerpf(v0.uv.y, v1.uv.y, t)};
+        nv.uv = {lerp(v0.uv.x, v1.uv.x, t), lerp(v0.uv.y, v1.uv.y, t)};
         const int ti = (int)(t * 256.0f);
         const uint32_t c0 = v0.color, c1 = v1.color;
         const uint32_t rr = (((c0 >> 16) & 255) * (256 - ti) + ((c1 >> 16) & 255) * ti) >> 8;

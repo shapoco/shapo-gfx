@@ -2,14 +2,15 @@
 #define GRASSLAND3D_COMMON_HPP
 
 // Shared pieces of the grassland3d scene: namespaces, the memory pool the
-// scene carves its buffers from (the scene never calls malloc), hashing and
-// value noise, the camera and the per-frame state every part reads.
+// scene carves its buffers from (the scene never calls malloc), the camera
+// and the per-frame state every part reads.
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 #include "shapoco/gfx2d/graphics2d.hpp"
+#include "shapoco/gfx2d/noise.hpp"
 #include "shapoco/gfx3d/gfx3d.hpp"
 
 namespace grassland3d {
@@ -23,23 +24,14 @@ using g3::vec3f;
 
 constexpr float PI = 3.14159265358979f;
 
-inline float clampf(float v, float lo, float hi) {
-  return v < lo ? lo : (v > hi ? hi : v);
-}
-inline float smoothstep(float e0, float e1, float x) {
-  const float t = clampf((x - e0) / (e1 - e0), 0.0f, 1.0f);
-  return t * t * (3.0f - 2.0f * t);
-}
-inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
-inline colorf lerpc(const colorf &a, const colorf &b, float t) {
-  return {lerpf(a.r, b.r, t), lerpf(a.g, b.g, t), lerpf(a.b, b.b, t),
-          lerpf(a.a, b.a, t)};
-}
-inline g2::Color toColor(const colorf &c) {
-  return g2::makeColor((int)(clampf(c.r, 0, 1) * 255.0f + 0.5f),
-                       (int)(clampf(c.g, 0, 1) * 255.0f + 0.5f),
-                       (int)(clampf(c.b, 0, 1) * 255.0f + 0.5f));
-}
+using g2::clampf;
+using g2::fbm;
+using g2::hash01;
+using g2::hash32;
+using g2::lerp;
+using g2::Rng;
+using g2::smoothstep;
+using g2::valueNoise;
 
 // ---------------------------------------------------------------------------
 // Memory pool: a bump allocator over the block the platform hands to the scene
@@ -70,52 +62,6 @@ class Pool {
 };
 
 // ---------------------------------------------------------------------------
-// Hashing and noise (deterministic: the world is the same on every run)
-
-inline uint32_t hashU(uint32_t x) {
-  x ^= x >> 16;
-  x *= 0x7feb352du;
-  x ^= x >> 15;
-  x *= 0x846ca68bu;
-  x ^= x >> 16;
-  return x;
-}
-inline uint32_t hash2u(int x, int y, uint32_t seed = 0) {
-  return hashU((uint32_t)x * 374761393u + (uint32_t)y * 668265263u +
-               seed * 2246822519u);
-}
-// 0..1
-inline float hash2(int x, int y, uint32_t seed = 0) {
-  return (float)(hash2u(x, y, seed) & 0xffffff) / 16777216.0f;
-}
-inline float hash1(uint32_t x) { return (float)(hashU(x) & 0xffffff) / 16777216.0f; }
-
-// Value noise, 0..1, smoothly interpolated
-inline float valueNoise(float x, float y, uint32_t seed = 0) {
-  const float fx0 = std::floor(x), fy0 = std::floor(y);
-  const int xi = (int)fx0, yi = (int)fy0;
-  float fx = x - fx0, fy = y - fy0;
-  fx = fx * fx * (3 - 2 * fx);
-  fy = fy * fy * (3 - 2 * fy);
-  const float n00 = hash2(xi, yi, seed), n10 = hash2(xi + 1, yi, seed);
-  const float n01 = hash2(xi, yi + 1, seed), n11 = hash2(xi + 1, yi + 1, seed);
-  const float n0 = n00 + (n10 - n00) * fx;
-  const float n1 = n01 + (n11 - n01) * fx;
-  return n0 + (n1 - n0) * fy;
-}
-// Fractal sum of `octaves` value noises, roughly -1..1
-inline float fbm(float x, float y, int octaves, uint32_t seed = 0) {
-  float sum = 0, amp = 0.5f, norm = 0;
-  for (int i = 0; i < octaves; i++) {
-    sum += (valueNoise(x, y, seed + (uint32_t)i * 7919u) * 2 - 1) * amp;
-    norm += amp;
-    x = x * 2.03f + 17.1f;
-    y = y * 1.97f + 31.7f;
-    amp *= 0.5f;
-  }
-  return sum / norm;
-}
-
 // The cells of a grid visited nearest first, by square rings around the
 // origin: the k-th cell (0 <= k < ringCells(ring)) of the ring of cells at
 // Chebyshev distance `ring`
@@ -136,24 +82,6 @@ inline void ringCell(int ring, int k, int &dx, int &dz) {
     dx = -ring, dz = ring - (k - 3 * side);
   }
 }
-
-// A small xorshift generator for the parts that want a stream of randoms
-class Rng {
- public:
-  explicit Rng(uint32_t seed = 1) : s_(seed ? seed : 1) {}
-  uint32_t next() {
-    s_ ^= s_ << 13;
-    s_ ^= s_ >> 17;
-    s_ ^= s_ << 5;
-    return s_;
-  }
-  float uniform() { return (float)(next() & 0xffffff) / 16777216.0f; }
-  float range(float lo, float hi) { return lo + (hi - lo) * uniform(); }
-  int below(int n) { return (int)(next() % (uint32_t)n); }
-
- private:
-  uint32_t s_;
-};
 
 // ---------------------------------------------------------------------------
 // Camera
@@ -197,20 +125,16 @@ struct Camera {
     r.setPerspectiveProjection(fovY, aspect, zNear, zFar);
     r.loadIdentity();
     r.transform(view);
+    r.setEnvironmentMapAxes();
   }
   // Screen position (pixels, origin top-left) of a world point; false when
   // the point is behind the camera. The result may lie outside the screen.
   bool project(const vec3f &p, int w, int h, float &sx, float &sy) const {
-    float cw;
-    const vec3f c = viewProj.transformPoint4(p, cw);
-    if (cw <= 1e-4f) return false;
-    sx = (c.x / cw * 0.5f + 0.5f) * (float)w;
-    sy = (0.5f - c.y / cw * 0.5f) * (float)h;
+    vec2f s;
+    if (!g3::projectToScreen(viewProj, p, w, h, s)) return false;
+    sx = s.x;
+    sy = s.y;
     return true;
-  }
-  // Direction (unit) of a view-space reflection vector in world space
-  vec3f viewToWorldDir(const vec3f &v) const {
-    return right * v.x + up * v.y - forward * v.z;
   }
   // Horizontal angle (radians) between the forward direction and a point,
   // for coarse culling of things on the ground
@@ -277,7 +201,7 @@ struct Frame {
     return 1.0f - 1.0f / (1.0f + x + 0.5f * x * x);
   }
   // The multiplier of a surface under `cover` (0..1) of cloud shadow
-  colorf shadowTint(float cover) const { return lerpc({1, 1, 1, 1}, shadowColor, cover); }
+  colorf shadowTint(float cover) const { return lerp({1, 1, 1, 1}, shadowColor, cover); }
   // Light the unit normal n at a distance: ambient + diffuse, in the cloud
   // shadow (cover 0..1, from World::cloudShadow), then haze
   colorf shade(const colorf &base, const vec3f &n, float dist, float cover = 0.0f) const {
@@ -286,7 +210,7 @@ struct Frame {
     colorf c = {base.r * (ambientColor.r + lightColor.r * d) * t.r,
                 base.g * (ambientColor.g + lightColor.g * d) * t.g,
                 base.b * (ambientColor.b + lightColor.b * d) * t.b, 1};
-    return lerpc(c, hazeColor, haze(dist));
+    return lerp(c, hazeColor, haze(dist));
   }
   void applyLights(g3::Graphics3D &r) const {
     r.enableParallelLight(-sunDir, lightColor);

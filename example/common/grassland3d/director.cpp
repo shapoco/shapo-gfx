@@ -60,8 +60,8 @@ void Director::update(float t, float dt, Camera &cam, const vec3f &sunDir) {
     const Shot &sh = shot_;
     cam.eye = g3::lerp(sh.eye0, sh.eye1, e);
     cam.yaw = sh.yaw0 + wrapAngle(sh.yaw1 - sh.yaw0) * e;
-    cam.pitch = lerpf(sh.pitch0, sh.pitch1, e);
-    cam.fovY = lerpf(sh.fov0, sh.fov1, e);
+    cam.pitch = lerp(sh.pitch0, sh.pitch1, e);
+    cam.fovY = lerp(sh.fov0, sh.fov1, e);
     // Hand-held drift
     cam.yaw += (valueNoise(t * 0.5f, 3.0f, 210) - 0.5f) * 0.6f * DEG;
     cam.pitch += (valueNoise(t * 0.45f, 9.0f, 211) - 0.5f) * 0.45f * DEG;

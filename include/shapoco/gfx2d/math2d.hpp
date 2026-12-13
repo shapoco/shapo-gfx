@@ -14,6 +14,20 @@ static inline float clamp01(float v) {
   return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
 
+// NaN becomes lo, so that the result is safe to convert to an integer
+static inline float clampf(float v, float lo, float hi) {
+  return !(v > lo) ? lo : (v > hi ? hi : v);
+}
+
+static inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+// 0 up to e0, 1 from e1 on, an S-shaped curve between them (e0 > e1: falling
+// from 1 to 0)
+static inline float smoothstep(float e0, float e1, float x) {
+  const float t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3.0f - 2.0f * t);
+}
+
 static constexpr int clampInt(int lo, int hi, int v) {
   return v < lo ? lo : (v > hi ? hi : v);
 }

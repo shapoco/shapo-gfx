@@ -119,18 +119,18 @@ void World::init() {
   const int n = (int)(WORLD_HALF * 2 / cell);
   for (int iz = 0; iz < n && treeCount_ < TREE_MAX; iz++) {
     for (int ix = 0; ix < n && treeCount_ < TREE_MAX; ix++) {
-      const float px = -WORLD_HALF + (ix + 0.15f + 0.7f * hash2(ix, iz, 1)) * cell;
-      const float pz = -WORLD_HALF + (iz + 0.15f + 0.7f * hash2(ix, iz, 2)) * cell;
+      const float px = -WORLD_HALF + (ix + 0.15f + 0.7f * hash01(ix, iz, 1)) * cell;
+      const float pz = -WORLD_HALF + (iz + 0.15f + 0.7f * hash01(ix, iz, 2)) * cell;
       const float h = heightAt(px, pz);
       if (h < waterLevel_ + 1.0f) continue;
       const float low = lowness(px, pz, h);
       const float chance = 1.0f / (1.0f + std::exp(-16.0f * (low - 0.5f)));
-      if (hash2(ix, iz, 3) > chance) continue;
+      if (hash01(ix, iz, 3) > chance) continue;
       Tree &t = trees_[treeCount_++];
       t.pos = {px, h - 0.1f, pz};
-      t.scale = 0.55f + 1.1f * hash2(ix, iz, 4);  // 4 to 12 m trees, the largest three times the smallest
-      t.kind = hash2(ix, iz, 5) < 0.5f ? 0 : 1;
-      t.shrub = hash2(ix, iz, 6) < 0.5f;
+      t.scale = 0.55f + 1.1f * hash01(ix, iz, 4);  // 4 to 12 m trees, the largest three times the smallest
+      t.kind = hash01(ix, iz, 5) < 0.5f ? 0 : 1;
+      t.shrub = hash01(ix, iz, 6) < 0.5f;
     }
   }
   // Rocks: a 20 m grid, grouped by a mask into karst fields
@@ -139,17 +139,17 @@ void World::init() {
   const int rn = (int)(WORLD_HALF * 2 / rcell);
   for (int iz = 0; iz < rn && rockCount_ < ROCK_MAX; iz++) {
     for (int ix = 0; ix < rn && rockCount_ < ROCK_MAX; ix++) {
-      const float px = -WORLD_HALF + (ix + 0.1f + 0.8f * hash2(ix, iz, 11)) * rcell;
-      const float pz = -WORLD_HALF + (iz + 0.1f + 0.8f * hash2(ix, iz, 12)) * rcell;
+      const float px = -WORLD_HALF + (ix + 0.1f + 0.8f * hash01(ix, iz, 11)) * rcell;
+      const float pz = -WORLD_HALF + (iz + 0.1f + 0.8f * hash01(ix, iz, 12)) * rcell;
       const float field = valueNoise(px / 90.0f + 7.0f, pz / 90.0f, 13);
-      if (field < 0.56f || hash2(ix, iz, 14) > 0.75f) continue;
+      if (field < 0.56f || hash01(ix, iz, 14) > 0.75f) continue;
       Rock &r = rocks_[rockCount_++];
-      const float s = 0.5f + 2.2f * hash2(ix, iz, 15) * hash2(ix, iz, 16);
-      r.size = {s * (0.8f + 0.5f * hash2(ix, iz, 17)), s * (0.6f + 0.6f * hash2(ix, iz, 18)),
-                s * (0.8f + 0.5f * hash2(ix, iz, 19))};
+      const float s = 0.5f + 2.2f * hash01(ix, iz, 15) * hash01(ix, iz, 16);
+      r.size = {s * (0.8f + 0.5f * hash01(ix, iz, 17)), s * (0.6f + 0.6f * hash01(ix, iz, 18)),
+                s * (0.8f + 0.5f * hash01(ix, iz, 19))};
       r.pos = {px, heightAt(px, pz) - r.size.y * 0.35f, pz};
-      r.yaw = hash2(ix, iz, 20) * 2 * PI;
-      r.variant = (uint8_t)(hash2u(ix, iz, 21) % ROCK_VARIANTS);
+      r.yaw = hash01(ix, iz, 20) * 2 * PI;
+      r.variant = (uint8_t)(hash32(ix, iz, 21) % ROCK_VARIANTS);
     }
   }
 }

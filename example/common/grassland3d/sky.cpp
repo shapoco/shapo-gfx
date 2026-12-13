@@ -26,9 +26,9 @@ colorf skyColor(float el) {
   const colorf zenith = {0.15f, 0.40f, 0.86f, 1};
   const colorf mid = {0.40f, 0.63f, 0.94f, 1};
   const colorf horizon = {0.76f, 0.85f, 0.96f, 1};
-  if (el < 0) return lerpc(horizon, {0.66f, 0.76f, 0.88f, 1}, clampf(-el / 0.35f, 0, 1));
+  if (el < 0) return lerp(horizon, {0.66f, 0.76f, 0.88f, 1}, clampf(-el / 0.35f, 0, 1));
   const float t = el / (PI / 2);
-  return t < 0.3f ? lerpc(horizon, mid, t / 0.3f) : lerpc(mid, zenith, (t - 0.3f) / 0.7f);
+  return t < 0.3f ? lerp(horizon, mid, t / 0.3f) : lerp(mid, zenith, (t - 0.3f) / 0.7f);
 }
 
 vec3f dirOf(float az, float el) {
@@ -114,7 +114,7 @@ bool Sky::init(Pool &pool) {
         // Shaded: lit from above, into the shade towards the bottom and
         // the hollows
         const float lit = clampf(0.3f + 0.9f * (0.62f - v) + 0.4f * nse, 0.0f, 1.0f);
-        const colorf c = lerpc(CLOUD_SHADE, CLOUD_LIT, lit);
+        const colorf c = lerp(CLOUD_SHADE, CLOUD_LIT, lit);
         px[y * CLOUD_W + x] =
             g2::makeArgb4444((uint32_t)(a * 15.0f + 0.5f), (uint32_t)(c.r * 15.0f + 0.5f),
                              (uint32_t)(c.g * 15.0f + 0.5f), (uint32_t)(c.b * 15.0f + 0.5f));
@@ -201,12 +201,12 @@ void Sky::buildDome(g3::Graphics3D &r, const Frame &f) {
       const float toSun = std::fmax(0.0f, g3::dot(d, f.sunDir));
       const float glow = std::pow(toSun, 6.0f) * 0.25f + std::pow(toSun, 24.0f) * 0.35f;
       colorf c = skyColor(el);
-      c = lerpc(c, {1.0f, 0.95f, 0.85f, 1}, glow);
-      domeVerts_[row * DOME_SEG + s] = {eye + d * DOME_R, -d, {0, 0}, toColor(c)};
+      c = lerp(c, {1.0f, 0.95f, 0.85f, 1}, glow);
+      domeVerts_[row * DOME_SEG + s] = {eye + d * DOME_R, -d, {0, 0}, g2::makeColorF(c)};
     }
   }
   domeVerts_[DOME_ROWS * DOME_SEG] = {eye + vec3f{0, DOME_R, 0}, {0, -1, 0}, {0, 0},
-                                      toColor(skyColor(PI / 2))};
+                                      g2::makeColorF(skyColor(PI / 2))};
   g3::VertexBuffer vb = {(uint16_t)domeVertCount_, domeVerts_};
   g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)domeIdxCount_, &vb, domeIdx_,
                         &MAT_DOME};
@@ -252,14 +252,14 @@ void Sky::buildClouds(g3::Graphics3D &r, const Frame &f) {
     g3::Vertex *v = quadVerts_ + order[k] * 4;
     // Lit by the sun from its side: a touch of warmth facing it
     const float toSun = clampf(g3::dot(d, f.sunDir) * 0.5f + 0.5f, 0, 1);
-    const colorf tint = lerpc({0.9f, 0.93f, 1.0f, 1}, {1.0f, 0.98f, 0.93f, 1}, toSun);
+    const colorf tint = lerp({0.9f, 0.93f, 1.0f, 1}, {1.0f, 0.98f, 0.93f, 1}, toSun);
     // The part of the quad the picture occupies
     const float *box = cloudBox_[c.tex];
     const vec3f right = rightOf(c.az), up = {0, 1, 0};
     const vec3f center = f.cam.eye + d * CLOUD_DIST + right * ((box[0] + box[2] - 1.0f) * fullW) +
                          up * ((1.0f - box[1] - box[3]) * fullH);
     makeQuad(v, center, right, up, (box[2] - box[0]) * fullW, (box[3] - box[1]) * fullH,
-             toColor(tint), box[0], box[1], box[2], box[3]);
+             g2::makeColorF(tint), box[0], box[1], box[2], box[3]);
     g3::VertexBuffer vb = {4, v};
     g3::Primitive p = {g3::PrimitiveType::TRIANGLES, 0, 6, &vb, QUAD_IDX, &cloudMat_[c.tex]};
     r.putPrimitive(p);

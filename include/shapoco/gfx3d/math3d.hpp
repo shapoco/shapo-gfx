@@ -10,8 +10,10 @@ namespace shapoco::gfx3d {
 
 // 2D types are shared with shapoco::gfx2d and re-exported here for convenience.
 using gfx2d::clamp01;
+using gfx2d::clampf;
 using gfx2d::colorf;
 using gfx2d::lerp;
+using gfx2d::smoothstep;
 using gfx2d::vec2f;
 
 // ---------------------------------------------------------------------------
@@ -50,6 +52,11 @@ static inline vec3f normalize(const vec3f &a) {
 
 static inline vec3f lerp(const vec3f &a, const vec3f &b, float t) {
   return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+}
+
+// The direction of travel `in` after a mirror of unit normal n
+static inline vec3f reflect(const vec3f &in, const vec3f &n) {
+  return in - n * (2.0f * dot(n, in));
 }
 
 // ---------------------------------------------------------------------------
@@ -189,6 +196,49 @@ struct mat4f {
     };
   }
 };
+
+// Screen position (pixels, origin at the top left, y down) of the point p for
+// viewProj = projection x view and a screen of w x h pixels: for placing 2D
+// things (labels, flares) on a 3D scene. False when p is behind the camera;
+// the position may lie outside the screen.
+static inline bool projectToScreen(const mat4f &viewProj, const vec3f &p, int w,
+                                   int h, vec2f &out) {
+  float cw;
+  const vec3f c = viewProj.transformPoint4(p, cw);
+  if (cw <= 1e-4f) return false;
+  out = {(c.x / cw * 0.5f + 0.5f) * (float)w,
+         (0.5f - c.y / cw * 0.5f) * (float)h};
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Environment maps (MaterialFlags::ENV_MAP)
+//
+// The map holds every direction of the world (+Y up) in the disc inscribed in
+// the texture: straight down at the center, the horizon on the circle of
+// radius 0.354 (= sqrt(2) / 4), straight up on the rim, +X to the right and
+// +Z downwards. It has no seam, and every texel of the disc covers the same
+// solid angle (16 / N^2 steradians for N x N texels; about 4 / N radians
+// across). The corners outside the disc should hold the color of the zenith.
+
+// Texture coordinates (0..1) of the unit direction d
+static inline vec2f envMapUV(const vec3f &d) {
+  const float ry = 1.0f - d.y;
+  const float m = 2.0f * std::sqrt(d.x * d.x + d.z * d.z + ry * ry);
+  if (m < 1e-5f) return {0.5f, 1.0f};  // straight up: anywhere on the rim
+  return {0.5f + d.x / m, 0.5f + d.z / m};
+}
+
+// Unit direction of the texture coordinates (u, v): the inverse of
+// envMapUV(), and straight up outside the disc. A map is filled by looking at
+// the environment in the direction of each texel's center, (i + 0.5) / N.
+static inline vec3f envMapDir(float u, float v) {
+  const float x = 2.0f * u - 1.0f, z = 2.0f * v - 1.0f;
+  const float r2 = x * x + z * z;
+  if (r2 >= 1.0f) return {0, 1, 0};
+  const float k = 2.0f * std::sqrt(1.0f - r2);
+  return {x * k, 2.0f * r2 - 1.0f, z * k};
+}
 
 }  // namespace shapoco::gfx3d
 

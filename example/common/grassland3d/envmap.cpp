@@ -52,23 +52,6 @@ bool EnvMap::init(Pool &pool) {
   return true;
 }
 
-vec2f EnvMap::uvOf(const vec3f &d) {
-  const float m = 2.0f * std::sqrt(d.x * d.x + d.z * d.z + (1.0f - d.y) * (1.0f - d.y));
-  if (m < 1e-5f) return {0.5f, 1.0f};  // the zenith: anywhere on the rim
-  return {0.5f + d.x / m, 0.5f + d.z / m};
-}
-
-vec3f EnvMap::dirOf(float u, float v) {
-  const float px = u - 0.5f, pz = v - 0.5f;
-  const float r = std::sqrt(px * px + pz * pz);
-  if (r >= 0.5f) return {0, 1, 0};
-  if (r < 1e-6f) return {0, -1, 0};
-  // r = sin(theta / 2) / 2 for the angle theta from straight down
-  const float theta = 2.0f * std::asin(2.0f * r);
-  const float s = std::sin(theta);
-  return {s * px / r, -std::cos(theta), s * pz / r};
-}
-
 void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye) {
   // The highest ground within reach: a ray is above it until it comes down
   // to that height, so the march starts there
@@ -87,7 +70,7 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
     const float u = (i + 0.5f) / N;
     for (int j = 0; j < N; j += N - 1) {
       const float v = (j + 0.5f) / N;
-      const vec3f d = dirOf(u, v), du = dirOf(u + 1.0f / N, v), dv = dirOf(u, v + 1.0f / N);
+      const vec3f d = g3::envMapDir(u, v), du = g3::envMapDir(u + 1.0f / N, v), dv = g3::envMapDir(u, v + 1.0f / N);
       const float au = std::acos(clampf(g3::dot(d, du), -1, 1));
       const float av = std::acos(clampf(g3::dot(d, dv), -1, 1));
       coneMax = std::fmax(coneMax, 0.5f * std::sqrt(au * av));
@@ -129,10 +112,10 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
   for (int j = 0; j < N; j++) {
     for (int i = 0; i < N; i++) {
       const float u = (i + 0.5f) / N, v = (j + 0.5f) / N;
-      const vec3f d = dirOf(u, v);
+      const vec3f d = g3::envMapDir(u, v);
       // The texel's cone: half its angular extent (the geometric mean of
       // the two directions; beyond the rim the sky alone)
-      const vec3f du = dirOf(u + 1.0f / N, v), dv = dirOf(u, v + 1.0f / N);
+      const vec3f du = g3::envMapDir(u + 1.0f / N, v), dv = g3::envMapDir(u, v + 1.0f / N);
       const float au = std::acos(clampf(g3::dot(d, du), -1, 1));
       const float av = std::acos(clampf(g3::dot(d, dv), -1, 1));
       const float coneHalf = 0.5f * std::sqrt(std::fmax(au * av, 1e-8f));
@@ -152,12 +135,12 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
     const float el = std::asin(clampf(d.y, 0, 1));
     const float toSun = std::fmax(0.0f, g3::dot(d, f.sunDir));
     const float glow = std::pow(toSun, 6.0f) * 0.25f + std::pow(toSun, 24.0f) * 0.35f;
-    c = lerpc(Sky::rowColor(el), {1.0f, 0.95f, 0.85f, 1}, glow);
+    c = lerp(Sky::rowColor(el), {1.0f, 0.95f, 0.85f, 1}, glow);
     const float ang = std::acos(clampf(toSun, -1, 1));
     const float disc = smoothstep(0.030f, 0.012f, ang);  // 1.7 to 0.7 degrees
     const float halo = 0.6f * std::pow(toSun, 200.0f);
-    c = lerpc(c, {1.0f, 1.0f, 0.96f, 1}, clampf(disc + halo, 0, 1));
-    c = lerpc(c, CLOUD, sky.cover(d) * 0.92f);
+    c = lerp(c, {1.0f, 1.0f, 0.96f, 1}, clampf(disc + halo, 0, 1));
+    c = lerp(c, CLOUD, sky.cover(d) * 0.92f);
   } else {
     // The ground: the ray marched from where it comes down to the highest
     // ground, in steps, then the crossing narrowed by bisection; past the
@@ -191,8 +174,8 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
       const vec3f w = eye + d * tWater;
       if (World::heightAt(w.x, w.z) < f.waterLevel) {
         const float el = std::asin(clampf(-d.y, 0, 1));  // the elevation the surface mirrors
-        const colorf mirrored = lerpc(DEEP, Sky::rowColor(el), reflectance(el));
-        return lerpc(mirrored, f.hazeColor, f.haze(tWater));
+        const colorf mirrored = lerp(DEEP, Sky::rowColor(el), reflectance(el));
+        return lerp(mirrored, f.hazeColor, f.haze(tWater));
       }
     }
     const vec3f n = hit ? World::normalAt(p.x, p.z) : vec3f{0, 1, 0};
@@ -233,7 +216,7 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
                                       ql.z / (o.radii.z * o.radii.z)});
       const vec3f n = {nl.x * cy + nl.z * sy, nl.y, -nl.x * sy + nl.z * cy};
       const colorf lit = f.shade(o.color, n, o.dist, o.cover);
-      c = lerpc(c, lit, clampf(cover, 0, 1));
+      c = lerp(c, lit, clampf(cover, 0, 1));
     }
   }
   return c;

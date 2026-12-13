@@ -649,11 +649,6 @@ static inline uintptr_t alignUp8(uintptr_t p) {
   return (p + 7u) & ~(uintptr_t)7u;
 }
 
-// NaN maps to lo, so a degenerate value never reaches a float-to-int cast
-static inline float clampf(float v, float lo, float hi) {
-  return !(v > lo) ? lo : (v > hi ? hi : v);
-}
-
 // Float to int for screen coordinates (the range is limited first)
 static constexpr float COORD_MAX = 1e8f;
 [[maybe_unused]] static inline int floorInt(float v) {
@@ -1084,6 +1079,7 @@ void Graphics3D::lookAt(const vec3f &eye, const vec3f &target,
                         const vec3f &up) {
   cur_ = cur_ * mat4f::lookAt(eye, target, up);
   curQDirty_ = true;
+  if (stackTop_ == 0) setEnvironmentMapAxes();
 }
 
 bool Graphics3D::pushState() {
@@ -1116,6 +1112,18 @@ void Graphics3D::enableParallelLight(const vec3f &dir, const colorf &col) {
   lightQ_.col[1] = fToFix(col.g, COLOR_SHIFT, 1 << 15);
   lightQ_.col[2] = fToFix(col.b, COLOR_SHIFT, 1 << 15);
 #endif
+}
+
+void Graphics3D::setEnvironmentMapAxes() {
+  for (int k = 0; k < 3; k++) {
+    const float *c = &cur_.m[k * 4];
+    envAxes_[k] = normalize({c[0], c[1], c[2]});
+#if SHAPOGFX3D_FIXED_POINT
+    envAxesQ_[k][0] = fToFix(envAxes_[k].x, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
+    envAxesQ_[k][1] = fToFix(envAxes_[k].y, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
+    envAxesQ_[k][2] = fToFix(envAxes_[k].z, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
+#endif
+  }
 }
 
 void Graphics3D::disableParallelLight() { lightEnabled_ = false; }
@@ -1396,20 +1404,30 @@ void Graphics3D::shadeVertexQ(const VertexQ &in, const PrimSetup &ps,
       // Environment map UV from the reflection of the view vector:
       // R = I - 2 (n . I) n with I the unit vector from the eye to the
       // vertex, so a flat face still varies across itself under perspective.
-      // (R + 1) / 2 in Q16 times the texture size is 16.16 texels.
-      int32_t i[3];
+      int32_t i[3], r[3], w[3], h[3];
       normalizeQ15(vx, vy, vz, i);
       const int32_t ni2 = (int32_t)((arch::mul64(n[0], i[0]) +
                                      arch::mul64(n[1], i[1]) +
                                      arch::mul64(n[2], i[2])) >>
                                     (NORMAL_SHIFT - 1));
-      const int32_t rx =
-          i[0] - (int32_t)(arch::mul64(ni2, n[0]) >> NORMAL_SHIFT);
-      const int32_t ry =
-          i[1] - (int32_t)(arch::mul64(ni2, n[1]) >> NORMAL_SHIFT);
-      sv.u = clampFix(arch::mul64(rx + (1 << NORMAL_SHIFT), ps.texWq),
+      for (int k = 0; k < 3; k++) {
+        r[k] = i[k] - (int32_t)(arch::mul64(ni2, n[k]) >> NORMAL_SHIFT);
+      }
+      // In the world's axes, then the map's projection: envMapUV() is 0.5 +
+      // 0.5 h with h the unit vector along (R.x, R.z, 1 - R.y). (h + 1) / 2
+      // in Q16 times the texture size is 16.16 texels.
+      for (int k = 0; k < 3; k++) {
+        w[k] = (int32_t)((arch::mul64(r[0], envAxesQ_[k][0]) +
+                          arch::mul64(r[1], envAxesQ_[k][1]) +
+                          arch::mul64(r[2], envAxesQ_[k][2])) >>
+                         NORMAL_SHIFT);
+      }
+      const int32_t ry = (1 << NORMAL_SHIFT) - w[1];
+      if ((w[0] | w[2] | ry) == 0) w[2] = 1;  // straight up: on the rim
+      normalizeQ15(w[0], w[2], ry, h);
+      sv.u = clampFix(arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq),
                       TEX_MAX_FP);
-      sv.v = clampFix(arch::mul64((1 << NORMAL_SHIFT) - ry, ps.texHq),
+      sv.v = clampFix(arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq),
                       TEX_MAX_FP);
     } else {
       sv.u = clampFix(arch::mul64(in.u, ps.texWq), TEX_MAX_FP);
@@ -1489,11 +1507,9 @@ void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
       // Environment map UV from the reflection of the view vector:
       // R = I - 2 (n . I) n with I the unit vector from the eye to the
       // vertex, so a flat face still varies across itself under perspective
-      const vec3f i = normalize(viewPos);
-      const float ni2 = 2.0f * dot(n, i);
-      const float rx = i.x - ni2 * n.x;
-      const float ry = i.y - ni2 * n.y;
-      uv = {rx * 0.5f + 0.5f, 0.5f - ry * 0.5f};
+      const vec3f r = reflect(normalize(viewPos), n);
+      uv = envMapUV(
+          {dot(r, envAxes_[0]), dot(r, envAxes_[1]), dot(r, envAxes_[2])});
     } else {
       uv = in.uv;
     }
@@ -2705,6 +2721,113 @@ bool Graphics3D::fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
 }
 #endif
 
+#if SHAPOGFX3D_TEXTURE
+// The zenith is the whole rim of an environment map, so interpolating between
+// the coordinates of reflections on different sides of it cuts through the
+// disc: a patch of horizon or even ground in the middle of the sky. The
+// functions below work on p = 2 uv - 1, the position in the disc, with q =
+// p.p = (1 + R.y) / 2, the height of the reflection.
+
+// How far (in q) the interpolation may sink below the truth midway between
+// two vertices
+static constexpr float ENV_SAG_MAX = 0.05f;
+
+// Whether the truth midway between the positions a and b is that much higher
+// than the interpolation. h = (p, sqrt(1 - q)) is the unit vector halfway
+// between straight down and the reflection; h and -h stand for the same one,
+// and the great circle between two of them, by way of the nearer of h and -h,
+// for the reflections in between.
+static bool envSags(const vec2f &a, const vec2f &b) {
+  const vec2f m = (a + b) * 0.5f;
+  const float hh = (1.0f - dot(a, a)) * (1.0f - dot(b, b));
+  const float d = dot(a, b) + std::sqrt(std::fmax(0.0f, hh));
+  if (d < 0.0f) return true;  // nearer by way of -h: over the zenith
+  // The mean of the two h has the squared length s2, so q is qm / s2 there
+  const float qm = dot(m, m), s2 = (1.0f + d) * 0.5f;
+  return qm * (1.0f - s2) > ENV_SAG_MAX * s2;
+}
+
+__attribute__((noinline)) void Graphics3D::emitEnvTriangle(
+    const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
+    const Material *mat, const PrimSetup &ps) {
+  if (!a.ok || !b.ok || !c.ok) return;
+  const CachedVertex *const cv[3] = {&a, &b, &c};
+#if SHAPOGFX3D_FIXED_POINT
+  using Num = int32_t;
+  constexpr int SHIFT = 14;  // Q14, whose sums of squares fit 32 bits
+  constexpr Num SAG = (Num)(ENV_SAG_MAX * (float)(1 << (2 * SHIFT)));
+  constexpr float UNIT = 1.0f / (1 << SHIFT);
+  const int shU = gfx2d::log2Floor(ps.texWq) + FP_SHIFT - SHIFT - 1;
+  const int shV = gfx2d::log2Floor(ps.texHq) + FP_SHIFT - SHIFT - 1;
+#else
+  using Num = float;
+  constexpr Num SAG = ENV_SAG_MAX;
+  constexpr float UNIT = 1.0f;
+  const float su = 2.0f / ps.texW, sv = 2.0f / ps.texH;
+#endif
+  Num x[3], y[3], q[3];
+  for (int i = 0; i < 3; i++) {
+#if SHAPOGFX3D_FIXED_POINT
+    x[i] = (cv[i]->sv.u >> shU) - (1 << SHIFT);
+    y[i] = (cv[i]->sv.v >> shV) - (1 << SHIFT);
+#else
+    x[i] = cv[i]->sv.u * su - 1.0f;
+    y[i] = cv[i]->sv.v * sv - 1.0f;
+#endif
+    q[i] = x[i] * x[i] + y[i] * y[i];
+  }
+  // First whether the interpolation sinks below both ends of an edge, which
+  // few triangles do; below the horizon that may well be the truth
+  bool sags = false;
+  int low = 0;
+  for (int i = 0; i < 3 && !sags; i++) {
+    const int j = i == 2 ? 0 : i + 1;
+    const Num mx = (x[i] + x[j]) / 2, my = (y[i] + y[j]) / 2;
+    if (std::min(q[i], q[j]) - (mx * mx + my * my) <= SAG) continue;
+    sags = envSags({(float)x[i] * UNIT, (float)y[i] * UNIT},
+                   {(float)x[j] * UNIT, (float)y[j] * UNIT});
+    low = q[i] < q[j] ? i : j;  // q > SAG
+  }
+  if (!sags) {
+    emitTriangle(a, b, c, mat, ps.tex);
+    return;
+  }
+  // Keep the height of each reflection but turn them all to the azimuth of
+  // the lowest, where the azimuth matters most: the interpolation then stays
+  // within their heights, and those agree with the neighboring triangles
+  for (int i = 0; i < 3; i++) {
+    if (q[i] < q[low] && q[i] > SAG) low = i;  // (straight down has none)
+  }
+  CachedVertex f[3] = {a, b, c};
+  for (int i = 0; i < 3; i++) {
+    if (i == low) continue;
+    const float g = std::sqrt((float)q[i] / (float)q[low]);
+    const float u = ((float)x[low] * UNIT * g + 1.0f) * 0.5f * ps.texW;
+    const float v = ((float)y[low] * UNIT * g + 1.0f) * 0.5f * ps.texH;
+#if SHAPOGFX3D_FIXED_POINT
+    f[i].sv.u = fToFix(u, FP_SHIFT, TEX_MAX_FP);
+    f[i].sv.v = fToFix(v, FP_SHIFT, TEX_MAX_FP);
+#else
+    f[i].sv.u = u;
+    f[i].sv.v = v;
+#endif
+  }
+  emitTriangle(f[0], f[1], f[2], mat, ps.tex);
+}
+#endif  // SHAPOGFX3D_TEXTURE
+
+void Graphics3D::putTriangle(const CachedVertex &a, const CachedVertex &b,
+                             const CachedVertex &c, const Material *mat,
+                             const PrimSetup &ps) {
+#if SHAPOGFX3D_TEXTURE
+  if (ps.envMap) {
+    emitEnvTriangle(a, b, c, mat, ps);
+    return;
+  }
+#endif
+  emitTriangle(a, b, c, mat, ps.tex);
+}
+
 void Graphics3D::putPrimitive(const Primitive &prim) {
   if (!recBase_) return;
   const Material *mat = prim.material ? prim.material : curMat_;
@@ -2791,25 +2914,25 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
   switch (prim.type) {
     case PrimitiveType::TRIANGLES:
       for (int i = 0; i + 2 < n; i += 3) {
-        emitTriangle(fetch(idx[i]), fetch(idx[i + 1]), fetch(idx[i + 2]), mat,
-                     ps.tex);
+        putTriangle(fetch(idx[i]), fetch(idx[i + 1]), fetch(idx[i + 2]), mat,
+                     ps);
       }
       break;
     case PrimitiveType::TRIANGLE_STRIP:
       for (int i = 2; i < n; i++) {
         if (i & 1) {
-          emitTriangle(fetch(idx[i - 1]), fetch(idx[i - 2]), fetch(idx[i]), mat,
-                       ps.tex);
+          putTriangle(fetch(idx[i - 1]), fetch(idx[i - 2]), fetch(idx[i]), mat,
+                       ps);
         } else {
-          emitTriangle(fetch(idx[i - 2]), fetch(idx[i - 1]), fetch(idx[i]), mat,
-                       ps.tex);
+          putTriangle(fetch(idx[i - 2]), fetch(idx[i - 1]), fetch(idx[i]), mat,
+                       ps);
         }
       }
       break;
     case PrimitiveType::TRIANGLE_FAN:
       for (int i = 2; i < n; i++) {
-        emitTriangle(fetch(idx[0]), fetch(idx[i - 1]), fetch(idx[i]), mat,
-                     ps.tex);
+        putTriangle(fetch(idx[0]), fetch(idx[i - 1]), fetch(idx[i]), mat,
+                     ps);
       }
       break;
     case PrimitiveType::POINTS:

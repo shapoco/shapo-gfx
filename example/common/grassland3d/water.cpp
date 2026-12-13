@@ -84,7 +84,7 @@ void Water::update(const Frame &f, int slot) {
     const float dist = above / std::tan(em);
     const float hz = f.haze(dist);
     const float refl = reflectance(em);
-    const colorf base = lerpc(lerpc(DEEP, Sky::rowColor(em), refl), f.hazeColor, hz);
+    const colorf base = lerp(lerp(DEEP, Sky::rowColor(em), refl), f.hazeColor, hz);
     rowBase_[y] = g2::packRgb565Swapped(base.r, base.g, base.b);
     // The waves fade out towards the horizon, where a row spans a long way
     // and a wave's cycle only a few rows, which would be noise between the
@@ -121,7 +121,7 @@ void Water::update(const Frame &f, int slot) {
 void Water::build(g3::Graphics3D &r, const Frame &f, bool keyed) {
   const Camera &cam = f.cam;
   const vec3f c = {cam.eye.x, f.waterLevel, cam.eye.z};
-  const g2::Color plain = toColor(lerpc(DEEP, Sky::rowColor(0.25f), 0.6f));
+  const g2::Color plain = g2::makeColorF(lerp(DEEP, Sky::rowColor(0.25f), 0.6f));
   const g2::Color col = keyed ? g2::makeColor(255, 0, 255) : plain;
   plateVerts_[0] = {c, {0, 1, 0}, {0, 0}, col};
   for (int ring = 0; ring < RINGS; ring++) {

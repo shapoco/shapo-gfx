@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "shapoco/gfx2d/fonts.hpp"
+#include "shapoco/gfx2d/noise.hpp"
 
 // Windmill model generated from model/windmill.glb with bin/gltf2cpp
 #include "model/windmill.hpp"
@@ -34,32 +35,41 @@ void demo3dProfileMark(const char *part);
 // here they are generated at startup). RGB565_SWAPPED: byte-swapped in memory.
 
 static uint16_t checkerPixels[64 * 64];
-static uint16_t envPixels[64 * 64];
+static constexpr int ENV_N = 64;
+static uint16_t envPixels[ENV_N * ENV_N];
 
 static const g3::Texture texChecker = {g3::PixelFormat::RGB565_SWAPPED, 64, 64,
                                        128, checkerPixels};
-static const g3::Texture texEnv = {g3::PixelFormat::RGB565_SWAPPED, 64, 64, 128,
-                                   envPixels};
+static const g3::Texture texEnv = {g3::PixelFormat::RGB565_SWAPPED, ENV_N, ENV_N,
+                                   ENV_N * 2, envPixels};
 
-// Deterministic 2D hash (0..1)
-static float hash2(int x, int y) {
-  uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
-  h = (h ^ (h >> 13)) * 1274126177u;
-  h ^= h >> 16;
-  return (float)(h & 0xffff) / 65535.0f;
-}
+// Where the reflections are seen from: the middle of the chrome torus
+static constexpr vec3f ENV_EYE = {0, 0.5f, 0};
+static constexpr float FLOOR_Y = -1.2f, FLOOR_SIZE = 7.0f;
 
-// Value noise (smoothly interpolated hash)
-static float valueNoise(float x, float y) {
-  int xi = (int)std::floor(x), yi = (int)std::floor(y);
-  float fx = x - xi, fy = y - yi;
-  fx = fx * fx * (3 - 2 * fx);  // smoothstep
-  fy = fy * fy * (3 - 2 * fy);
-  float n00 = hash2(xi, yi), n10 = hash2(xi + 1, yi);
-  float n01 = hash2(xi, yi + 1), n11 = hash2(xi + 1, yi + 1);
-  float n0 = n00 + (n10 - n00) * fx;
-  float n1 = n01 + (n11 - n01) * fx;
-  return n0 + (n1 - n0) * fy;
+// What the environment holds in the direction d of the world
+static colorf environment(const vec3f &d) {
+  if (d.y >= 0) {
+    // Sky: darker at the horizon, brighter towards the zenith, with clouds on
+    // a plane overhead
+    const float h = std::sqrt(d.y);
+    const colorf sky = g3::lerp(colorf{0.15f, 0.2f, 0.35f, 1},
+                                colorf{0.5f, 0.65f, 0.85f, 1}, h);
+    const float k = 2.0f / (d.y + 0.25f);
+    const float n = g2::fbm(d.x * k + 5.0f, d.z * k + 5.0f, 2);
+    const float cloud = g3::smoothstep(0.0f, 0.6f, n) * 0.7f;
+    return g3::lerp(sky, colorf{1, 1, 0.95f, 1}, cloud);
+  }
+  // The floor in its checkerboard (4 x 4 fields), and the dark around it
+  const float t = (FLOOR_Y - ENV_EYE.y) / d.y;
+  const float u = (ENV_EYE.x + d.x * t) / FLOOR_SIZE + 0.5f;
+  const float v = (ENV_EYE.z + d.z * t) / FLOOR_SIZE + 0.5f;
+  if (u < 0 || u >= 1 || v < 0 || v >= 1) {
+    return g3::lerp(colorf{0.15f, 0.2f, 0.35f, 1}, colorf{0.05f, 0.05f, 0.1f, 1},
+                    std::sqrt(-d.y));
+  }
+  return (((int)(u * 4) ^ (int)(v * 4)) & 1) ? colorf{0.85f, 0.85f, 0.9f, 1}
+                                             : colorf{0.35f, 0.4f, 0.5f, 1};
 }
 
 static void generateTextures() {
@@ -71,46 +81,21 @@ static void generateTextures() {
                                     : g2::packRgb565Swapped(0.35f, 0.4f, 0.5f);
     }
   }
-  // Environment map:
-  // - upper half (v < 0.5): sky gradient with additive cloud noise
-  // - lower half (v >= 0.5): checkerboard that looks like a reflection of the
-  // floor
-  for (int y = 0; y < 64; y++) {
-    for (int x = 0; x < 64; x++) {
-      float u = (x + 0.5f) / 64.0f;
-      float v = (y + 0.5f) / 64.0f;
-      float r, g, b;
-      if (v < 0.5f) {
-        // Sky: bright at the zenith (v=0), darker towards the horizon (v=0.5)
-        float sky = 1.0f - v * 2.0f;
-        r = 0.15f + 0.4f * sky;
-        g = 0.2f + 0.5f * sky;
-        b = 0.35f + 0.55f * sky;
-        // Clouds: two octaves of value noise, added
-        float n = valueNoise(u * 6.0f, v * 6.0f) * 0.65f +
-                  valueNoise(u * 13.0f, v * 13.0f) * 0.35f;
-        float cloud = (n - 0.45f) * 1.6f;
-        if (cloud > 0) {
-          r += cloud;
-          g += cloud;
-          b += cloud * 0.9f;
-        }
-      } else {
-        // Floor reflection: checkerboard in the floor colors, fading towards
-        // the bottom
-        bool c = ((x >> 3) ^ ((y - 32) >> 3)) & 1;
-        float fade = 1.0f - (v - 0.5f) * 1.2f;
-        if (c) {
-          r = 0.85f * fade;
-          g = 0.85f * fade;
-          b = 0.9f * fade;
-        } else {
-          r = 0.35f * fade;
-          g = 0.4f * fade;
-          b = 0.5f * fade;
-        }
+  // Environment map: every direction around the torus (g3::envMapDir), the
+  // mean of 3 x 3 samples per texel as the map is small
+  for (int y = 0; y < ENV_N; y++) {
+    for (int x = 0; x < ENV_N; x++) {
+      colorf sum = {0, 0, 0, 0};
+      for (int k = 0; k < 9; k++) {
+        const float u = (x + (k % 3 + 0.5f) / 3) / ENV_N;
+        const float v = (y + (k / 3 + 0.5f) / 3) / ENV_N;
+        const colorf c = environment(g3::envMapDir(u, v));
+        sum.r += c.r;
+        sum.g += c.g;
+        sum.b += c.b;
       }
-      envPixels[y * 64 + x] = g2::packRgb565Swapped(r, g, b);
+      envPixels[y * ENV_N + x] =
+          g2::packRgb565Swapped(sum.r / 9, sum.g / 9, sum.b / 9);
     }
   }
 }
@@ -184,7 +169,9 @@ void sceneBuild(g3::Graphics3D &r, float t, float yaw, float pitch, float dist,
   r.rotate(yaw, 0, 1, 0);
   r.translate(0, -0.2f, 0);
 
-  // Lights (specified in world space)
+  // The environment map and the lights are given in world space: this is where
+  // the current matrix holds just the camera
+  r.setEnvironmentMapAxes();
   r.enableParallelLight({-0.5f, -1.0f, -0.6f}, {1.0f, 0.98f, 0.9f, 1.0f});
   r.enableEnvironmentLight({0.25f, 0.28f, 0.38f, 1.0f});
   DEMO3D_MARK("setup");

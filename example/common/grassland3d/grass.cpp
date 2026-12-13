@@ -52,18 +52,18 @@ void Grass::paintTuft(uint16_t *tex, uint32_t seed) {
     const float hw = rng.range(1.2f, 2.6f);
     const float shade = (0.55f + 0.45f * depth) * rng.range(0.85f, 1.1f);
     // Three segments: foot, middle, tip
-    const colorf c0 = GROUND, c1 = lerpc(GROUND, TIP, 0.45f), c2 = TIP;
+    const colorf c0 = GROUND, c1 = lerp(GROUND, TIP, 0.45f), c2 = TIP;
     const colorf cols[3] = {{c0.r * shade, c0.g * shade, c0.b * shade, 1},
                             {c1.r * shade, c1.g * shade, c1.b * shade, 1},
                             {c2.r * shade, c2.g * shade, c2.b * shade, 1}};
     for (int seg = 0; seg < 3; seg++) {
       const float t0 = seg / 3.0f, t1 = (seg + 1) / 3.0f;
       const float w0 = hw * (1.0f - t0), w1 = hw * (1.0f - t1);
-      const float x0 = lerpf(bx, tx, t0), y0 = lerpf(by, ty, t0);
-      const float x1 = lerpf(bx, tx, t1), y1 = lerpf(by, ty, t1);
+      const float x0 = lerp(bx, tx, t0), y0 = lerp(by, ty, t0);
+      const float x1 = lerp(bx, tx, t1), y1 = lerp(by, ty, t1);
       const g2::vec2i quad[4] = {{(int)(x0 - w0), (int)y0}, {(int)(x0 + w0), (int)y0},
                                  {(int)(x1 + w1 + 0.5f), (int)y1}, {(int)(x1 - w1), (int)y1}};
-      g.fillPolygon(quad, 4, toColor(cols[seg]));
+      g.fillPolygon(quad, 4, g2::makeColorF(cols[seg]));
     }
   }
 }
@@ -84,10 +84,10 @@ void Grass::build(g3::Graphics3D &r, const Frame &f) {
       int dx, dz;
       ringCell(ring, k, dx, dz);
       const int cx = cx0 + dx, cz = cz0 + dz;
-      const uint32_t h = hash2u(cx, cz, 120);
-      if (hash1(h ^ 0x3c3c3cu) > fill) continue;
-      const float x = (cx + 0.1f + 0.8f * hash1(h)) * CELL;
-      const float z = (cz + 0.1f + 0.8f * hash1(h ^ 0x1234567u)) * CELL;
+      const uint32_t h = hash32(cx, cz, 120);
+      if (hash01(h ^ 0x3c3c3cu) > fill) continue;
+      const float x = (cx + 0.1f + 0.8f * hash01(h)) * CELL;
+      const float z = (cz + 0.1f + 0.8f * hash01(h ^ 0x1234567u)) * CELL;
       const float ddx = x - cam.eye.x, ddz = z - cam.eye.z;
       const float dist = std::sqrt(ddx * ddx + ddz * ddz);
       // Not right under the camera, where a picture would be blown up
@@ -95,18 +95,18 @@ void Grass::build(g3::Graphics3D &r, const Frame &f) {
       if (dist > TUFT_RADIUS || dist < 1.2f) continue;
       if (dist > 2.5f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
       // Sizes from a hand's breadth to a bush, most of them small
-      const float u = hash1(h ^ 0xabcdefu);
+      const float u = hash01(h ^ 0xabcdefu);
       const float s = 0.45f + 1.4f * u * u * u;
       const float y = f.groundAt(x, z) - 0.04f * s;
-      const float halfW = 1.2f * s, height = 0.4f * s * (0.85f + 0.3f * hash1(h ^ 0x5a5au));
+      const float halfW = 1.2f * s, height = 0.4f * s * (0.85f + 0.3f * hash01(h ^ 0x5a5au));
       if (y + height < f.waterLevel) continue;  // sunk (the water hides the rest of a wet one)
       const vec2f sw = f.sway(x, z);
       const vec3f lean = {sw.x * height * 0.9f, 0, sw.y * height * 0.9f};
       const vec3f base = {x, y, z};
-      const float tone = 0.85f + 0.25f * hash1(h ^ 0x777u);
+      const float tone = 0.85f + 0.25f * hash01(h ^ 0x777u);
       const colorf c = f.shade({tone, tone, tone, 1}, {0, 1, 0}, dist,
                                World::cloudShadow(x, z, f.windPhase));
-      const g2::Color col = toColor(c);
+      const g2::Color col = g2::makeColorF(c);
       // Mirrored by its hash, for twice the variety
       const float u0 = (h & 0x8000u) ? 1.0f : 0.0f, u1 = 1.0f - u0;
       g3::Vertex *v = tuftVerts_ + n * 4;

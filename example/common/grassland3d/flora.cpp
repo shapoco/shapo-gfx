@@ -49,11 +49,11 @@ const uint8_t ICO_F[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},   {0, 7, 10}, {
 vec3f roughen(const vec3f &d, uint32_t seed) {
   const int qx = (int)std::lround(d.x * 1000.0f), qy = (int)std::lround(d.y * 1000.0f),
             qz = (int)std::lround(d.z * 1000.0f);
-  const uint32_t h = hash2u(qx * 31 + qz, qy, seed + 9);
+  const uint32_t h = hash32(qx * 31 + qz, qy, seed + 9);
   const float n = fbm(d.x * 1.7f + 5.0f, d.z * 1.7f + d.y * 1.1f, 3, seed);
   const float n2 = fbm(d.y * 3.1f, d.x * 2.9f - d.z * 2.3f, 2, seed + 1);
-  const float bump = hash1(h) - 0.5f;
-  const vec3f slide = {hash1(h ^ 0x1111u) - 0.5f, hash1(h ^ 0x2222u) - 0.5f, hash1(h ^ 0x3333u) - 0.5f};
+  const float bump = hash01(h) - 0.5f;
+  const vec3f slide = {hash01(h ^ 0x1111u) - 0.5f, hash01(h ^ 0x2222u) - 0.5f, hash01(h ^ 0x3333u) - 0.5f};
   vec3f p = d + slide * 0.44f;  // along the surface, roughly: most of an edge at most
   p = g3::normalize(p) * (1.0f + 0.30f * n + 0.10f * n2 + 0.26f * bump);
   return p;
@@ -301,7 +301,7 @@ Flora::TreeCard Flora::measureTree(const uint16_t *tex, int n) {
 void Flora::putFlower(g3::Vertex *v, const vec3f &head, const vec3f &n, const vec3f &a,
                       const vec3f &b, float s, float yaw0, const vec3f &foot, const vec3f &side,
                       const colorf &petal, const colorf &root, const colorf &stem) {
-  const g2::Color cPetal = toColor(petal), cRoot = toColor(root), cMid = toColor(lerpc(root, petal, 0.55f));
+  const g2::Color cPetal = g2::makeColorF(petal), cRoot = g2::makeColorF(root), cMid = g2::makeColorF(lerp(root, petal, 0.55f));
   int k = 0;
   for (int p = 0; p < PETALS; p++) {
     const float ang = yaw0 + p * (2 * PI / PETALS);
@@ -316,7 +316,7 @@ void Flora::putFlower(g3::Vertex *v, const vec3f &head, const vec3f &n, const ve
       v[k++] = {pos, n, {0, 0}, c};
     }
   }
-  const g2::Color cStem = toColor(stem), cStemTop = toColor(lerpc(stem, {0.5f, 0.75f, 0.3f, 1}, 0.4f));
+  const g2::Color cStem = g2::makeColorF(stem), cStemTop = g2::makeColorF(lerp(stem, {0.5f, 0.75f, 0.3f, 1}, 0.4f));
   const float hw = 0.11f * s;
   v[k++] = {foot - side * hw, {0, 1, 0}, {0, 0}, cStem};
   v[k++] = {foot + side * hw, {0, 1, 0}, {0, 0}, cStem};
@@ -434,7 +434,7 @@ void Flora::buildTree(int kind) {
     const float lump = 1.0f + 0.28f * fbm(dir.x * 1.6f + dir.y * 0.9f + 3.0f, dir.z * 1.5f - dir.y * 1.2f, 2, seed);
     const vec3f p = center + vec3f{dir.x * radii.x, dir.y * radii.y, dir.z * radii.z} * (rho * lump);
     // Large at the heart, small at the edge
-    const float size = lerpf(1.5f, 0.3f, smoothstep(0.15f, 1.0f, rho)) * rng.range(0.75f, 1.25f);
+    const float size = lerp(1.5f, 0.3f, smoothstep(0.15f, 1.0f, rho)) * rng.range(0.75f, 1.25f);
     // The plane: inner triangles lie roughly along the surface (they are
     // there to cover the inside), the outer ones face every which way
     vec3f nrm = {rng.range(-1.0f, 1.0f), rng.range(-1.0f, 1.0f), rng.range(-1.0f, 1.0f)};
@@ -446,7 +446,7 @@ void Flora::buildTree(int kind) {
     const float up = (p.y - center.y) / radii.y;  // -1..1
     float b = 0.2f + 0.45f * rho + 0.35f * clampf(up * 0.5f + 0.5f, 0, 1);
     b = clampf(b * rng.range(0.8f, 1.2f), 0, 1);
-    const g2::Color c = toColor(lerpc(dark, light, b));
+    const g2::Color c = g2::makeColorF(lerp(dark, light, b));
     // Lit by a normal pointing out of the crown, so the sun side is brighter
     const vec3f lit = g3::normalize(vec3f{p.x - center.x, (p.y - center.y) * 1.3f, p.z - center.z});
     for (int j = 0; j < 3; j++) {
@@ -543,7 +543,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
       // the trunk's narrow strip and the crown's wide one (see measureTree);
       // a shrub one card, the crown's upper half standing on the ground
       const vec3f base = {t.pos.x, t.pos.y - 0.25f * t.scale, t.pos.z};
-      const g2::Color col = toColor({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1});
+      const g2::Color col = g2::makeColorF({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1});
       const TreeCard &tc = treeCards_[t.kind];
       const float texel = 2 * TREE_EXTENT * t.scale / TREE_TEX;  // meters per texel
       // Rows y0..y1 (inclusive) of the picture, its bottom yb meters over
@@ -585,7 +585,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
       const float hw = std::fmax(k.size.x, k.size.z) * ROCK_EXTENT;
       cards[nc++] = {{k.pos.x, k.pos.y - k.size.y * ROCK_EXTENT, k.pos.z}, right * hw,
                      {0, 2 * k.size.y * ROCK_EXTENT, 0}, facing, &rockMat_,
-                     toColor({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1}), 0, 0, 1, 1};
+                     g2::makeColorF({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1}), 0, 0, 1, 1};
     }
   }
 
@@ -621,26 +621,26 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
         const float fill = 0.05f + 0.11f * World::flowerDensity(bxc, bzc);
         for (int cj = 0; cj < BLOCK * BLOCK && nPts < FLOWER_POINTS_MAX; cj++) {
           const int cx = (bx0 + dx) * BLOCK + (cj & 3), cz = (bz0 + dz) * BLOCK + (cj >> 2);
-          const uint32_t h = hash2u(cx, cz, 140);
-          if (hash1(h ^ 0xabcu) > fill) continue;
-          const float x = cx + hash1(h), z = cz + hash1(h ^ 0x77777u);
+          const uint32_t h = hash32(cx, cz, 140);
+          if (hash01(h ^ 0xabcu) > fill) continue;
+          const float x = cx + hash01(h), z = cz + hash01(h ^ 0x77777u);
           const float ddx = x - cam.eye.x, ddz = z - cam.eye.z;
           const float d2 = ddx * ddx + ddz * ddz;
           if (d2 > FLOWER_RADIUS * FLOWER_RADIUS) continue;
           if (d2 > 4.0f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
           const float dist = std::sqrt(d2);
-          const float hue = hash1(h ^ 0x5555u);  // 0 yellow .. 1 red
-          const colorf petal = hue < 0.5f ? lerpc({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
-                                          : lerpc({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
+          const float hue = hash01(h ^ 0x5555u);  // 0 yellow .. 1 red
+          const colorf petal = hue < 0.5f ? lerp({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
+                                          : lerp({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
           const float cover = World::cloudShadow(x, z, f.windPhase);
           const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
-          const float s = 0.09f + 0.05f * hash1(h ^ 0x999u);
+          const float s = 0.09f + 0.05f * hash01(h ^ 0x999u);
           const float ground = f.groundAt(x, z);
           if (ground < f.waterLevel + 0.25f) continue;  // no flowers in the water
-          const float height = 0.16f + 0.14f * hash1(h ^ 0x4321u);
+          const float height = 0.16f + 0.14f * hash01(h ^ 0x4321u);
           // The wind bends the stem: the head moves, the foot stays
           const vec2f sw = f.sway(x, z);
-          const float bend = height * (0.8f + 0.4f * hash1(h ^ 0x8181u));
+          const float bend = height * (0.8f + 0.4f * hash01(h ^ 0x8181u));
           const vec3f head = {x + sw.x * bend, ground + height - (sw.x * sw.x + sw.y * sw.y) * bend,
                               z + sw.y * bend};
           if (dist < d3d && n3 < FLOWERS_3D_MAX) {
@@ -648,8 +648,8 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
             // leaning from vertical by `tilt` (up to 20 degrees, so that the
             // switch to a card, which shows one seen from the side, does not
             // show) towards the yaw direction
-            const float yaw = hash1(h ^ 0x2468u) * 2 * PI;
-            const float tilt = (20.0f * PI / 180.0f) * hash1(h ^ 0x1357u);
+            const float yaw = hash01(h ^ 0x2468u) * 2 * PI;
+            const float tilt = (20.0f * PI / 180.0f) * hash01(h ^ 0x1357u);
             const float st = std::sin(tilt), ct = std::cos(tilt), sy = std::sin(yaw), cy = std::cos(yaw);
             const vec3f nrm = {st * sy, ct, st * cy};
             const vec3f a = {cy, 0, -sy};             // across the lean, horizontal
@@ -657,21 +657,21 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
             const colorf white = f.shade({1, 1, 0.95f, 1}, {0, 1, 0}, dist, cover);
             const colorf stem = f.shade(STEM_GREEN, {0, 1, 0}, dist, cover);
             putFlower(flowerVerts_ + n3 * FLOWER_VERTS, head, nrm, a, b, s,
-                      hash1(h ^ 0x6c6cu) * 2 * PI, {x, ground - 0.01f, z}, right, c, white, stem);
+                      hash01(h ^ 0x6c6cu) * 2 * PI, {x, ground - 0.01f, z}, right, c, white, stem);
             n3++;
           } else if (dist < dCard && nc < CARDS_MAX) {
             const float e = FLOWER_EXTENT * s;
-            cards[nc++] = {head - vec3f{0, e, 0}, right * e, {0, 2 * e, 0}, facing, &flowerMat_, toColor(c),
+            cards[nc++] = {head - vec3f{0, e, 0}, right * e, {0, 2 * e, 0}, facing, &flowerMat_, g2::makeColorF(c),
                            0, 0, 1, 1};
             if (dist < dStem && nStems < FLOWER_CARDS_MAX) {
-              const g2::Color scol = toColor(f.shade(STEM_GREEN, {0, 1, 0}, dist, cover));
+              const g2::Color scol = g2::makeColorF(f.shade(STEM_GREEN, {0, 1, 0}, dist, cover));
               stemVerts_[nStems * 2] = {{x, ground, z}, {0, 1, 0}, {0, 0}, scol};
               stemVerts_[nStems * 2 + 1] = {head, {0, 1, 0}, {0, 0}, scol};
               nStems++;
             }
           } else {
             pointSize_[nPts] = dist < dPoint2 ? 2 : 1;
-            pointVerts_[nPts++] = {head, {0, 1, 0}, {0, 0}, toColor(c)};
+            pointVerts_[nPts++] = {head, {0, 1, 0}, {0, 0}, g2::makeColorF(c)};
           }
         }
       }
