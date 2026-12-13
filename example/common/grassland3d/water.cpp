@@ -123,12 +123,7 @@ bool Water::init(Pool &pool, int width, int height, const Frame &f) {
     for (int x = 0; x < 64; x++) {
       float v = 0, amp = 0.5f;
       for (int period = 8, o = 0; o < 3; o++, period *= 2, amp *= 0.5f) {
-        const float u = (float)(x * period) / 64, w = (float)(y * period) / 64;
-        const int x0 = (int)u, y0 = (int)w, x1 = (x0 + 1) % period, y1 = (y0 + 1) % period;
-        const float fx = smoothstep(0, 1, u - x0), fy = smoothstep(0, 1, w - y0);
-        const uint32_t seed = 900u + (uint32_t)o;
-        v += amp * lerp(lerp(hash01(x0, y0, seed), hash01(x1, y0, seed), fx),
-                        lerp(hash01(x0, y1, seed), hash01(x1, y1, seed), fx), fy);
+        v += amp * tileNoise(x / 64.0f, y / 64.0f, period, 900u + (uint32_t)o);
       }
       wind_[y * 64 + x] = (uint8_t)(255.0f * smoothstep(0.25f, 0.62f, v));
     }
@@ -149,16 +144,18 @@ bool Water::init(Pool &pool, int width, int height, const Frame &f) {
   for (int i = 0; i < RAMP; i++) {
     const float el = i * (PI / 2) / RAMP, share = reflectance(el);
     fresnel_[i] = (uint8_t)(share * 32.0f + 0.5f);
-    const colorf sky = Sky::rowColor(el * 1.3f);
+    const colorf deep = surfaceColor(el), shallow = lerp(sand, Sky::rowColor(el * 1.3f), share);
     for (int h = 0; h < HAZES; h++) {
       const float haze = (float)h / (HAZES - 1);
-      ramps_[h * RAMP + i] = pack565(lerp(lerp(DEEP, sky, share), f.hazeColor, haze));
+      ramps_[h * RAMP + i] = pack565(lerp(deep, f.hazeColor, haze));
       ramps_[(2 * HAZES + h) * RAMP + i] = g2::bswap16(ramps_[h * RAMP + i]);
-      ramps_[(HAZES + h) * RAMP + i] = pack565(lerp(lerp(sand, sky, share), f.hazeColor, haze));
+      ramps_[(HAZES + h) * RAMP + i] = pack565(lerp(shallow, f.hazeColor, haze));
     }
   }
   return true;
 }
+
+colorf Water::surfaceColor(float el) { return lerp(DEEP, Sky::rowColor(el * 1.3f), reflectance(el)); }
 
 float Water::depthAt(float x, float z) const {
   constexpr float TO_MAP = 1.0f / (MAP_N * MAP_CELL);
@@ -180,7 +177,7 @@ void Water::update(const Frame &f, const World &world, float sun, int slot) {
 
 void Water::updateRows(const Frame &f, Slot &s, int firstRow, int endRow) {
   const Camera &cam = f.cam;
-  const float fy = (height_ * 0.5f) / std::tan(cam.fovY * 0.5f);
+  const float fy = cam.focal(height_);
   const float above = std::fmax(0.05f, cam.eye.y - f.waterLevel);
   const float sp = std::sin(cam.pitch), cp = std::cos(cam.pitch);
   const vec2f fwd = {-std::sin(cam.yaw), -std::cos(cam.yaw)}, rt = {cam.right.x, cam.right.z};
@@ -296,7 +293,7 @@ void Water::updateRows(const Frame &f, Slot &s, int firstRow, int endRow) {
 // The march over the ground also tells the rows water shows on
 void Water::updateLand(const Frame &f, const World &world, Slot &s, int &firstRow, int &endRow) {
   const Camera &cam = f.cam;
-  const float fy = (height_ * 0.5f) / std::tan(cam.fovY * 0.5f);
+  const float fy = cam.focal(height_);
   const float above = std::fmax(0.05f, cam.eye.y - f.waterLevel);
   const float sp = std::sin(cam.pitch), cp = std::cos(cam.pitch);
   const vec2f fwd = {-std::sin(cam.yaw), -std::cos(cam.yaw)}, rt = {cam.right.x, cam.right.z};

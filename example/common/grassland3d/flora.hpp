@@ -36,7 +36,6 @@ class Flora {
   // Add everything around the camera to the current layer.
   void build(g3::Graphics3D &r, const Frame &f, const World &w, int slot);
   void setTree3dDistance(float d) { tree3d_ = d; }
-  float tree3dDistance() const { return tree3d_; }
   // The trees' pictures, for inspection (ARGB4444, treeTextureSize() square)
   static constexpr int TREE_KINDS = 2;
   const uint16_t *treeImpostor(int kind) const { return treeTex_[kind]; }
@@ -122,8 +121,8 @@ class Flora {
   uint16_t *pointIdx_ = nullptr;      // FLOWER_POINTS_MAX
   uint8_t *pointSize_ = nullptr;      // FLOWER_POINTS_MAX, pixels
   uint16_t *treeTex_[TREE_KINDS] = {};  // TREE_TEX x TREE_TEX ARGB4444
-  uint16_t *rockTex_ = nullptr;       // 32 x 32 ARGB4444
-  uint16_t *flowerTex_ = nullptr;     // 32 x 32 ARGB4444
+  uint16_t *rockTex_ = nullptr;       // ROCK_TEX x ROCK_TEX ARGB4444
+  uint16_t *flowerTex_ = nullptr;     // FLOWER_TEX x FLOWER_TEX ARGB4444
   g3::Texture treeTexture_[TREE_KINDS] = {}, rockTexture_ = {}, flowerTexture_ = {};
   g3::Material treeMat_[TREE_KINDS] = {}, rockMat_ = {}, flowerMat_ = {};
   float tree3d_ = TREE_3D_DIST;

@@ -62,12 +62,21 @@ class Pool {
     return (T *)alloc(sizeof(T) * count, alignof(T) > 8 ? alignof(T) : 8);
   }
   size_t used() const { return used_; }
-  size_t size() const { return size_; }
 
  private:
   uint8_t *base_ = nullptr;
   size_t size_ = 0, used_ = 0;
 };
+
+// Value noise at (x, y), both 0..1, of `cells` x `cells` cells, whose opposite
+// edges match
+inline float tileNoise(float x, float y, int cells, uint32_t seed) {
+  const float fx = x * cells, fy = y * cells;
+  const int i = (int)fx, j = (int)fy;
+  const float tx = smoothstep(0, 1, fx - i), ty = smoothstep(0, 1, fy - j);
+  auto at = [&](int p, int q) { return hash01(p % cells, q % cells, seed); };
+  return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), ty);
+}
 
 // ---------------------------------------------------------------------------
 // The cells of a grid visited nearest first, by square rings around the
@@ -116,18 +125,6 @@ struct Camera {
     proj = mat4f::perspective(fovY, aspect, zNear, zFar);
     viewProj = proj * view;
   }
-  // Set the camera from an explicit basis (an off-screen view)
-  void setBasis(const vec3f &e, const vec3f &fwd, const vec3f &upHint, float fov, float asp) {
-    eye = e;
-    fovY = fov;
-    aspect = asp;
-    forward = g3::normalize(fwd);
-    right = g3::normalize(g3::cross(forward, upHint));
-    up = g3::cross(right, forward);
-    view = mat4f::lookAt(eye, eye + forward, upHint);
-    proj = mat4f::perspective(fovY, aspect, zNear, zFar);
-    viewProj = proj * view;
-  }
   // Apply the camera to a renderer whose matrix is the identity
   void apply(g3::Graphics3D &r) const {
     r.setPerspectiveProjection(fovY, aspect, zNear, zFar);
@@ -166,6 +163,8 @@ struct Camera {
     if (cosLimit >= 0) return d >= 0 && d * d >= cosLimit * cosLimit * len2;
     return d >= 0 || d * d <= cosLimit * cosLimit * len2;
   }
+  // The focal length in pixels of a frame h pixels high
+  float focal(int h) const { return h * 0.5f / std::tan(fovY * 0.5f); }
   float fovX() const { return 2.0f * std::atan(std::tan(fovY * 0.5f) * aspect); }
   // cos of (half the horizontal field of view + margin radians)
   float cosHalfFovX(float margin) const { return std::cos(fovX() * 0.5f + margin); }

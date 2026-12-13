@@ -25,8 +25,7 @@
 //
 // The slopes are evaluated every 8 pixels, linear in between. (Custom
 // shaders are an option of the library, SHAPOGFX3D_SHADER, which the demo
-// needs. The cubes' environment map traces the lakes
-// itself, see envmap.hpp.)
+// needs.)
 
 #include "common.hpp"
 #include "world.hpp"
@@ -47,6 +46,9 @@ class Water {
   void update(const Frame &f, const World &world, float sun, int slot = 0);
   // Add the plate to the current layer, as updated in slot `slot`
   void build(g3::Graphics3D &r, const Frame &f, int slot = 0);
+  // The color of calm deep water seen at an elevation (radians) below the
+  // horizon, without the haze
+  static colorf surfaceColor(float el);
   // The screen position of the sun's image in the surface, when it lies on
   // water in view of the camera (the lens flare goes there); the strength
   // of the reflection at that angle in `strength`

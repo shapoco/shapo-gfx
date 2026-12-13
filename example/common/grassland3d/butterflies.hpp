@@ -24,7 +24,6 @@ class Butterflies {
   void update(const Frame &f);
   // Add the wings and the scales to the current layer
   void build(g3::Graphics3D &r, const Frame &f);
-  vec3f position(int i) const { return bf_[i].pos; }
 
  private:
   struct Butterfly {

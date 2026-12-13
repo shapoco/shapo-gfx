@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "grass.hpp"
+#include "water.hpp"
 
 namespace grassland3d {
 
@@ -13,16 +14,8 @@ constexpr float MARCH_GROWTH = 0.01f;    // the least step per meter of distance
 // The projection has equal areas: each texel is a cone of 16 / N^2 sr
 constexpr float CONE_HALF = 2.0f / EnvMap::N;
 constexpr int TILE = 16;                 // the objects are looked up by tiles of this many texels
-constexpr colorf DEEP = {0.05f, 0.20f, 0.28f, 1};   // the water's own color, as water.cpp
 constexpr colorf CROWN = {0.40f, 0.64f, 0.28f, 1};  // between the crowns' dark and light greens
 constexpr colorf ROCK = {0.52f, 0.49f, 0.43f, 1};   // the stone of flora.cpp, on average
-
-// The water's share of mirrored sky at an elevation below the horizon, as
-// water.cpp
-float reflectance(float el) {
-  const float c = 1.0f - std::sin(el);
-  return 0.18f + 0.82f * c * c * c;
-}
 
 // The area of the overlap of two discs of radii r1 and r2 whose centers are
 // d apart
@@ -49,6 +42,8 @@ struct EnvMap::Object {
   float cover;   // cloud shadow over it
 };
 
+size_t EnvMap::workBytes() { return (sizeof(Object) + sizeof(Object *)) * OBJECTS_MAX; }
+
 bool EnvMap::init(Pool &pool) {
   tex_ = pool.array<uint16_t>((size_t)N * N);
   if (!tex_) return false;
@@ -58,7 +53,7 @@ bool EnvMap::init(Pool &pool) {
 }
 
 void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye,
-                    void (*progress)(float)) {
+                    void *work, void (*progress)(float)) {
   // The highest ground within reach: a ray is above it until it comes down
   // to that height, so the march starts there
   groundMax_ = -1e9f;
@@ -71,7 +66,7 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
 
   // The objects: the crowns of the trees (the trunks are too thin to show
   // from 200 m up) and the rocks, in the shade of the clouds over them
-  static Object objs[OBJECTS_MAX];
+  Object *const objs = (Object *)work;
   int objCount = 0;
   auto add = [&](const vec3f &c, const vec3f &radii, float yaw, const colorf &color, float cover) {
     Object &o = objs[objCount++];
@@ -104,7 +99,7 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
   // Far ones first, so that a near one paints over them
   std::sort(objs, objs + objCount, [](const Object &a, const Object &b) { return a.dist > b.dist; });
 
-  static const Object *tile[OBJECTS_MAX];
+  const Object **const tile = (const Object **)(objs + OBJECTS_MAX);
   float ground = 0;
   for (int tj = 0; tj < N; tj += TILE) {
     if (progress) progress((float)tj / N);
@@ -206,8 +201,7 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
     if (p.y < f.waterLevel) {
       const float tWater = (f.waterLevel - eye.y) / d.y;
       const float el = std::asin(clampf(-d.y, 0, 1));  // the elevation the surface mirrors
-      const colorf mirrored = lerp(DEEP, Sky::rowColor(el), reflectance(el));
-      return lerp(mirrored, f.hazeColor, f.haze(tWater));
+      return lerp(Water::surfaceColor(el), f.hazeColor, f.haze(tWater));
     }
     vec3f n = {0, 1, 0};
     if (hit) {

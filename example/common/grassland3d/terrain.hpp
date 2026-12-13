@@ -42,7 +42,7 @@ class Terrain : public HeightField {
   bool ringBuilt_[RINGS] = {};
   static constexpr int INDICES = CELLS * CELLS * 15;
   uint16_t *indices_ = nullptr;   // INDICES (two triangles per cell, more where one is cut)
-  float *inView_ = nullptr;       // VERTS x VERTS, 1 where the vertex is in view
+  uint8_t *inView_ = nullptr;     // VERTS x VERTS, 1 where the vertex is in view
   uint8_t sand_[RINGS][VERTS * VERTS] = {};  // the sandiness of the grid's vertices, 0..255
 };
 

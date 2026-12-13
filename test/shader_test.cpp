@@ -284,6 +284,16 @@ static void fsPosition(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   seen.ok &= a.texture == nullptr;
   seen.pixels += a.n;
 }
+// ... and so do the buffer's without one
+static void fsBufferUv(const g3::SpanShaderContext &, g3::SpanArgs &a) {
+  for (int i = 0; i < a.n; i++) {
+    const float u = (float)g3::SpanArgs::step(a.u, a.du, i) / 65536;
+    const float v = (float)g3::SpanArgs::step(a.v, a.dv, i) / 65536;
+    seen.ok &= std::fabs(u - (a.screenX + i + 0.5f) / W) < 0.01f &&
+               std::fabs(v - (a.screenY + 0.5f) / H) < 0.01f;
+  }
+  seen.pixels += a.n;
+}
 static void testUvFlag() {
   static const g3::Shader s = {vsPosition, fsPosition, nullptr,
                                g3::ShaderFlags::UV};
@@ -297,6 +307,16 @@ static void testUvFlag() {
   putScreenQuad(r, m, -5);
   CHECK_EQ(r.getStats().triCount, 2);
   CHECK_EQ(r.getStats().triBytes, 2 * r.primitiveBytes(true, false, true));
+  std::memset(&seen, 0, sizeof(seen));
+  seen.ok = true;
+  draw(r, out);
+  CHECK(seen.ok);
+  CHECK_EQ(seen.pixels, W * H);
+  static const g3::Shader noVertex = {nullptr, fsBufferUv, nullptr,
+                                      g3::ShaderFlags::UV};
+  const g3::Material m3 = material(&noVertex);
+  beginScreen(r);
+  putScreenQuad(r, m3, -5);
   std::memset(&seen, 0, sizeof(seen));
   seen.ok = true;
   draw(r, out);

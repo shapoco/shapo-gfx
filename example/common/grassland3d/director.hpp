@@ -40,7 +40,6 @@ class Director {
   Subject subject() const { return shot_.subject; }
   // Every shot from now on is of this subject (for looking at one thing)
   void forceSubject(Subject s) { forced_ = s; hasForced_ = true; }
-  vec3f subjectPosition() const { return shot_.target; }
   // Where the butterflies should be spawned for this shot
   vec3f interestPoint() const { return shot_.interest; }
   int shotIndex() const { return shotIndex_; }

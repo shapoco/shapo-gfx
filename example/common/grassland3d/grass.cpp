@@ -158,7 +158,7 @@ void Grass::update(const Frame &f, int slot) {
   s.ahead = {-std::sin(c.yaw), -std::cos(c.yaw)};
   s.right = {c.right.x, c.right.z};
   s.sinPitch = std::sin(c.pitch), s.cosPitch = std::cos(c.pitch);
-  s.focal = f.height * 0.5f / std::tan(c.fovY * 0.5f);
+  s.focal = c.focal(f.height);
   s.cx = f.width * 0.5f, s.cy = f.height * 0.5f;
   const float nf2 = 1.0f / (2 * c.zNear * c.zFar);
   s.invDepth0 = (c.zFar + c.zNear) * nf2;

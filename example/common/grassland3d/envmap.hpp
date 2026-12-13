@@ -26,9 +26,11 @@ class EnvMap {
   bool init(Pool &pool);
   // Trace the map for the world seen from `eye` with the lighting, the haze
   // and the clouds of f (and the cloud shadows at its wind phase). It takes
-  // seconds on a device: `progress` is called with 0..1 now and then
+  // seconds on a device: `progress` is called with 0..1 now and then.
+  // `work`: workBytes() of memory, aligned to 8
   void render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye,
-              void (*progress)(float) = nullptr);
+              void *work, void (*progress)(float) = nullptr);
+  static size_t workBytes();
   const g3::Texture &texture() const { return texture_; }
   const uint16_t *texels() const { return tex_; }
 

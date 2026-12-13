@@ -88,7 +88,6 @@ class Demo {
   // The renderer of the presented frame
   g3::Graphics3D &renderer() { return r_[frontRenderer()]; }
   const g3::Graphics3D &renderer() const { return r_[frontRenderer()]; }
-  const Cubes &cubes() const { return cubes_; }
   const EnvMap &envMap() const { return envMap_; }
   const Flora &flora() const { return flora_; }
   int reflectedSunCount() const { return reflFlares_; }  // the sun's images in the cubes this frame

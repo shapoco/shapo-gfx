@@ -1456,7 +1456,7 @@ void Graphics3D::shadeVertexQ(const VertexQ &in, const PrimSetup &ps,
   }
 
 #if SHAPOGFX3D_TEXTURE
-  if (ps.tex) {
+  if (ps.texWq) {
     if (ps.envMap) {
       // Environment map UV from the reflection of the view vector:
       // R = I - 2 (n . I) n with I the unit vector from the eye to the
@@ -1557,7 +1557,7 @@ void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
   }
 
 #if SHAPOGFX3D_TEXTURE
-  if (ps.tex) {
+  if (ps.texW > 0) {
     vec2f uv;
     if (ps.envMap) {
       // Environment map UV from the reflection of the view vector:
@@ -3044,8 +3044,8 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   ps.dif[1] = fToFix(mat->diffuse.g, COLOR_SHIFT, 1 << 15);
   ps.dif[2] = fToFix(mat->diffuse.b, COLOR_SHIFT, 1 << 15);
   ps.alpha256 = fToFix(clamp01(mat->diffuse.a), 8, 256);
-  ps.texWq = ps.tex ? (int32_t)ps.tex->width : 0;
-  ps.texHq = ps.tex ? (int32_t)ps.tex->height : 0;
+  ps.texWq = (int32_t)ps.texW;
+  ps.texHq = (int32_t)ps.texH;
   ps.vertexColor = (mat->flags & MaterialFlags::VERTEX_COLOR) != 0;
   ps.add = mat->blendMode == BlendMode::ADD;
   if (!vb.vertices && !vb.fixed) {  // packed: decoded in integers

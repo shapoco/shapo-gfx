@@ -14,7 +14,6 @@ constexpr float RADIUS = 3.5f;           // of the whole crown, with a margin
 constexpr float CUT = 0.45f;             // half an edge of the octagon the crown is drawn as
 constexpr int TEXELS_PER_FRAME = 4096;   // traced by refresh()
 constexpr float NEED = 0.8f;             // pixels by which a picture may be off before it is traced anew
-
 constexpr float TURNED_MAX = 0.2f;       // radians, about: farther off the picture is of no use
 
 constexpr colorf DARK = {0.045f, 0.13f, 0.04f, 1}, MIDDLE = {0.17f, 0.38f, 0.09f, 1}, LIGHT = {0.55f, 0.76f, 0.26f, 1};
@@ -286,7 +285,7 @@ bool Crowns::put(g3::Graphics3D &r, int id, int kind, bool shrub, const vec3f &c
   s.kind = kind, s.shrub = shrub, s.yaw = yaw;
   s.rel = (f_->cam.eye - c) * (1.0f / scale);
   const float dist = std::sqrt(g3::dot(s.rel, s.rel));
-  const float focal = f_->height * 0.5f / std::tan(f_->cam.fovY * 0.5f), pixels = 2 * RADIUS * focal / dist;
+  const float focal = f_->cam.focal(f_->height), pixels = 2 * RADIUS * focal / dist;
   s.log2n = pixels < 80 ? LOG2_MAX - 2 : pixels < 220 ? LOG2_MAX - 1 : LOG2_MAX;
   // How far the parts of the picture are off by now: by the turn around the
   // crown and the change of distance, at the radius of the crown
@@ -396,6 +395,5 @@ void Crowns::refresh() {
     s.freeFrom = frame_ + 2;
   }
 }
-
 
 }  // namespace grassland3d

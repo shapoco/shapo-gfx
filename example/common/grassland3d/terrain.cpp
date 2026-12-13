@@ -16,7 +16,7 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 bool Terrain::init(Pool &pool) {
   verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
   indices_ = pool.array<uint16_t>(INDICES);
-  inView_ = pool.array<float>((size_t)VERTS * VERTS);
+  inView_ = pool.array<uint8_t>((size_t)VERTS * VERTS);
   if (!verts_ || !indices_ || !inView_) return false;
   return true;
 }
@@ -108,7 +108,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, const g3::Material &g
   for (int j = 0; j < VERTS; j++) {
     for (int i = 0; i < VERTS; i++) {
       g3::Vertex &v = vb[j * VERTS + i];
-      inView_[j * VERTS + i] = allInView || cam.inHorizontalFov(v.position, cosLimit) ? 1.0f : 0.0f;
+      inView_[j * VERTS + i] = allInView || cam.inHorizontalFov(v.position, cosLimit);
       v.color = Grass::vertexColor(f, v.position, v.normal, sand_[level][j * VERTS + i] / 255.0f);
     }
   }
@@ -195,7 +195,7 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, const g3::Material &g
         continue;
       }
       const int a = j * VERTS + i, b = a + 1, c = a + VERTS, d = c + 1;
-      if (inView_[a] + inView_[b] + inView_[c] + inView_[d] == 0) {
+      if (!(inView_[a] | inView_[b] | inView_[c] | inView_[d])) {
         // Behind or beside the camera, unless it is the cell under it
         const float px = x0 + (i + 0.5f) * cell, pz = z0 + (j + 0.5f) * cell;
         const float dx = px - cam.eye.x, dz = pz - cam.eye.z;

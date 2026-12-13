@@ -58,7 +58,8 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
 
   // The environment of the cubes: the world seen from their center, with
   // the clouds and their shadows where they are at the start
-  envMap_.render(frame_, world_, sky_, CUBES_CENTER, progress_);
+  if (offArenaBytes_ < EnvMap::workBytes()) return false;
+  envMap_.render(frame_, world_, sky_, CUBES_CENTER, offArena_, progress_);
   return true;
 }
 
@@ -177,7 +178,7 @@ void Demo::updateControl(float t, float dt) {
         cutPending_ = true;
       } else {
         // Look at the point tapped
-        const float fy = (height_ * 0.5f) / std::tan(cam.fovY * 0.5f);
+        const float fy = cam.focal(height_);
         const vec3f d = cam.forward + cam.right * ((downX_ + 0.5f - width_ * 0.5f) / fy) +
                         cam.up * ((height_ * 0.5f - (downY_ + 0.5f)) / fy);
         aimYaw_ = std::atan2(-d.x, -d.z);

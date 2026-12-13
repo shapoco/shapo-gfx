@@ -120,7 +120,7 @@ void forEachSphereFace(F f) {
 
 // The outline of a petal, (along it, across it) in head radii, from the root
 const float PETAL[6][2] = {{0.12f, 0}, {0.45f, 0.30f}, {0.85f, 0.26f},
-                                            {1.0f, 0},  {0.85f, -0.26f}, {0.45f, -0.30f}};
+                           {1.0f, 0},  {0.85f, -0.26f}, {0.45f, -0.30f}};
 
 }  // namespace
 
@@ -131,11 +131,7 @@ int Flora::treeTextureSize() { return TREE_TEX; }
 void Flora::paintStone(float *work) {
   constexpr int N = STONE_N;
   auto noise = [](int x, int y, int cells, uint32_t seed) {
-    const float fx = (float)x * cells / N, fy = (float)y * cells / N;
-    const int i = (int)fx, j = (int)fy;
-    const float tx = smoothstep(0, 1, fx - i), ty = smoothstep(0, 1, fy - j);
-    auto at = [&](int p, int q) { return hash01(p % cells, q % cells, seed); };
-    return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), ty);
+    return tileNoise((float)x / N, (float)y / N, cells, seed);
   };
   for (int y = 0; y < N; y++) {
     for (int x = 0; x < N; x++) {
@@ -280,7 +276,7 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   off.init(FLOWER_TEX, FLOWER_TEX, arena, arenaBytes);
   paintImpostor(off, scratch, flowerTex_, FLOWER_TEX, FLOWER_TEX, FLOWER_EXTENT, PAINT_FLOWER, 0);
   off.deinit();
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < TREE_KINDS; k++) {
     treeTexture_[k] = {g3::PixelFormat::ARGB4444, TREE_TEX, TREE_TEX, TREE_TEX * 2, treeTex_[k]};
     treeMat_[k] = {{1, 1, 1, 1}, {1, 1, 1, 1}, &treeTexture_[k], g3::BlendMode::NONE, 0, 0, 0,
                    g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR |
@@ -684,7 +680,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, int slot) {
   int n3 = 0, nStems = 0, nPts = 0;
   constexpr int BLOCK = 4;
   constexpr float HEAD = 0.23f;  // the typical diameter of a head, m
-  const float focal = f.height * 0.5f / std::tan(cam.fovY * 0.5f);  // pixels per radian, about
+  const float focal = cam.focal(f.height);  // pixels per radian, about
   const float d3d = std::fmin(9.0f, HEAD * focal / 18.0f);
   const float dCard = std::fmin(30.0f, HEAD * focal / 4.5f);
   const float dStem = dCard * 0.6f;
@@ -714,14 +710,14 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, int slot) {
         if (d2 > FLOWER_RADIUS * FLOWER_RADIUS) continue;
         if (d2 > 4.0f && !cam.inHorizontalFov({x, cam.eye.y, z}, cosLimit)) continue;
         const float dist = std::sqrt(d2);
+        const float ground = f.groundAt(x, z);
+        if (ground < f.waterLevel + FLOWER_MIN_UP) continue;  // in the water, or on the sand
         const float hue = hash01(h ^ 0x5555u);  // 0 yellow .. 1 red
         const colorf petal = hue < 0.5f ? lerp({1.0f, 0.88f, 0.12f, 1}, {1.0f, 0.55f, 0.1f, 1}, hue * 2)
                                         : lerp({1.0f, 0.55f, 0.1f, 1}, {0.92f, 0.16f, 0.1f, 1}, hue * 2 - 1);
         const float cover = World::cloudShadow(x, z, f.windPhase);
         const colorf c = f.shade(petal, {0, 1, 0}, dist, cover);
         const float s = 0.09f + 0.05f * hash01(h ^ 0x999u);
-        const float ground = f.groundAt(x, z);
-        if (ground < f.waterLevel + FLOWER_MIN_UP) continue;  // in the water, or on the sand
         const float height = 0.16f + 0.14f * hash01(h ^ 0x4321u);
         // The wind bends the stem: the head moves, the foot stays
         const vec2f sw = f.sway(x, z);
