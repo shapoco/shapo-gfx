@@ -21,7 +21,7 @@ namespace grassland3d {
 
 class EnvMap {
  public:
-  static constexpr int N = 256;  // the map is N x N RGB565_SWAPPED
+  static constexpr int N = 512;  // the map is N x N RGB565_SWAPPED
 
   bool init(Pool &pool);
   // Trace the map for the world seen from `eye` with the lighting, the haze
@@ -33,8 +33,9 @@ class EnvMap {
  private:
   struct Object;  // a tree crown or a rock as an ellipsoid
   static constexpr int OBJECTS_MAX = TREE_MAX + ROCK_MAX;
-  colorf trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec3f &d, float coneHalf,
-               const Object *objs, int objCount) const;
+  // `ground`: the height of the ground the last ray met, a guess for this one
+  colorf trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec3f &d,
+               const Object *const *objs, int objCount, float &ground) const;
   uint16_t *tex_ = nullptr;
   g3::Texture texture_ = {};
   float groundMax_ = 0;  // the highest ground within the traced range

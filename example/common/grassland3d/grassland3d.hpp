@@ -50,7 +50,7 @@ namespace grassland3d {
 
 class Demo {
  public:
-  static constexpr size_t POOL_BYTES = 3328 * 1024;
+  static constexpr size_t POOL_BYTES = 3712 * 1024;
   static constexpr size_t ARENA_BYTES = 512 * 1024;
 
   // `arena2` (optional) is the working memory of a second renderer, for

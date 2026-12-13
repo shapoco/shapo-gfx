@@ -2678,7 +2678,7 @@ served as a static site.
   6 m of the camera), `POINTS` of the scene like everything else. The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
   rolls a quarter turn: at startup the world around them is traced from the block's
-  center into a 256 x 256 environment map for the renderer's `ENV_MAP` (`envmap.cpp`: above the
+  center into a 512 x 512 environment map for the renderer's `ENV_MAP` (`envmap.cpp`: above the
   horizon each texel is the sky's gradient, the glow and the disc of the sun and the
   clouds, below it the terrain marched along the ray, shaded by its slope, the
   flowers and the cloud shadows and hazed by the distance, the lakes where the ray

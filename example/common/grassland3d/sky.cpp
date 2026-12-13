@@ -150,8 +150,10 @@ float Sky::cover(const vec3f &d) const {
     while (daz > PI) daz -= 2 * PI;
     while (daz < -PI) daz += 2 * PI;
     const float halfW = c.width * 0.5f, halfH = halfW * ((float)CLOUD_H / CLOUD_W);
-    const float x = CLOUD_DIST * std::tan(daz), y = CLOUD_DIST * (el - c.el);
-    if (std::fabs(daz) > PI / 2 || std::fabs(x) >= halfW || std::fabs(y) >= halfH) continue;
+    const float y = CLOUD_DIST * (el - c.el);
+    if (std::fabs(daz) > PI / 2 || std::fabs(y) >= halfH) continue;
+    const float x = CLOUD_DIST * std::tan(daz);
+    if (std::fabs(x) >= halfW) continue;
     const int tx = (int)((x / halfW * 0.5f + 0.5f) * CLOUD_W);
     const int ty = (int)((0.5f - y / halfH * 0.5f) * CLOUD_H);
     const uint16_t p = cloudTex_[c.tex][ty * CLOUD_W + tx];
