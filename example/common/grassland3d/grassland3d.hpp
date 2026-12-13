@@ -58,6 +58,14 @@ class Demo {
   bool init(int width, int height, void *pool, size_t poolBytes, void *arena, size_t arenaBytes,
             int renderContexts = 1, void *arena2 = nullptr, size_t arena2Bytes = 0);
 
+  // Before init(): what it calls with 0..1 while it traces the environment
+  // map, which takes seconds on a device
+  void setProgress(void (*progress)(float)) { progress_ = progress; }
+  // A plain gauge in the middle of a black frame of width x height, its rows
+  // from bandY on into g's target. False, and nothing drawn, when the gauge
+  // does not reach into them.
+  static bool drawGauge(g2::Graphics2D &g, int width, int height, int bandY, float progress);
+
   // The pointer (mouse button down, or one touch), in frame pixels; the
   // events may come between frames, update() acts on them
   void pointerDown(int x, int y);
@@ -198,6 +206,7 @@ class Demo {
 
   // Profiling
   ClockFn clock_ = nullptr;
+  void (*progress_)(float) = nullptr;
   uint32_t stageUs_[STAGE_COUNT] = {};
   uint32_t stageT_ = 0;
   void mark(Stage s) {

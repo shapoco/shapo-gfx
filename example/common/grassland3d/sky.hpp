@@ -29,6 +29,10 @@ class Sky {
   static colorf rowColor(float el);
   // Cloud cover (0..1) in the direction of a unit vector from the eye
   float cover(const vec3f &dir) const;
+  // The color c of the sky in the direction of a unit vector from the eye
+  // with the clouds over it, as build() shows them, averaged over `blur`
+  // radians to each side in azimuth and in elevation
+  colorf cloudsOver(colorf c, const vec3f &dir, const vec2f &blur, const vec3f &sunDir) const;
 
  private:
   struct Cloud {
@@ -40,6 +44,7 @@ class Sky {
   static constexpr float SKY_R = 1000.0f;  // meters to the plate and the sun
   static constexpr float CLOUD_DIST = 1300.0f;
 
+  static bool meets(const Cloud &c, float az, float rise, vec2f &at);
   void buildPlate(g3::Graphics3D &r, const Frame &f, int slot);
   void buildSun(g3::Graphics3D &r, const Frame &f);
   void buildClouds(g3::Graphics3D &r, const Frame &f);
@@ -56,7 +61,7 @@ class Sky {
   g3::Texture glowTexture_ = {};
   g3::Material glowMat_ = {};
   g3::Vertex *quadVerts_ = nullptr;  // CLOUDS x 4 + 8 for the sun + 4 for the plate
-  Cloud clouds_[CLOUDS];
+  Cloud clouds_[CLOUDS];         // the highest first: a lower one covers it
 };
 
 }  // namespace grassland3d

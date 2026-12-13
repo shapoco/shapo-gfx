@@ -16,7 +16,6 @@ constexpr int TILE = 16;                 // the objects are looked up by tiles o
 constexpr colorf DEEP = {0.05f, 0.20f, 0.28f, 1};   // the water's own color, as water.cpp
 constexpr colorf CROWN = {0.40f, 0.64f, 0.28f, 1};  // between the crowns' dark and light greens
 constexpr colorf ROCK = {0.52f, 0.49f, 0.43f, 1};   // the stone of flora.cpp, on average
-constexpr colorf CLOUD = {0.97f, 0.97f, 1.0f, 1};
 
 // The water's share of mirrored sky at an elevation below the horizon, as
 // water.cpp
@@ -58,7 +57,8 @@ bool EnvMap::init(Pool &pool) {
   return true;
 }
 
-void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye) {
+void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const vec3f &eye,
+                    void (*progress)(float)) {
   // The highest ground within reach: a ray is above it until it comes down
   // to that height, so the march starts there
   groundMax_ = -1e9f;
@@ -107,6 +107,7 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
   static const Object *tile[OBJECTS_MAX];
   float ground = 0;
   for (int tj = 0; tj < N; tj += TILE) {
+    if (progress) progress((float)tj / N);
     for (int ti = 0; ti < N; ti += TILE) {
       // The objects that reach into the tile, all of them under the horizon
       const vec3f mid = g3::envMapDir((ti + TILE * 0.5f) / N, (tj + TILE * 0.5f) / N);
@@ -132,6 +133,7 @@ void EnvMap::render(const Frame &f, const World &world, const Sky &sky, const ve
       }
     }
   }
+  if (progress) progress(1.0f);
 }
 
 colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec3f &d,
@@ -152,7 +154,10 @@ colorf EnvMap::trace(const Frame &f, const Sky &sky, const vec3f &eye, const vec
       const float halo = 0.6f * std::pow(toSun, 200.0f);
       c = lerp(c, {1.0f, 1.0f, 0.96f, 1}, clampf(disc + halo, 0, 1));
     }
-    c = lerp(c, CLOUD, sky.cover(d) * 0.92f);
+    // The clouds, averaged over the texel: at the angle a from straight down
+    // it is narrower than a square one by cos(a / 2) and as much taller
+    const float ca = std::sqrt(std::fmax(1e-4f, 0.5f * (1.0f - d.y)));  // cos(a / 2)
+    c = sky.cloudsOver(c, d, {CONE_HALF * ca, CONE_HALF / ca}, f.sunDir);
   } else {
     // The ground. Past the reach it is flat, by then all haze anyway
     const float flat = std::sqrt(std::fmax(0.0f, 1.0f - d.y * d.y));

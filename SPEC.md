@@ -2680,11 +2680,12 @@ served as a static site.
   rolls a quarter turn: at startup the world around them is traced from the block's
   center into a 512 x 512 environment map for the renderer's `ENV_MAP` (`envmap.cpp`: above the
   horizon each texel is the sky's gradient, the glow and the disc of the sun and the
-  clouds, below it the terrain marched along the ray, shaded by its slope, the
+  pictures of the clouds, below it the terrain marched along the ray, shaded by its slope, the
   flowers and the cloud shadows and hazed by the distance, the lakes where the ray
   meets the water first, and the trees' crowns and the rocks as ellipsoids blended
   in by the share of the texel's cone they cover, so that even those smaller than a
-  texel leave their color). The renderer interpolates the map's coordinates
+  texel leave their color). That takes seconds on a device; a callback
+  (`Demo::setProgress()`) lets it show a gauge (`Demo::drawGauge()`) meanwhile. The renderer interpolates the map's coordinates
   linearly between vertices, which a face filling the screen cannot hide (the horizon
   is a curve in the map, so a straight run of coordinates across a face can pass from
   sky through ground to sky): the faces turned towards the camera are put as grids of

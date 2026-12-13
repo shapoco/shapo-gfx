@@ -82,6 +82,20 @@ void drawStrips(int ctx, CoreWork &work) {
   }
 }
 
+// While the demo prepares itself: the strips the gauge reaches into, through
+// core0's queue (the others stay black)
+void showProgress(float progress) {
+  PanelOut &out = panelOut();
+  for (int s = 0; s < g_strips; s++) {
+    const int y = s * g_stripH, rows = std::min(g_stripH, g_h - y);
+    out.drain(0);
+    g_gfx[0].setTarget({g2::PixelFormat::RGB565_SWAPPED, (int16_t)g_w, (int16_t)rows, (uint32_t)(g_w * 2),
+                        out.buffer(0, 0)});
+    if (grassland3d::Demo::drawGauge(g_gfx[0], g_w, g_h, y, progress)) out.submit(0, 0, y, rows);
+  }
+  out.drain(0);
+}
+
 void workerTask(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -205,6 +219,7 @@ void run(const Config &cfg) {
   void *arena2 = allocBig(grassland3d::Demo::ARENA_BYTES, "arena 2");
   if (!pool || !arena || !arena2) halt("out of memory");
   const int64_t i0 = esp_timer_get_time();
+  g_demo.setProgress(showProgress);
   if (!g_demo.init(g_w, g_h, pool, grassland3d::Demo::POOL_BYTES, arena,
                    grassland3d::Demo::ARENA_BYTES, 2, arena2, grassland3d::Demo::ARENA_BYTES)) {
     halt("scene init failed");

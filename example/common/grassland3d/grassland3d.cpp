@@ -58,7 +58,24 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
 
   // The environment of the cubes: the world seen from their center, with
   // the clouds and their shadows where they are at the start
-  envMap_.render(frame_, world_, sky_, CUBES_CENTER);
+  envMap_.render(frame_, world_, sky_, CUBES_CENTER, progress_);
+  return true;
+}
+
+bool Demo::drawGauge(g2::Graphics2D &g, int width, int height, int bandY, float progress) {
+  const float w = width * 0.47f, h = width * 0.043f, line = std::fmax(1.5f, width * 0.0055f);
+  const float x = (width - w) * 0.5f, y = (height - h) * 0.5f - bandY;
+  const int rows = g.target().height;
+  if (y + h < 0 || y > rows) return false;
+  const g2::Color gray = g2::makeColor(128, 128, 128), black = g2::makeColor(0, 0, 0);
+  g.resetTransform();
+  g.setClipRect(0, 0, width, rows);
+  g.fillRect(0, 0, width, rows, black);
+  g.setAntialias(true);
+  g.fillRoundRect(g2::RectF{x, y, w, h}, h * 0.5f, gray);
+  g.fillRoundRect(g2::RectF{x + line, y + line, w - 2 * line, h - 2 * line}, h * 0.5f - line, black);
+  g.fillRoundRect(g2::RectF{x, y, h + (w - h) * clampf(progress, 0, 1), h}, h * 0.5f, gray);
+  g.setAntialias(false);
   return true;
 }
 

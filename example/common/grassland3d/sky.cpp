@@ -10,6 +10,7 @@ namespace {
 // undersides and the hollows, which the sky lights blue)
 constexpr colorf CLOUD_LIT = {1.0f, 1.0f, 1.0f, 1};
 constexpr colorf CLOUD_SHADE = {0.5f, 0.7f, 0.9f, 1};
+constexpr float CLOUD_EL_MAX = 26.0f * PI / 180.0f;  // the elevation of the highest
 
 const g3::Material MAT_SUN = {{1.0f, 0.97f, 0.85f, 1}, {1, 1, 1, 1}, nullptr,
                               g3::BlendMode::ADD, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED};
@@ -28,6 +29,11 @@ colorf skyColor(float el) {
 vec3f dirOf(float az, float el) {
   const float c = std::cos(el);
   return {std::sin(az) * c, std::sin(el), -std::cos(az) * c};
+}
+// Lit by the sun from its side: a touch of warmth facing it
+colorf cloudTint(const vec3f &d, const vec3f &sunDir) {
+  const float toSun = clampf(g3::dot(d, sunDir) * 0.5f + 0.5f, 0, 1);
+  return lerp({0.9f, 0.93f, 1.0f, 1}, {1.0f, 0.98f, 0.93f, 1}, toSun);
 }
 vec3f rightOf(float az) { return {std::cos(az), 0, std::sin(az)}; }
 
@@ -125,11 +131,12 @@ bool Sky::init(Pool &pool, int height) {
   for (int i = 0; i < CLOUDS; i++) {
     Cloud &c = clouds_[i];
     c.az = (i + rng.range(0.1f, 0.9f)) * (2 * PI / CLOUDS);
-    c.el = rng.range(6.0f, 26.0f) * PI / 180.0f;
+    c.el = rng.range(6.0f * PI / 180.0f, CLOUD_EL_MAX);
     c.width = rng.range(300.0f, 560.0f) * (0.7f + 0.3f * (c.el / 0.45f));
     c.speed = rng.range(0.0025f, 0.005f);
     c.tex = (uint8_t)rng.below(CLOUD_TEXTURES);
   }
+  std::sort(clouds_, clouds_ + CLOUDS, [](const Cloud &a, const Cloud &b) { return a.el > b.el; });
   return true;
 }
 
@@ -140,26 +147,57 @@ void Sky::update(const Frame &f) {
   }
 }
 
+// Where the ray at an azimuth, rising by `rise` per meter, meets the upright
+// quad of a cloud, in texels of its picture; false when it misses
+bool Sky::meets(const Cloud &c, float az, float rise, vec2f &at) {
+  float daz = az - c.az;
+  while (daz > PI) daz -= 2 * PI;
+  while (daz < -PI) daz += 2 * PI;
+  if (std::fabs(daz) > 1.0f) return false;
+  const float away = CLOUD_DIST * std::cos(c.el), perMeter = CLOUD_W / c.width;
+  at.x = CLOUD_W * 0.5f + away * std::tan(daz) * perMeter;
+  if (at.x < 0 || at.x >= CLOUD_W) return false;
+  at.y = CLOUD_H * 0.5f - (away / std::cos(daz) * rise - CLOUD_DIST * std::sin(c.el)) * perMeter;
+  return at.y >= 0 && at.y < CLOUD_H;
+}
+
 float Sky::cover(const vec3f &d) const {
   const float el = std::asin(clampf(d.y, -1, 1));
-  const float az = std::atan2(d.x, -d.z);
+  if (el <= 0 || el > CLOUD_EL_MAX + 0.25f) return 0;
+  const float az = std::atan2(d.x, -d.z), rise = std::tan(el);
   float best = 0;
-  for (int i = 0; i < CLOUDS; i++) {
-    const Cloud &c = clouds_[i];
-    float daz = az - c.az;
-    while (daz > PI) daz -= 2 * PI;
-    while (daz < -PI) daz += 2 * PI;
-    const float halfW = c.width * 0.5f, halfH = halfW * ((float)CLOUD_H / CLOUD_W);
-    const float y = CLOUD_DIST * (el - c.el);
-    if (std::fabs(daz) > PI / 2 || std::fabs(y) >= halfH) continue;
-    const float x = CLOUD_DIST * std::tan(daz);
-    if (std::fabs(x) >= halfW) continue;
-    const int tx = (int)((x / halfW * 0.5f + 0.5f) * CLOUD_W);
-    const int ty = (int)((0.5f - y / halfH * 0.5f) * CLOUD_H);
-    const uint16_t p = cloudTex_[c.tex][ty * CLOUD_W + tx];
-    best = std::fmax(best, (float)(p >> 12) / 15.0f);
+  vec2f at;
+  for (const Cloud &c : clouds_) {
+    if (meets(c, az, rise, at)) best = std::fmax(best, (cloudTex_[c.tex][(int)at.y * CLOUD_W + (int)at.x] >> 12) / 15.0f);
   }
   return best;
+}
+
+colorf Sky::cloudsOver(colorf sky, const vec3f &d, const vec2f &blur, const vec3f &sunDir) const {
+  const float el = std::asin(clampf(d.y, -1, 1));
+  if (el <= 0 || el > CLOUD_EL_MAX + 0.25f) return sky;
+  const float az = std::atan2(d.x, -d.z), rise = std::tan(el);
+  vec2f at;
+  for (const Cloud &c : clouds_) {
+    if (!meets(c, az, rise, at)) continue;
+    // The mean of the texels around
+    const float texels = CLOUD_DIST * CLOUD_W / c.width;  // per radian
+    const float rx = std::fmax(0.5f, blur.x * texels), ry = std::fmax(0.5f, blur.y * texels);
+    const int x0 = std::max(0, (int)(at.x - rx + 0.5f)), x1 = std::min(CLOUD_W, std::max((int)(at.x + rx + 0.5f), x0 + 1));
+    const int y0 = std::max(0, (int)(at.y - ry + 0.5f)), y1 = std::min(CLOUD_H, std::max((int)(at.y + ry + 0.5f), y0 + 1));
+    int sa = 0, sr = 0, sg = 0, sb = 0, n = 0;
+    for (int j = y0; j < y1; j++) {
+      for (int i = x0; i < x1; i++, n++) {
+        const int p = cloudTex_[c.tex][j * CLOUD_W + i], a = p >> 12;
+        sa += a, sr += a * ((p >> 8) & 15), sg += a * ((p >> 4) & 15), sb += a * (p & 15);
+      }
+    }
+    if (sa == 0) continue;
+    const colorf tint = cloudTint(dirOf(c.az, c.el), sunDir);
+    const float k = 1.0f / (15 * sa);
+    sky = lerp(sky, {sr * k * tint.r, sg * k * tint.g, sb * k * tint.b, 1}, sa / (15.0f * n));
+  }
+  return sky;
 }
 
 void Sky::build(g3::Graphics3D &r, const Frame &f, int slot) {
@@ -215,25 +253,15 @@ void Sky::buildSun(g3::Graphics3D &r, const Frame &f) {
 }
 
 void Sky::buildClouds(g3::Graphics3D &r, const Frame &f) {
-  // Higher clouds first: a lower one in front of it covers it
-  int order[CLOUDS];
-  for (int i = 0; i < CLOUDS; i++) order[i] = i;
-  for (int i = 1; i < CLOUDS; i++) {
-    for (int j = i; j > 0 && clouds_[order[j]].el > clouds_[order[j - 1]].el; j--) {
-      const int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
-    }
-  }
   for (int k = 0; k < CLOUDS; k++) {
-    const Cloud &c = clouds_[order[k]];
+    const Cloud &c = clouds_[k];
     const vec3f d = dirOf(c.az, c.el);
     // Skip clouds well outside the view (the camera never rolls)
     const float ang = f.cam.horizontalAngle(f.cam.eye + d * CLOUD_DIST);
     const float fullW = c.width * 0.5f, fullH = fullW * ((float)CLOUD_H / CLOUD_W);
     if (ang > f.cam.fovX() * 0.5f + std::atan(fullW / CLOUD_DIST) + 0.1f) continue;
-    g3::Vertex *v = quadVerts_ + order[k] * 4;
-    // Lit by the sun from its side: a touch of warmth facing it
-    const float toSun = clampf(g3::dot(d, f.sunDir) * 0.5f + 0.5f, 0, 1);
-    const colorf tint = lerp({0.9f, 0.93f, 1.0f, 1}, {1.0f, 0.98f, 0.93f, 1}, toSun);
+    g3::Vertex *v = quadVerts_ + k * 4;
+    const colorf tint = cloudTint(d, f.sunDir);
     // The part of the quad the picture occupies
     const float *box = cloudBox_[c.tex];
     const vec3f right = rightOf(c.az), up = {0, 1, 0};
