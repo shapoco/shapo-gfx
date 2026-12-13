@@ -23,6 +23,9 @@
 #ifndef SHAPOGFX3D_POINTS
 #define SHAPOGFX3D_POINTS 1
 #endif
+#ifndef SHAPOGFX3D_SHADER
+#define SHAPOGFX3D_SHADER 0
+#endif
 
 // Optional features of the 2D renderer (see src/gfx2d/internal.hpp)
 #ifndef SHAPOGFX2D_TRANSFORM
@@ -76,6 +79,7 @@ extern int g_checkFailures;
 void testPixel();
 void testGraphics2D();
 void testGfx3D();
+void testShader();
 void testTools();
 void testRig();
 void testVg();

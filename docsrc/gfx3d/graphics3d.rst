@@ -76,6 +76,7 @@ Material
      uint8_t wrap;            // 予約 (テクスチャのラップ / サンプリング)。今は 0
      uint8_t shininess;       // 予約 (鏡面反射の指数)。今は 0
      uint32_t flags;          // MaterialFlags の組み合わせ
+     const Shader *shader = nullptr;  // カスタムシェーダー (省略可、「カスタムシェーダー」の章)
    };
 
 ``alphaCutoff`` / ``wrap`` / ``shininess`` は元はパディングだった位置にあり、レンダラは読みません
@@ -153,6 +154,7 @@ Stats
      int spanDropped;       // プールあふれで破棄した数、全コンテキストの合計 (beginRender() でリセット)
      int badIndices;        // 添字範囲外で破棄した三角形数 (beginScene() でリセット)
      int nodesDropped;      // スタック満杯で飛ばしたノード数 (beginScene() でリセット)
+     int shadersDropped;    // スパンシェーダーの枠が空かず標準描画にしたプリミティブ数 (beginScene() でリセット)
    };
 
 初期化

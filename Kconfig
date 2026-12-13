@@ -178,6 +178,13 @@ menu "ShapoGFX"
             bool "POINTS primitives"
             default y
 
+        config SHAPOGFX3D_SHADER
+            bool "Custom shaders (shader.hpp)"
+            default n
+            help
+                Vertex and span shaders of the application, attached to a
+                material. Disabled, Material::shader is ignored.
+
         config SHAPOGFX3D_FIXED_POINT
             bool "Fixed-point vertex stage and setup"
             default n

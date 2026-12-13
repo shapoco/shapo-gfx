@@ -29,7 +29,7 @@ using gfx2d::Texture;
 // MODEL_FORMAT_VERSION counts the members added this way; a generated header
 // static_asserts on the version it needs, so old library code refuses new
 // data at compile time rather than misreading it.
-constexpr uint16_t MODEL_FORMAT_VERSION = 1;
+constexpr uint16_t MODEL_FORMAT_VERSION = 2;  // 2: Material::shader
 
 struct Vertex {
   vec3f position;
@@ -106,6 +106,11 @@ constexpr uint32_t VERTEX_COLOR =
 // Texturing and translucency can be compiled out of the renderer
 // (SHAPOGFX3D_TEXTURE, SHAPOGFX3D_BLEND); the corresponding members are then
 // ignored at run time, exactly like a surface in a disabled pixel format.
+//
+// `shader` replaces the vertex stage and / or the rasterizer for this
+// material with functions of the application (shader.hpp); ignored unless the
+// library is built with SHAPOGFX3D_SHADER=1.
+struct Shader;
 struct Material {
   colorf diffuse;          // diffuse color (a is used as opacity)
   colorf ambient;          // ambient color
@@ -116,6 +121,7 @@ struct Material {
   uint8_t wrap;         // texture wrap / sampling modes; 0: repeat
   uint8_t shininess;    // specular exponent; 0: no specular term
   uint32_t flags;       // combination of MaterialFlags
+  const Shader *shader = nullptr;  // custom shader (shader.hpp); may be nullptr
 };
 
 // Triangles are lit, textured and back-face culled. Points and lines are
@@ -170,6 +176,9 @@ struct Stats {
                    // by beginScene())
   int nodesDropped;  // nodes skipped because the state stack was full (reset by
                      // beginScene())
+  int shadersDropped;  // primitives whose span shader was ignored because the
+                       // scene uses SPAN_SHADER_MAX others (shader.hpp; reset
+                       // by beginScene())
 };
 
 // ---------------------------------------------------------------------------
@@ -496,6 +505,8 @@ class Graphics3D {
   bool isInitialized() const { return recBase_ != nullptr; }
 
  private:
+  friend class VertexShaderContext;
+
   int16_t screenW_ = 0, screenH_ = 0;
 
   // Triangle buffer. Primitive records vary in size (see gfx3d.cpp), so they
@@ -563,6 +574,13 @@ class Graphics3D {
   int badIndices_ = 0;
   int nodesDropped_ = 0;
 
+  // The span shaders of the current scene (SHAPOGFX3D_SHADER): a record
+  // holds the index into this table plus 1
+  const Shader *shaders_[7] = {};
+  uint8_t shaderCount_ = 0;
+  int shadersDropped_ = 0;
+  uint8_t shaderHandle(const Shader *shader);
+
   int pointSize_ = 1;
   float depthBias_ = 0.0f;
   // Fixed-point stage (SHAPOGFX3D_FIXED_POINT): see detail::MatQ
@@ -594,6 +612,12 @@ class Graphics3D {
                         const Material *mat, detail::UnlitVertex &out);
   void shadeVertex(const Vertex &in, const detail::PrimSetup &ps,
                    detail::CachedVertex &out) const;
+  // The lit color (0..1) of a vertex with the diffuse factor d
+  inline vec3f litColor(const Vertex &in, float d, const Material &mat) const;
+  // shadeVertex() by way of the material's vertex shader, in both builds
+  void shadeVertexCustom(const Vertex &in, uint16_t index,
+                         const detail::PrimSetup &ps,
+                         detail::CachedVertex &out) const;
   // The fixed-point stage's forms of shadeVertex() and unlitVertex()
   void shadeVertexQ(const detail::VertexQ &in, const detail::PrimSetup &ps,
                     detail::CachedVertex &out) const;
@@ -601,18 +625,17 @@ class Graphics3D {
                     detail::UnlitVertex &out) const;
   void emitTriangle(const detail::CachedVertex &a,
                     const detail::CachedVertex &b,
-                    const detail::CachedVertex &c, const Material *mat,
-                    const Texture *tex);
+                    const detail::CachedVertex &c,
+                    const detail::PrimSetup &prim);
   // A triangle of putPrimitive(): emitTriangle(), by way of emitEnvTriangle()
   // when it is environment-mapped
   void putTriangle(const detail::CachedVertex &a, const detail::CachedVertex &b,
-                   const detail::CachedVertex &c, const Material *mat,
-                   const detail::PrimSetup &ps);
+                   const detail::CachedVertex &c, const detail::PrimSetup &ps);
   // emitTriangle() for an environment-mapped triangle, with the coordinates
   // adjusted when its reflections pass over the zenith
   void emitEnvTriangle(const detail::CachedVertex &a,
                        const detail::CachedVertex &b,
-                       const detail::CachedVertex &c, const Material *mat,
+                       const detail::CachedVertex &c,
                        const detail::PrimSetup &ps);
   // Reserve `size` bytes for a primitive record and register its entry;
   // nullptr when the triangle buffer is full. openLayer() is called first, so
@@ -626,8 +649,8 @@ class Graphics3D {
   template <bool CLIP>
   void emitTriangleSetup(const detail::CachedVertex &a,
                          const detail::CachedVertex &b,
-                         const detail::CachedVertex &c, const Material *mat,
-                         const Texture *tex);
+                         const detail::CachedVertex &c,
+                         const detail::PrimSetup &prim);
   uint8_t layerByte();  // id of the current layer, opening one if needed
   void unlitVertex(const Vertex &in, const Material *mat,
                    detail::UnlitVertex &out) const;

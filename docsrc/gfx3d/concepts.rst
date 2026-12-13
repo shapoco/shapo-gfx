@@ -226,6 +226,7 @@ SIO interpolator (``interp0``) に任せます。不透明・テクスチャな�
    "``SHAPOGFX3D_BLEND``", "全て不透明に描かれる。ブレンドモードと ARGB4444 テクスチャの α が無視される"
    "``SHAPOGFX3D_LINES``", "線分プリミティブが描かれない (``putLine()`` と ``putWireCube()`` も含む)"
    "``SHAPOGFX3D_POINTS``", "点プリミティブが描かれない"
+   "``SHAPOGFX3D_SHADER`` (既定で 0)", "``Material::shader`` が無視され、標準の描き方になる (:doc:`shader`)"
 
 ただし、プリミティブは必要な属性だけを持つレコード形式で保持されるため、
 機能を外さなくてもレコードは小さくなります。

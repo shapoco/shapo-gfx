@@ -12,6 +12,7 @@ int main() {
       {"pixel", testPixel},
       {"graphics2d", testGraphics2D},
       {"gfx3d", testGfx3D},
+      {"shader", testShader},
       {"tools", testTools},
       {"rig", testRig},
       {"vg", testVg},

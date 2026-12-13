@@ -35,6 +35,7 @@ ShapoGFX は、小さなディスプレイを駆動するマイクロコント�
    gfx3d/graphics3d.rst
    gfx3d/shapes.rst
    gfx3d/scene.rst
+   gfx3d/shader.rst
    gfx3d/math.rst
 
 .. toctree::

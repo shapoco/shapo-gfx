@@ -93,6 +93,7 @@ in git.
 | `SHAPOGFX3D_BLEND` | 1 | Translucency |
 | `SHAPOGFX3D_LINES` | 1 | `LINES` / `LINE_STRIP` / `LINE_LOOP` primitives |
 | `SHAPOGFX3D_POINTS` | 1 | `POINTS` primitives |
+| `SHAPOGFX3D_SHADER` | 0 | Custom shaders (`shader.hpp`, see Custom shaders). 0 ignores `Material::shader` |
 | `SHAPOGFX3D_STACK_DEPTH` | 16 | Levels of the matrix stack (`pushState()`) |
 | `SHAPOGFX3D_VCACHE_SIZE` | 64 | Entries of the vertex cache (power of two) |
 | `SHAPOGFX3D_LAYER_MAX` | 8 | Layers a scene can hold (1..128) |
@@ -232,6 +233,7 @@ scene data written for the full renderer still compiles and draws.
 | `SHAPOGFX3D_BLEND` | Everything is drawn opaque; the blend mode and the alpha of an ARGB4444 texture are ignored |
 | `SHAPOGFX3D_LINES` | Line primitives draw nothing, and so do `putLine()` and `putWireCube()` |
 | `SHAPOGFX3D_POINTS` | Point primitives draw nothing |
+| `SHAPOGFX3D_SHADER` (off by default) | `Material::shader` is ignored; the material draws the standard way |
 
 A primitive is stored in the record layout it needs, so turning a feature off is
 not the only way to shrink it: a flat or untextured primitive of a full build
@@ -1473,6 +1475,7 @@ struct Material {
   BlendMode blendMode;     // NONE, ALPHA, ADD
   uint8_t alphaCutoff, wrap, shininess;  // reserved (were padding); 0
   uint32_t flags;          // MaterialFlags
+  const Shader *shader = nullptr;  // custom shader (shader.hpp, see Custom shaders)
 };
 
 enum class PrimitiveType : uint8_t {
@@ -1509,10 +1512,11 @@ struct Stats {
   int spanCapacity, spanPeak, spanDropped;  // per context; busiest context; all contexts
   int badIndices;    // triangles dropped because an index was >= vertexCount
   int nodesDropped;  // nodes skipped because the state stack was full
+  int shadersDropped;  // primitives whose span shader found no free place (see Custom shaders)
 };
 
 // Static scene description (see "Static scenes")
-constexpr uint16_t MODEL_FORMAT_VERSION = 1;  // members added so far (see "Room for later features")
+constexpr uint16_t MODEL_FORMAT_VERSION = 2;  // members added so far (see "Room for later features")
 struct Mesh  { const Primitive *primitives; uint16_t primitiveCount; uint16_t flags; };
 struct NodeTRS { vec3f translation; float rotation[4]; vec3f scale; };  // T * R * S = transform
 struct Node  { const char *name; mat4f transform; const Mesh *mesh;
@@ -1746,7 +1750,8 @@ material parameters): as in `rig`, generated headers initialize the model struct
 by position, so from `MODEL_FORMAT_VERSION` 1 on members are only appended, a header
 generated before a member leaves it zero, and zero means "not used" for every
 appended member; a generated header `static_assert`s on the version it needs. The
-renderer reads none of the reserved members. Where padding was, it holds them for
+renderer reads none of the reserved members. (Version 2 appended `Material::shader`,
+which it does read.) Where padding was, it holds them for
 free: `Material::alphaCutoff` / `wrap` / `shininess` (alpha test threshold, texture
 wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type` and
 `indexCount` moved next to it, so a `Primitive` is 16 bytes), `Mesh::flags`,
@@ -1844,6 +1849,108 @@ the ground texture, so the material stays white; a tinted material would cost th
 general loop, about twice the time per pixel on an ESP32-P4). It is not taken at
 perspective correction level 2, whose texture coordinates are evaluated per
 sub-span.
+
+### Custom shaders
+
+`shapoco/gfx3d/shader.hpp`, in a library built with `SHAPOGFX3D_SHADER=1`. An
+application can put functions of its own in the place of the vertex stage and of the
+span rasterizer, per material:
+
+```c++
+struct Shader {
+  VertexShader vertex;   // nullptr: the standard vertex stage
+  SpanShader span;       // nullptr: the standard rasterizer
+  void *user = nullptr;  // passed to both
+  uint32_t flags = 0;    // ShaderFlags
+};
+using VertexShader = void (*)(const VertexShaderContext &ctx, const Vertex &in,
+                              uint16_t index, VertexOut &out);
+using SpanShader = void (*)(const SpanShaderContext &ctx, SpanArgs &args);
+```
+
+`Material::shader` points to a `Shader`, which like the material must stay valid until
+`endRender()`. It exists in every build, so that the layout of the model structures does
+not depend on the option; without the option it is ignored. Shaders apply to triangles;
+points and lines are drawn the standard way.
+
+**Vertex shader.** Called by `putPrimitive()` once per vertex and primitive, behind the
+vertex cache, with the vertex decoded to a `Vertex` whatever the form of the buffer. It
+fills in
+
+| `VertexOut` | Initially | |
+|---|---|---|
+| `position` | the vertex's | model space; the renderer transforms, projects and near-clips it |
+| `viewOffset` | 0 | added in view space (billboards) |
+| `color` | white | r, g, b limited to 0..1 and stored: no light, vertex color or opacity is applied |
+| `uv` | the vertex's | texture units, with `ENV_MAP` too |
+
+The color is not lit beforehand, so a shader that has no use for the lights does not pay
+for them: `ctx.shade(in)` returns what the standard stage would have stored and
+`ctx.environmentUV(in)` the coordinates of an environment-mapped vertex (the correction
+of triangles on the zenith applies to what the shader returns). The context also has the
+current matrix (`modelView`), the material, `viewPosition()`, `viewNormal()` and the
+lights. The interface is in floats in both builds: with `SHAPOGFX3D_FIXED_POINT` the
+vertices of materials with a vertex shader are converted on the way in and out, which is
+a library call per operation on a core without an FPU; other materials keep the
+integer stage.
+
+**Span shader.** Called by `render()` for every run of pixels of the triangle that is
+drawn -- the visibility is resolved before, so no pixel of an opaque material is shaded
+twice -- with a `SpanArgs`: the target row, its format and the pixel range; the screen
+position; the color, the texture coordinates and the depth at the first pixel with
+their steps per pixel; the texture, the blend mode and the opacity. It is the shader's own
+copy. `ctx.drawStandard(args)` draws a span the way the renderer does from whatever
+`args` then says, any number of times: with another texture (`setTexture()`), color
+(`setColor()`), blend mode or opacity, in pieces (`first(k)`, `advance(k)`), in several
+passes, or into a row buffer of the shader's own in any enabled output format. Nothing
+in it is clipped. `texelAt()`, `readPixel()` and `writePixel()` access any format at the
+price of a switch per pixel; a fast loop works on the 16-bit pixels or through a
+cursor of `gfx2d`.
+
+```c++
+// Fog by distance over the standard picture
+static void fog(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
+  ctx.drawStandard(a);
+  a.setTexture(nullptr);
+  a.setColor(FOG_COLOR);
+  a.blend = g3::BlendMode::ALPHA;
+  a.alpha64 = fogAt(a.z);  // 0..64
+  ctx.drawStandard(a);
+}
+static const g3::Shader FOG = {nullptr, fog};
+```
+
+What a span shader has to observe:
+
+- The spans of an opaque material (`BlendMode::NONE`, no ARGB4444 texture) remove what
+  lies behind them, so the shader must write every pixel; what it leaves out keeps the
+  old content of the target. A shader that leaves pixels out or blends with what is behind needs a
+  material with `ALPHA` or `ADD`.
+- `render()` calls of different contexts run at the same time, and so do their shaders.
+  `SpanArgs::ctx` tells them apart, for scratch memory of their own.
+- The texture coordinates are exact at both ends of the span and linear between them, at
+  perspective correction level 2 as well; a shaded textured span is then corrected like at
+  level 1. With a texture they are offset by a multiple of its size that differs between
+  triangles.
+- On the RP2040 / RP2350 a shader may use the interpolators `interp0` and `interp1`, whose
+  state `render()` restores at its end, but `drawStandard()` overwrites them. As the
+  rasterizer itself, a shader should be in RAM there (`__not_in_flash_func`).
+
+**Between the two.** The color (3 channels of 8 bits, interpolated affinely) and the
+texture coordinates (2 of 16.16, perspective-correct) may carry anything from the vertex to
+the span shader. `ShaderFlags::UV` gives an untextured material texture coordinates for
+that purpose: 1.0 is 65536 in `SpanArgs`, within +-30000, not wrapped. It costs the record
+of a textured triangle and needs `SHAPOGFX3D_TEXTURE`. Three equal colors are stored as
+one, and so are gradients beyond 127 levels per pixel (steps of 0).
+
+**Cost.** A record holds the index of its span shader in a table of the renderer, in what
+was padding, so no record grows. The table takes `SPAN_SHADER_MAX` (7) shaders per scene,
+entered at their first use and emptied by `beginScene()`; the triangles of any further one
+are drawn by the standard rasterizer and counted in `Stats::shadersDropped`. Shaders
+without a span shader take no place. With the option off the renderer compiles to what it was without the
+feature; with it on, spans without a shader cost one comparison and evaluate their
+attributes outside the rasterizers, which makes the picture no different and the
+rasterization side a little smaller (on a Cortex-M33 23.3 KB instead of 24.7 KB).
 
 ## Memory management
 
@@ -2456,11 +2563,13 @@ served as a static site.
   32 m, each ring snapped to its grid so the mesh does not crawl; the innermost ring
   is that fine because triangles crossing the near plane are dropped, not clipped),
   whose heights, normals and base colors are cached per ring and rebuilt only when
-  the snapped center moves; the two inner rings are textured and unlit with white
-  vertices, so their spans take the rasterizer's copy path (the texture has the
-  lighting of level ground in the open baked in, so it matches the lit rings around
-  it and their border does not show), and only the vertices in
-  view are recolored each frame (the outer rings every second or fourth frame). The
+  the snapped center moves; the two inner rings are textured and unlit (the texture
+  has the lighting of level ground in the open baked in, so it matches the lit rings
+  around it and their border does not show) with the tint of the cloud shadow in
+  their vertices, which a span shader turns into one of 16 shades of the texture per
+  run of pixels, so their spans take the rasterizer's copy path; the outer rings are
+  lit, shadowed and hazed by a vertex shader. The edge of the cloud shadows is set by
+  `SHADOW_BEGIN` and `SHADOW_FULL` (`world.hpp`). The
   lakes (`water.cpp`): the hollows under the water level (`World::waterLevel()`, a
   tenth of the way up the range of heights over the fields) are water. The terrain
   mesh is cut at that plane: cells under it are left out and the triangles the
@@ -2469,13 +2578,15 @@ served as a static site.
   own shoreline; without the cut, the renderer would have to sort the plate against
   ground dipping under it, which it does per overlapping span interval, and the far
   shore would be jagged by whole spans. The surface is a plate at that height (a fan
-  of rings around the camera, the sectors behind it left out) drawn into the scene
-  in a key color (magenta), so that what stands in the water (rocks, tufts) is
-  sorted against it span by span and sinks; after the 3D render each band's rows
-  are scanned and the key pixels painted with the water: per row the sky mirrored
-  in the surface (`Sky::rowColor` at the row's elevation reflected), mixed with the
+  of rings around the camera, the sectors behind it left out) in the scene, so that
+  what stands in the water (rocks, tufts) is sorted against it span by span and sinks.
+  It is painted by a span shader (see Custom shaders; the sample is built with
+  `SHAPOGFX3D_SHADER=1`, and without it the sky and the water have one plain color each
+  and the far ground and the near trees and rocks no shadow and haze), one color per
+  row: the sky mirrored in the surface (`Sky::rowColor` at the row's elevation reflected),
+  mixed with the
   water's own color by a Fresnel-like share that grows as the view gets steeper, and
-  hazed by the distance to the surface, one color per row. Two waves travelling
+  hazed by the distance to the surface. Two waves travelling
   over the surface in world space rock that gradient up and down: a row shows the
   color of the row a few above or below, by the wave height at the point of the
   surface under the row's center, so the gradient shimmers with no pattern of its
@@ -2496,7 +2607,8 @@ served as a static site.
   billboards from pictures of their meshes drawn at startup (a tree's billboard is
   two cards, the trunk's narrow strip and the crown's wide one, measured from the
   painted texels, so that little of the transparent picture is scanned), and the
-  meshes themselves when near. Half of the trees are shrubs: the upper half of a
+  meshes themselves when near, lit by the renderer, with the cloud shadow and the haze
+  put over that by a vertex shader (one value of each per object). Half of the trees are shrubs: the upper half of a
   crown standing on the ground, no trunk (near, the crown's upper-half triangles
   around the ground point; far, one card of the picture's crown down to its middle).
   Trees are 4 to 12 m, the largest three times the smallest. They gather loosely
@@ -2527,9 +2639,9 @@ served as a static site.
   a line for a stem up to 60% of the card distance) and a point beyond (2 pixels,
   then 1); the cards collected in a frame go out as one primitive per material.
   The sky
-  (`sky.cpp`): the gradient is written per row by `Graphics2D` (one color per row
-  from the camera's pitch and field of view) before the scene is rendered with the
-  clear disabled; the clouds are alpha-textured quads cropped to their picture; the
+  (`sky.cpp`): the gradient is a plate behind the scene, in a layer without depth, that
+  the span shader of the water paints one color per row (from the camera's pitch and
+  field of view); it covers the frame, so the clear is disabled; the clouds are alpha-textured quads cropped to their picture; the
   sun is a glow with a lens flare whose strength follows the cloud cover in its
   direction, and a smaller flare appears at the sun's image in each cube face turned
   towards the camera: a face is a plane mirror, so the image is where the sun's
@@ -2540,9 +2652,7 @@ served as a static site.
   frames that have one). The
   butterflies (`butterflies.cpp`) are flapping white wings shedding additive 1-pixel
   points (each wing a fan over its outline: six corners at a distance, ten within
-  6 m of the camera); the points are not in the scene but projected and added to
-  the rows after the water is painted (added onto the key color they came out
-  purple), so nothing hides them. The cubes (`cubes.cpp`) are eight mirror
+  6 m of the camera), `POINTS` of the scene like everything else. The cubes (`cubes.cpp`) are eight mirror
   cubes of 88 m floating 200 m up, a block that turns slowly while one cube at a time
   rolls a quarter turn: at startup the world around them is traced from the block's
   center into a 256 x 256 environment map for the renderer's `ENV_MAP` (`envmap.cpp`: above the
@@ -2566,8 +2676,8 @@ served as a static site.
   white and back; a tap or a click fades out at once while the move goes on, so the
   camera never jumps. The frame rate is drawn faintly in the top right corner.
   `Demo::drawBand()` draws any band of rows, so two cores can share a frame; given a
-  second renderer arena, `Demo` keeps two frames (scene, sky rows, water row
-  colors, sparks, overlay), so `update()` can build the next one on one
+  second renderer arena, `Demo` keeps two frames (scene, sky and water row
+  colors, overlay), so `update()` can build the next one on one
   core while other cores still draw the one `present()` made current, and
   `stageUs()` reports the time of each stage of the update for the device's log. The
   browser page takes `?screen=WxH` (default 480 x 320); the native build takes the
@@ -2675,7 +2785,13 @@ vertex colors, the index range check, points/lines (Bresenham coverage, end poin
 LINE_LOOP, hidden-line removal, point size, near-plane clipping, depth bias),
 watertight shared edges (no background pixel inside the silhouette of a subdivided
 plane or an icosphere) and exact coverage of a triangle with a vertex far beyond the
-guard band (float build), plus the `SHAPOGFX_COORD_BITS` limits and 2D lines and
+guard band (float build), custom shaders (`test/shader_test.cpp`: shaders that do what the
+renderer does draw the same bytes, for every kind of material, in whole spans and in pieces,
+with records of the same size; every visible pixel shaded exactly once, also in an offset
+region; two contexts on two threads; position, view offset, limited colors and the vertex
+cache; coordinates of an untextured material, depth, another texture, a row buffer in
+another format, the table of seven; without the option `Material::shader` changes nothing),
+plus the `SHAPOGFX_COORD_BITS` limits and 2D lines and
 polygons with far-off vertices. `test/data` holds a procedural image and a
 small glTF model with the headers generated from them in both vertex forms
 (`test/tools` regenerates them); the tests verify the generated textures against

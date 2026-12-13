@@ -1,4 +1,5 @@
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx3d/shader.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +61,8 @@
 //   SHAPOGFX3D_LINES    0: LINES / LINE_STRIP / LINE_LOOP are ignored, so
 //                          putLine() and putWireCube() draw nothing.
 //   SHAPOGFX3D_POINTS   0: POINTS primitives are ignored.
+//   SHAPOGFX3D_SHADER   1: custom shaders (shader.hpp). Off by default, and
+//                          Material::shader is then ignored.
 #ifndef SHAPOGFX3D_TEXTURE
 #define SHAPOGFX3D_TEXTURE 1
 #endif
@@ -74,6 +77,9 @@
 #endif
 #ifndef SHAPOGFX3D_POINTS
 #define SHAPOGFX3D_POINTS 1
+#endif
+#ifndef SHAPOGFX3D_SHADER
+#define SHAPOGFX3D_SHADER 0
 #endif
 
 // Fixed part of the arena: the matrix stack of pushState(), the direct-mapped
@@ -275,7 +281,7 @@ static constexpr int RASTER_PER_TEX = 6;  // blend modes (3) x flat (2)
 namespace TriFlags {
 constexpr uint8_t FLAT =
     1u << 0;  // all three vertex colors are equal (no color interpolation)
-constexpr uint8_t TEX = 1u << 1;     // samples a texture
+constexpr uint8_t TEX = 1u << 1;     // the record has texture coordinates
 constexpr uint8_t OPAQUE = 1u << 2;  // opaque (BlendMode::NONE)
 [[maybe_unused]] constexpr uint8_t LINE =
     1u << 3;  // line segment [0] -> [1] (see makeLineSpan)
@@ -340,7 +346,15 @@ struct TriHead {
   uint8_t alpha64;     // opacity (0..64)
   uint8_t rasterFn;    // index of the rasterizer (tex * 6 + blend * 2 + flat)
   uint8_t layer;       // LayerId
+#if SHAPOGFX3D_SHADER
+  uint8_t shader;  // span shader: index into Graphics3D::shaders_ + 1, or 0
+                   // (in what is padding otherwise)
+#endif
 };
+#if SHAPOGFX3D_SHADER
+static_assert(sizeof(TriHead) == (offsetof(TriHead, shader) + 3) / 4 * 4,
+              "the shader handle must not make the records larger");
+#endif
 
 // Optional parts of a record, in this order. The two "absent" types differ so
 // that a record can leave out both.
@@ -621,6 +635,10 @@ struct PrimSetup {
   int32_t scaleQ[3], biasQ[3];
   uint8_t scaleSh[3];
   bool vertexColor, add;
+#endif
+#if SHAPOGFX3D_SHADER
+  uint8_t shader;  // handle of the span shader (TriHead::shader)
+  bool uv;         // untextured, but with texture coordinates
 #endif
 };
 
@@ -987,6 +1005,8 @@ void Graphics3D::beginScene() {
   recTop_ = recEnd_;
   layerCount_ = 0;
   layersDropped_ = 0;
+  shaderCount_ = 0;
+  shadersDropped_ = 0;
   layerFlags_ = 0;
   layerOpen_ = false;
   cur_ = mat4f::identity();
@@ -1359,6 +1379,43 @@ static bool lightToModelSpace(const mat4f &m, const vec3f &lightDirView,
   return true;
 }
 
+#if !SHAPOGFX3D_FIXED_POINT || SHAPOGFX3D_SHADER
+inline vec3f Graphics3D::litColor(const Vertex &in, float d,
+                                  const Material &mat) const {
+  float r, g, b;
+  if (envEnabled_ || lightEnabled_) {
+    r = g = b = 0.0f;
+    if (envEnabled_) {
+      r += mat.ambient.r * envCol_.r;
+      g += mat.ambient.g * envCol_.g;
+      b += mat.ambient.b * envCol_.b;
+    }
+    if (lightEnabled_ && d > 0.0f) {
+      r += mat.diffuse.r * lightCol_.r * d;
+      g += mat.diffuse.g * lightCol_.g * d;
+      b += mat.diffuse.b * lightCol_.b * d;
+    }
+  } else {
+    r = mat.diffuse.r;
+    g = mat.diffuse.g;
+    b = mat.diffuse.b;
+  }
+  if (mat.flags & MaterialFlags::VERTEX_COLOR) {
+    r *= gfx2d::colorR(in.color) * (1.0f / 255.0f);
+    g *= gfx2d::colorG(in.color) * (1.0f / 255.0f);
+    b *= gfx2d::colorB(in.color) * (1.0f / 255.0f);
+  }
+  if (mat.blendMode == BlendMode::ADD) {
+    // Additive blending just adds (color x opacity), so pre-multiply here
+    float a = clamp01(mat.diffuse.a);
+    r *= a;
+    g *= a;
+    b *= a;
+  }
+  return {r, g, b};
+}
+#endif
+
 #if SHAPOGFX3D_FIXED_POINT
 void Graphics3D::shadeVertexQ(const VertexQ &in, const PrimSetup &ps,
                               CachedVertex &out) const {
@@ -1490,7 +1547,6 @@ void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
   ShadedVertex &sv = out.sv;
   if (!projectPoint(viewPos, sv.sx, sv.sy, sv.zNdc, out.invW)) return;
 
-  const Material *mat = ps.mat;
   float d = 0.0f;  // diffuse factor
   vec3f n = {0, 0, 0};
   if (ps.viewNormal) {
@@ -1521,43 +1577,118 @@ void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
 #endif
 
   // Gouraud shading: lighting is evaluated per vertex
-  float r, g, b;
-  if (ps.lit) {
-    r = g = b = 0.0f;
-    if (envEnabled_) {
-      r += mat->ambient.r * envCol_.r;
-      g += mat->ambient.g * envCol_.g;
-      b += mat->ambient.b * envCol_.b;
-    }
-    if (lightEnabled_ && d > 0.0f) {
-      r += mat->diffuse.r * lightCol_.r * d;
-      g += mat->diffuse.g * lightCol_.g * d;
-      b += mat->diffuse.b * lightCol_.b * d;
-    }
-  } else {
-    r = mat->diffuse.r;
-    g = mat->diffuse.g;
-    b = mat->diffuse.b;
-  }
-  if (mat->flags & MaterialFlags::VERTEX_COLOR) {
-    r *= gfx2d::colorR(in.color) * (1.0f / 255.0f);
-    g *= gfx2d::colorG(in.color) * (1.0f / 255.0f);
-    b *= gfx2d::colorB(in.color) * (1.0f / 255.0f);
-  }
-  if (mat->blendMode == BlendMode::ADD) {
-    // Additive blending just adds (color x opacity), so pre-multiply here
-    float a = clamp01(mat->diffuse.a);
-    r *= a;
-    g *= a;
-    b *= a;
-  }
-  sv.r = clamp01(r) * 255.0f;
-  sv.g = clamp01(g) * 255.0f;
-  sv.b = clamp01(b) * 255.0f;
+  const vec3f c = litColor(in, d, *ps.mat);
+  sv.r = clamp01(c.x) * 255.0f;
+  sv.g = clamp01(c.y) * 255.0f;
+  sv.b = clamp01(c.z) * 255.0f;
 
   out.viewZ = viewPos.z;
   out.ok = true;
 }
+#endif
+
+// ---------------------------------------------------------------------------
+// Vertex shaders
+
+#if SHAPOGFX3D_SHADER
+
+// Shaders see floats in both builds: the fixed-point one converts what they
+// return, and reads the buffer's vertices as floats (fetchVertex())
+void Graphics3D::shadeVertexCustom(const Vertex &in, uint16_t index,
+                                   const PrimSetup &ps,
+                                   CachedVertex &out) const {
+  out.ok = false;
+  const Shader &shader = *ps.mat->shader;
+  const VertexShaderContext ctx(*this, ps, *ps.mat, cur_, shader.user);
+  VertexOut vo = {in.position, {0, 0, 0}, {1, 1, 1}, in.uv};
+  shader.vertex(ctx, in, index, vo);
+
+  const vec3f view = cur_.transformPoint(vo.position) + vo.viewOffset;
+  // Triangles crossing or in front of the near plane are dropped
+  if (!(view.z <= -zNear_)) return;
+  ShadedVertex &sv = out.sv;
+#if SHAPOGFX3D_FIXED_POINT
+  const int32_t vz = fToFix(view.z, FP_SHIFT, INT32_MAX);
+  if (!projectQ(fToFix(view.x, FP_SHIFT, INT32_MAX),
+                fToFix(view.y, FP_SHIFT, INT32_MAX), vz, sv, out.invW))
+    return;
+  sv.r = fToFix(clamp01(vo.color.x) * 255.0f, COLOR_SHIFT, COLOR_MAX);
+  sv.g = fToFix(clamp01(vo.color.y) * 255.0f, COLOR_SHIFT, COLOR_MAX);
+  sv.b = fToFix(clamp01(vo.color.z) * 255.0f, COLOR_SHIFT, COLOR_MAX);
+#if SHAPOGFX3D_TEXTURE
+  sv.u = fToFix(vo.uv.x * ps.texW, FP_SHIFT, TEX_MAX_FP);
+  sv.v = fToFix(vo.uv.y * ps.texH, FP_SHIFT, TEX_MAX_FP);
+#endif
+  out.viewZ = vz;
+#else
+  if (!projectPoint(view, sv.sx, sv.sy, sv.zNdc, out.invW)) return;
+  sv.r = clamp01(vo.color.x) * 255.0f;
+  sv.g = clamp01(vo.color.y) * 255.0f;
+  sv.b = clamp01(vo.color.z) * 255.0f;
+#if SHAPOGFX3D_TEXTURE
+  sv.u = vo.uv.x * ps.texW;
+  sv.v = vo.uv.y * ps.texH;
+#endif
+  out.viewZ = view.z;
+#endif
+  out.ok = true;
+}
+
+vec3f VertexShaderContext::shade(const Vertex &in) const {
+  float d = 0.0f;
+  if (gfx_.lightEnabled_) {
+    d = setup_.viewNormal ? dot(viewNormal(in.normal), -gfx_.lightDir_)
+                          : dot(in.normal, setup_.lightModel);
+  }
+  return gfx_.litColor(in, d, material);
+}
+
+vec2f VertexShaderContext::environmentUV(const Vertex &in) const {
+  const vec3f r = reflect(normalize(viewPosition(in.position)),
+                          viewNormal(in.normal));
+  const vec3f *const ax = gfx_.envAxes_;
+  return envMapUV({dot(r, ax[0]), dot(r, ax[1]), dot(r, ax[2])});
+}
+
+colorf VertexShaderContext::parallelLight() const {
+  return gfx_.lightEnabled_ ? gfx_.lightCol_ : colorf{0, 0, 0, 1};
+}
+vec3f VertexShaderContext::parallelLightDir() const { return gfx_.lightDir_; }
+colorf VertexShaderContext::environmentLight() const {
+  return gfx_.envEnabled_ ? gfx_.envCol_ : colorf{0, 0, 0, 1};
+}
+
+// The handle of a span shader in this scene: its place in shaders_ plus 1,
+// taken at its first use. 0, the standard rasterizer, without one or when
+// the table is full.
+uint8_t Graphics3D::shaderHandle(const Shader *shader) {
+  if (!shader || !shader->span) return 0;
+  static_assert(sizeof(shaders_) / sizeof(shaders_[0]) == SPAN_SHADER_MAX,
+                "table of the span shaders");
+  for (int i = 0; i < shaderCount_; i++) {
+    if (shaders_[i] == shader) return (uint8_t)(i + 1);
+  }
+  if (shaderCount_ >= SPAN_SHADER_MAX) {
+    shadersDropped_++;
+    return 0;
+  }
+  shaders_[shaderCount_++] = shader;
+  return shaderCount_;
+}
+
+#else
+
+// Never called by a library without shaders, but the shaders of a scene that
+// is drawn without them refer to these
+vec3f VertexShaderContext::shade(const Vertex &) const { return {1, 1, 1}; }
+vec2f VertexShaderContext::environmentUV(const Vertex &in) const {
+  return in.uv;
+}
+colorf VertexShaderContext::parallelLight() const { return {0, 0, 0, 1}; }
+vec3f VertexShaderContext::parallelLightDir() const { return {0, 0, -1}; }
+colorf VertexShaderContext::environmentLight() const { return {0, 0, 0, 1}; }
+void SpanShaderContext::drawStandard(const SpanArgs &) const {}
+
 #endif
 
 // ---------------------------------------------------------------------------
@@ -1727,29 +1858,37 @@ void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
   triCount_++;
 }
 
+// The logarithms of a texture's sizes (see PartTex)
+static inline void textureSizes(const Texture *tex, uint8_t &log2w,
+                                uint8_t &log2h, uint8_t &log2s) {
+  log2w = (uint8_t)gfx2d::log2Floor(tex->width);
+  log2h = (uint8_t)gfx2d::log2Floor(tex->height);
+  log2s = TEX_NO_INTERP;
+  const uint32_t s = tex->stride;
+  if (tex->width >= 2 && tex->height >= 2 && s >= 2 &&
+      s <= (1u << FIX_SHIFT) && (s & (s - 1)) == 0) {
+    log2s = (uint8_t)gfx2d::log2Floor((int)s);
+  }
+}
+
 // The texture of a primitive into its plane set: the pointer and the
-// logarithms of its sizes (see PartTex), computed once per primitive
+// logarithms of its sizes, computed once per primitive
 static inline void setTexture(PlaneSet &ps, const Texture *tex) {
   ps.tex = tex;
   ps.log2w = ps.log2h = 0;
   ps.log2s = TEX_NO_INTERP;
-  if (!tex) return;
-  ps.log2w = (uint8_t)gfx2d::log2Floor(tex->width);
-  ps.log2h = (uint8_t)gfx2d::log2Floor(tex->height);
-  const uint32_t s = tex->stride;
-  if (tex->width >= 2 && tex->height >= 2 && s >= 2 &&
-      s <= (1u << FIX_SHIFT) && (s & (s - 1)) == 0) {
-    ps.log2s = (uint8_t)gfx2d::log2Floor((int)s);
-  }
+  if (tex) textureSizes(tex, ps.log2w, ps.log2h, ps.log2s);
 }
 
 // Header fields of a triangle other than its geometry. `smooth`: the vertex
-// colors differ; `tf`: the texture format actually used.
-static inline void triangleHeader(TriHead &h, const Material *mat, TexFmt tf,
-                                  bool smooth) {
+// colors differ; `textured`: the record has texture coordinates; `tf`: the
+// texture format actually used.
+static inline void triangleHeader(TriHead &h, const PrimSetup &prim, TexFmt tf,
+                                  bool smooth, bool textured) {
+  const Material *mat = prim.mat;
   uint8_t flags = 0;
   if (!smooth) flags |= TriFlags::FLAT;
-  if (tf != TexFmt::NONE) flags |= TriFlags::TEX;
+  if (textured) flags |= TriFlags::TEX;
 #if SHAPOGFX3D_BLEND
   // A texture with alpha makes the triangle translucent even in BlendMode::NONE
   const bool texAlpha = texFmtHasAlpha(tf);
@@ -1765,6 +1904,20 @@ static inline void triangleHeader(TriHead &h, const Material *mat, TexFmt tf,
   h.alpha64 = materialAlpha64(mat);
   h.rasterFn =
       (uint8_t)((int)tf * RASTER_PER_TEX + blend * 2 + (smooth ? 0 : 1));
+#if SHAPOGFX3D_SHADER
+  h.shader = prim.shader;
+#endif
+}
+
+// Whether the triangles of a primitive with textures of format tf carry
+// texture coordinates
+static inline bool hasTexCoords(const PrimSetup &prim, TexFmt tf) {
+#if SHAPOGFX3D_SHADER && SHAPOGFX3D_TEXTURE
+  return tf != TexFmt::NONE || prim.uv;
+#else
+  (void)prim;
+  return tf != TexFmt::NONE;
+#endif
 }
 
 #if SHAPOGFX3D_UNLIT
@@ -1940,24 +2093,23 @@ static int clipPolygon(const ClipVertex *in, int n, ClipVertex *out, int axis,
 static constexpr float GUARD = (float)(SCREEN_MAX >> FP_SHIFT) - 2.0f;
 
 void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
-                              const CachedVertex &c, const Material *mat,
-                              const Texture *tex) {
+                              const CachedVertex &c, const PrimSetup &prim) {
   if (!a.ok || !b.ok || !c.ok) return;
 
   // Back-face culling (screen y points down, so front-facing = negative area)
   const float area2 = (b.sv.sx - a.sv.sx) * (c.sv.sy - a.sv.sy) -
                       (c.sv.sx - a.sv.sx) * (b.sv.sy - a.sv.sy);
   if (area2 == 0.0f) return;
-  if (area2 > 0.0f && !(mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
+  if (area2 > 0.0f && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
   // A vertex beyond the guard band takes the clipping variant
   auto inside = [](const CachedVertex &v) {
     return std::fabs(v.sv.sx) <= GUARD && std::fabs(v.sv.sy) <= GUARD;
   };
   if (inside(a) && inside(b) && inside(c)) {
-    emitTriangleSetup<false>(a, b, c, mat, tex);
+    emitTriangleSetup<false>(a, b, c, prim);
   } else {
-    emitTriangleSetup<true>(a, b, c, mat, tex);
+    emitTriangleSetup<true>(a, b, c, prim);
   }
 }
 
@@ -1967,7 +2119,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 template <bool CLIP>
 __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
-    const Material *mat, const Texture *tex) {
+    const PrimSetup &prim) {
   // Interpolated color only where the three vertex colors differ; the record
   // of a flat triangle holds one color instead of three planes
 #if SHAPOGFX3D_GOURAUD
@@ -1977,11 +2129,12 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
 #else
   const bool smooth = false;  // flat shading: the first vertex as passed in
 #endif
+  const Texture *const tex = prim.tex;
   const TexFmt tf = texFmtOf(tex);
-  const bool textured = (tf != TexFmt::NONE);
+  const bool textured = hasTexCoords(prim, tf);
 
   TriHead h;
-  triangleHeader(h, mat, tf, smooth);
+  triangleHeader(h, prim, tf, smooth, textured);
   h.sortKey = sortKeyOf((a.viewZ + b.viewZ + c.viewZ) * (1.0f / 3.0f));
   h.layer = layerByte();
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
@@ -2021,9 +2174,11 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
         (float)((int)std::floor(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
     const float vOff =
         (float)((int)std::floor(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
-    for (int i = 0; i < 3; i++) {
-      u[i] = clampf(u[i] - uOff, 0.0f, 30000.0f);
-      v[i] = clampf(v[i] - vOff, 0.0f, 30000.0f);
+    if (!SHAPOGFX3D_SHADER || tex) {  // (a shader's own values stay as they are)
+      for (int i = 0; i < 3; i++) {
+        u[i] = clampf(u[i] - uOff, 0.0f, 30000.0f);
+        v[i] = clampf(v[i] - vOff, 0.0f, 30000.0f);
+      }
     }
 #if SHAPOGFX3D_PERSPECTIVE >= 1
     // (u/w, v/w, 1/w) are linear in screen space. 1/w is scaled so that its
@@ -2187,8 +2342,7 @@ __attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
 }
 
 void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
-                              const CachedVertex &c, const Material *mat,
-                              const Texture *tex) {
+                              const CachedVertex &c, const PrimSetup &prim) {
   if (!a.ok || !b.ok || !c.ok) return;
 
   // Back-face culling (screen y points down, so front-facing = negative area)
@@ -2198,7 +2352,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   const int64_t area2 = mulFit(d(b.sv.sx, a.sv.sx), d(c.sv.sy, a.sv.sy)) -
                         mulFit(d(c.sv.sx, a.sv.sx), d(b.sv.sy, a.sv.sy));
   if (area2 == 0) return;
-  if (area2 > 0 && !(mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
+  if (area2 > 0 && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
     // Interpolated color only where the three vertex colors differ; the record
     // of a flat triangle holds one color instead of three planes
@@ -2209,11 +2363,12 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 #else
   const bool smooth = false;  // flat shading: the first vertex as passed in
 #endif
+  const Texture *const tex = prim.tex;
   const TexFmt tf = texFmtOf(tex);
-  const bool textured = (tf != TexFmt::NONE);
+  const bool textured = hasTexCoords(prim, tf);
 
   TriHead h;
-  triangleHeader(h, mat, tf, smooth);
+  triangleHeader(h, prim, tf, smooth, textured);
   // The average in 32 bits (a 64-bit division is a slow library call on a
   // core without an FPU): a quarter of the sum, divided by 3, times 4
   h.sortKey =
@@ -2257,11 +2412,13 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
         (std::min({u[0], u[1], u[2]}) >> FP_SHIFT) & ~(wPot - 1);
     const int32_t vOff =
         (std::min({v[0], v[1], v[2]}) >> FP_SHIFT) & ~(hPot - 1);
-    for (int i = 0; i < 3; i++) {
-      u[i] =
-          clampFix((int64_t)u[i] - (int64_t)uOff * (1 << FP_SHIFT), TEX_MAX_FP);
-      v[i] =
-          clampFix((int64_t)v[i] - (int64_t)vOff * (1 << FP_SHIFT), TEX_MAX_FP);
+    if (!SHAPOGFX3D_SHADER || tex) {  // (a shader's own values stay as they are)
+      for (int i = 0; i < 3; i++) {
+        u[i] = clampFix((int64_t)u[i] - (int64_t)uOff * (1 << FP_SHIFT),
+                        TEX_MAX_FP);
+        v[i] = clampFix((int64_t)v[i] - (int64_t)vOff * (1 << FP_SHIFT),
+                        TEX_MAX_FP);
+      }
     }
 #if SHAPOGFX3D_PERSPECTIVE >= 1
     // (u/w, v/w, 1/w) are linear in screen space. 1/w (Q26, positive) is
@@ -2342,6 +2499,9 @@ static inline void unlitHeader(TriHead &h, const Material *mat, uint8_t kind,
   h.flags = (uint8_t)(kind | opaqueFlag(mat) | (smooth ? 0 : TriFlags::FLAT));
   h.alpha64 = materialAlpha64(mat);
   h.rasterFn = unlitRasterFn(mat, !smooth);
+#if SHAPOGFX3D_SHADER
+  h.shader = 0;  // points and lines have none
+#endif
 }
 
 #if SHAPOGFX3D_LINES
@@ -2691,6 +2851,14 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
   }
   CachedVertex &cv = vcache_[vi & (VCACHE_SIZE - 1)];
   if (cv.tag != vi) {
+#if SHAPOGFX3D_SHADER
+    if (ps.mat->shader && ps.mat->shader->vertex) {
+      Vertex in;
+      shadeVertexCustom(vertexAt(vb, vi, in), vi, ps, cv);
+      cv.tag = vi;
+      return cv;
+    }
+#endif
 #if SHAPOGFX3D_FIXED_POINT
     VertexQ tmp;
     shadeVertexQ(vertexAtQ(vb, vi, &ps, tmp), ps, cv);
@@ -2749,7 +2917,7 @@ static bool envSags(const vec2f &a, const vec2f &b) {
 
 __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
     const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
-    const Material *mat, const PrimSetup &ps) {
+    const PrimSetup &ps) {
   if (!a.ok || !b.ok || !c.ok) return;
   const CachedVertex *const cv[3] = {&a, &b, &c};
 #if SHAPOGFX3D_FIXED_POINT
@@ -2789,7 +2957,7 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
     low = q[i] < q[j] ? i : j;  // q > SAG
   }
   if (!sags) {
-    emitTriangle(a, b, c, mat, ps.tex);
+    emitTriangle(a, b, c, ps);
     return;
   }
   // Keep the height of each reflection but turn them all to the azimuth of
@@ -2812,20 +2980,19 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
     f[i].sv.v = v;
 #endif
   }
-  emitTriangle(f[0], f[1], f[2], mat, ps.tex);
+  emitTriangle(f[0], f[1], f[2], ps);
 }
 #endif  // SHAPOGFX3D_TEXTURE
 
 void Graphics3D::putTriangle(const CachedVertex &a, const CachedVertex &b,
-                             const CachedVertex &c, const Material *mat,
-                             const PrimSetup &ps) {
+                             const CachedVertex &c, const PrimSetup &ps) {
 #if SHAPOGFX3D_TEXTURE
   if (ps.envMap) {
-    emitEnvTriangle(a, b, c, mat, ps);
+    emitEnvTriangle(a, b, c, ps);
     return;
   }
 #endif
-  emitTriangle(a, b, c, mat, ps.tex);
+  emitTriangle(a, b, c, ps);
 }
 
 void Graphics3D::putPrimitive(const Primitive &prim) {
@@ -2854,6 +3021,11 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   ps.tex = materialTexture(mat);
   ps.texW = ps.tex ? (float)ps.tex->width : 0.0f;
   ps.texH = ps.tex ? (float)ps.tex->height : 0.0f;
+#if SHAPOGFX3D_SHADER
+  ps.shader = shaderHandle(mat->shader);
+  ps.uv = !ps.tex && ps.shader && (mat->shader->flags & ShaderFlags::UV);
+  if (ps.uv) ps.texW = ps.texH = 1.0f;
+#endif
   ps.envMap = ps.tex && (mat->flags & MaterialFlags::ENV_MAP);
   ps.lit = envEnabled_ || lightEnabled_;
   ps.viewNormal = ps.envMap;
@@ -2914,25 +3086,21 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
   switch (prim.type) {
     case PrimitiveType::TRIANGLES:
       for (int i = 0; i + 2 < n; i += 3) {
-        putTriangle(fetch(idx[i]), fetch(idx[i + 1]), fetch(idx[i + 2]), mat,
-                     ps);
+        putTriangle(fetch(idx[i]), fetch(idx[i + 1]), fetch(idx[i + 2]), ps);
       }
       break;
     case PrimitiveType::TRIANGLE_STRIP:
       for (int i = 2; i < n; i++) {
         if (i & 1) {
-          putTriangle(fetch(idx[i - 1]), fetch(idx[i - 2]), fetch(idx[i]), mat,
-                       ps);
+          putTriangle(fetch(idx[i - 1]), fetch(idx[i - 2]), fetch(idx[i]), ps);
         } else {
-          putTriangle(fetch(idx[i - 2]), fetch(idx[i - 1]), fetch(idx[i]), mat,
-                       ps);
+          putTriangle(fetch(idx[i - 2]), fetch(idx[i - 1]), fetch(idx[i]), ps);
         }
       }
       break;
     case PrimitiveType::TRIANGLE_FAN:
       for (int i = 2; i < n; i++) {
-        putTriangle(fetch(idx[0]), fetch(idx[i - 1]), fetch(idx[i]), mat,
-                     ps);
+        putTriangle(fetch(idx[0]), fetch(idx[i - 1]), fetch(idx[i]), ps);
       }
       break;
     case PrimitiveType::POINTS:
@@ -3682,11 +3850,16 @@ struct SpanColor {
 struct SpanTex {
   const Texture *tex;
   uint8_t log2w, log2h, log2s;  // see PartTex
+  int32_t u, v;                 // 16.16 texels
 #if SHAPOGFX3D_PERSPECTIVE == 2
   int32_t uw, vw, iw;     // plane values (see IW_NORM)
   int32_t duw, dvw, diw;  // per-pixel steps
+#if SHAPOGFX3D_SHADER
+  bool affine;     // drawStandard(): (u, v) and these steps instead of the
+  int32_t du, dv;  // planes
+#endif
 #else
-  int32_t u, v, du, dv;  // 16.16 texels
+  int32_t du, dv;
 #endif
 };
 
@@ -3718,6 +3891,28 @@ struct PerspDiv {
   }
   int32_t operator()(int32_t uw) const { return arch::mulShiftU16(uw, r, sh); }
 };
+#endif
+
+#if SHAPOGFX3D_PERSPECTIVE == 1 || \
+    (SHAPOGFX3D_PERSPECTIVE == 2 && SHAPOGFX3D_SHADER)
+// Texture coordinates of a span of n pixels, exact at the first and the last
+// of them and affine in between
+static inline void spanTexAffine(const PartTex &t, int ox, int oy, int n,
+                                 int32_t &u, int32_t &v, int32_t &du,
+                                 int32_t &dv) {
+  const int32_t uw = t.uw.at(ox, oy), vw = t.vw.at(ox, oy);
+  const int32_t iw = t.iw.at(ox, oy);
+  const PerspDiv d0(iw);
+  u = d0(uw);
+  v = d0(vw);
+  du = dv = 0;
+  if (n > 1) {
+    const int k = n - 1;
+    const PerspDiv d1(addWrap(iw, mulWrap(t.iw.dx, k)));
+    du = (d1(addWrap(uw, mulWrap(t.uw.dx, k))) - u) / k;
+    dv = (d1(addWrap(vw, mulWrap(t.vw.dx, k))) - v) / k;
+  }
+}
 #endif
 
 // Color and texture coordinates of a span of n pixels whose first pixel is
@@ -3780,21 +3975,16 @@ static SHAPOGFX3D_HOT_ATTR void spanAttrs(const TriHead &h, int ox, int oy,
     st.duw = t.uw.dx;
     st.dvw = t.vw.dx;
     st.diw = t.iw.dx;
+    const PerspDiv d(st.iw);
+    st.u = d(st.uw);
+    st.v = d(st.vw);
+#if SHAPOGFX3D_SHADER
+    st.affine = false;
+#endif
 #elif SHAPOGFX3D_PERSPECTIVE == 1
     // Vertical-only correction: (u, v) are exact at the first and the last
     // pixel and interpolated affinely in between
-    const int32_t uw = t.uw.at(ox, oy), vw = t.vw.at(ox, oy);
-    const int32_t iw = t.iw.at(ox, oy);
-    const PerspDiv d0(iw);
-    st.u = d0(uw);
-    st.v = d0(vw);
-    st.du = st.dv = 0;
-    if (n > 1) {
-      const int k = n - 1;
-      const PerspDiv d1(addWrap(iw, mulWrap(t.iw.dx, k)));
-      st.du = (d1(addWrap(uw, mulWrap(t.uw.dx, k))) - st.u) / k;
-      st.dv = (d1(addWrap(vw, mulWrap(t.vw.dx, k))) - st.v) / k;
-    }
+    spanTexAffine(t, ox, oy, n, st.u, st.v, st.du, st.dv);
 #else
     st.u = t.u.at(ox, oy);
     st.v = t.v.at(ox, oy);
@@ -3861,9 +4051,11 @@ static inline void rasterLoop(typename OutTraits<OUT>::Cursor &cur, int n,
   int32_t uAcc = 0, vAcc = 0, du = 0, dv = 0;
   int left = 0, prevM = 0;
   if constexpr (TEX) {
-    const PerspDiv d(iw);
-    uAcc = d(uw);
-    vAcc = d(vw);
+    uAcc = st.u;
+    vAcc = st.v;
+#if SHAPOGFX3D_SHADER
+    if (st.affine) left = n;  // the walker has its steps
+#endif
   }
 #endif
 
@@ -3952,20 +4144,16 @@ static inline void rasterLoop(typename OutTraits<OUT>::Cursor &cur, int n,
   }
 }
 
-// Rasterize n pixels of span sp, on screen row yi, starting at pixel x of
-// `line`. The span's attributes are evaluated here, from its record, at its
-// first pixel.
+// Rasterize n pixels starting at pixel x of `line`, with the opacity a64 and
+// the color and texture coordinates of the first pixel.
+// (The body of rasterSpanT() below.)
 template <BlendMode B, TexFmt T, bool FLAT, PixelFormat OUT>
-static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
-                                            const Span &sp, int yi) {
+__attribute__((always_inline)) static inline void rasterAttrsT(
+    uint8_t *line, int x, int n, uint32_t a64, SpanColor &col,
+    const SpanTex &st) {
   using O = OutTraits<OUT>;
   constexpr bool TEX = (T != TexFmt::NONE);
-
-  const TriHead &h = *sp.tri;
-  const int ox = sp.x0 - h.xa, oy = yi - h.yMin;
-  SpanColor col;
-  SpanTex st;
-  spanAttrs<!FLAT, TEX>(h, ox, oy, n, col, st);
+  (void)st, (void)a64;
 
   typename O::Cursor cur;
   cur.init(line, x);
@@ -3988,12 +4176,16 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
     return;
   }
 
-  const uint32_t a64 = h.alpha64;
   if constexpr (TEX) {
 #if SHAPOGFX3D_TEXTURE
     const Texture &tex = *st.tex;
 #if SHAPOGFX3D_PERSPECTIVE == 2
-    const int32_t u0 = 0, v0 = 0, du0 = 0, dv0 = 0;  // set per sub-span
+    const int32_t u0 = st.u, v0 = st.v;
+#if SHAPOGFX3D_SHADER
+    const int32_t du0 = st.affine ? st.du : 0, dv0 = st.affine ? st.dv : 0;
+#else
+    const int32_t du0 = 0, dv0 = 0;  // set per sub-span
+#endif
 #else
     const int32_t u0 = st.u, v0 = st.v, du0 = st.du, dv0 = st.dv;
     // An opaque span of a texture in the target's own format under a white
@@ -4076,6 +4268,42 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
     SoftTex<TexFmt::NONE> tx;
     rasterLoop<B, T, FLAT, OUT>(cur, n, a64, col, st, tx);
   }
+}
+
+#if SHAPOGFX3D_SHADER
+// A span that brings its attributes with it instead of a triangle to evaluate
+// them from (tri is null): what drawStandard() hands to the rasterizers
+struct AttrSpan : Span {
+  uint32_t a64;
+  SpanColor col;
+  SpanTex st;
+};
+#endif
+
+// Rasterize n pixels of span sp, on screen row yi, starting at pixel x of
+// `line`. The span's attributes are evaluated here, from its record, at its
+// first pixel.
+template <BlendMode B, TexFmt T, bool FLAT, PixelFormat OUT>
+static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
+                                            const Span &sp, int yi) {
+  constexpr bool TEX = (T != TexFmt::NONE);
+  SpanColor col;
+  SpanTex st;
+  uint32_t a64;
+#if SHAPOGFX3D_SHADER
+  if (__builtin_expect(sp.tri == nullptr, 0)) {
+    const AttrSpan &a = static_cast<const AttrSpan &>(sp);
+    a64 = a.a64;
+    col = a.col;
+    if constexpr (TEX) st = a.st;
+  } else
+#endif
+  {
+    const TriHead &h = *sp.tri;
+    a64 = h.alpha64;
+    spanAttrs<!FLAT, TEX>(h, sp.x0 - h.xa, yi - h.yMin, n, col, st);
+  }
+  rasterAttrsT<B, T, FLAT, OUT>(line, x, n, a64, col, st);
 }
 
 using RasterFn = void (*)(uint8_t *, int, int, const Span &, int);
@@ -4269,6 +4497,154 @@ static const RasterFn RASTER_FNS_RGB444[RASTER_TABLE_SIZE] =
     SHAPOGFX3D_RASTER_TABLE(PixelFormat::RGB444);
 #endif
 
+// The rasterizers of an output format; nullptr where it cannot be drawn into
+static inline const RasterFn *rasterTable(PixelFormat f) {
+  switch (f) {
+#if SHAPOGFX_FORMAT_RGB565_SWAPPED
+    case PixelFormat::RGB565_SWAPPED: return RASTER_FNS_RGB565_SWAPPED;
+#endif
+#if SHAPOGFX_FORMAT_RGB565
+    case PixelFormat::RGB565: return RASTER_FNS_RGB565;
+#endif
+#if SHAPOGFX_FORMAT_RGB444
+    case PixelFormat::RGB444: return RASTER_FNS_RGB444;
+#endif
+    default: return nullptr;
+  }
+}
+
+#if SHAPOGFX3D_SHADER
+// The attributes of span sp on screen row yi, by the parts its record has
+static SHAPOGFX3D_HOT_ATTR void spanAttrsOf(const Span &sp, int yi, int n,
+                                            SpanColor &col, SpanTex &st) {
+  const TriHead &h = *sp.tri;
+  const int ox = sp.x0 - h.xa, oy = yi - h.yMin;
+#if SHAPOGFX3D_TEXTURE
+  if (h.flags & TriFlags::TEX) {
+#if SHAPOGFX3D_GOURAUD
+    if (!(h.flags & TriFlags::FLAT))
+      return spanAttrs<true, true>(h, ox, oy, n, col, st);
+#endif
+    return spanAttrs<false, true>(h, ox, oy, n, col, st);
+  }
+#endif
+#if SHAPOGFX3D_GOURAUD
+  if (!(h.flags & TriFlags::FLAT))
+    return spanAttrs<true, false>(h, ox, oy, n, col, st);
+#endif
+  spanAttrs<false, false>(h, ox, oy, n, col, st);
+}
+
+// Draw span sp with its shader. `args` is storage of the caller: whatever a
+// shader left in it is overwritten.
+static SHAPOGFX3D_HOT_ATTR void shadeSpan(const SpanShaderContext &sc,
+                                          const Shader &shader, SpanArgs &args,
+                                          PixelFormat format, int ctx,
+                                          uint8_t *line, int x, const Span &sp,
+                                          int yi) {
+  const TriHead &h = *sp.tri;
+  const int n = sp.x1 - sp.x0;
+  SpanColor col;
+  SpanTex st;
+  spanAttrsOf(sp, yi, n, col, st);
+  args.row = line;
+  args.format = format;
+  args.ctx = (uint8_t)ctx;
+  args.blend = (BlendMode)((h.rasterFn % RASTER_PER_TEX) >> 1);
+  args.alpha64 = h.alpha64;
+  args.x = x;
+  args.n = n;
+  args.screenX = sp.x0;
+  args.screenY = yi;
+#if SHAPOGFX3D_GOURAUD
+  args.r = col.r, args.g = col.g, args.b = col.b;
+  args.dr = col.dr, args.dg = col.dg, args.db = col.db;
+#else
+  args.r = (int32_t)col.r << FIX_SHIFT;
+  args.g = (int32_t)col.g << FIX_SHIFT;
+  args.b = (int32_t)col.b << FIX_SHIFT;
+  args.dr = args.dg = args.db = 0;
+#endif
+  args.u = args.v = args.du = args.dv = 0;
+  args.texture = nullptr;
+  args.log2w = args.log2h = 0;
+#if SHAPOGFX3D_TEXTURE
+  if (h.flags & TriFlags::TEX) {
+#if SHAPOGFX3D_PERSPECTIVE == 2
+    const bool depth = !(h.layer & LayerId::NO_DEPTH);
+    const size_t ofs = (h.flags & TriFlags::FLAT) ? texPartOffset<false>(depth)
+                                                  : texPartOffset<true>(depth);
+    spanTexAffine(*(const PartTex *)((const uint8_t *)&h + ofs), sp.x0 - h.xa,
+                  yi - h.yMin, n, args.u, args.v, args.du, args.dv);
+#else
+    args.u = st.u, args.v = st.v, args.du = st.du, args.dv = st.dv;
+#endif
+    args.texture = st.tex;
+    args.log2w = st.log2w;
+    args.log2h = st.log2h;
+  }
+#endif
+  args.z = args.dz = 0;
+  if (!(h.layer & LayerId::NO_DEPTH)) {
+    const PartZ &z = static_cast<const TriRec<true, false, false> &>(h);
+#if SHAPOGFX3D_DEPTH_BITS == 16
+    args.z = (int32_t)((uint32_t)depthAt(h, sp.x0, yi) << (Z_SHIFT - 15));
+    args.dz = (int32_t)z.zdx * (1 << (Z_SHIFT - 15)) / (1 << z.zsh);
+#else
+    args.z = depthAt(h, sp.x0, yi);
+    args.dz = z.z.dx;
+#endif
+  }
+  args.user = shader.user;
+  shader.span(sc, args);
+}
+
+SHAPOGFX3D_HOT_ATTR void SpanShaderContext::drawStandard(
+    const SpanArgs &args) const {
+  if (args.n <= 0) return;
+  const RasterFn *const table = args.format == format_
+                                    ? (const RasterFn *)table_
+                                    : rasterTable(args.format);
+  if (!table) return;
+  AttrSpan sp;
+  sp.tri = nullptr;
+  sp.a64 = args.alpha64 < 64 ? args.alpha64 : 64;
+  SpanColor &col = sp.col;
+  bool flat = true;
+#if SHAPOGFX3D_GOURAUD
+  col.r = args.r, col.g = args.g, col.b = args.b;
+  col.dr = args.dr, col.dg = args.dg, col.db = args.db;
+  flat = (args.dr | args.dg | args.db) == 0;
+#else
+  // One color per span: that of its first pixel
+  col.setFlat((uint32_t)(args.r >> FIX_SHIFT) & 0xFFu,
+              (uint32_t)(args.g >> FIX_SHIFT) & 0xFFu,
+              (uint32_t)(args.b >> FIX_SHIFT) & 0xFFu);
+#endif
+  SpanTex &st = sp.st;
+  const TexFmt tf = texFmtOf(args.texture);
+  if (tf != TexFmt::NONE) {
+    textureSizes(args.texture, st.log2w, st.log2h, st.log2s);
+    st.tex = args.texture;
+#if SHAPOGFX3D_PERSPECTIVE == 2
+    st.uw = st.vw = st.iw = st.duw = st.dvw = st.diw = 0;
+    st.affine = true;
+#endif
+    st.u = args.u, st.v = args.v, st.du = args.du, st.dv = args.dv;
+  }
+#if SHAPOGFX3D_BLEND
+  // The alpha of a texture needs a blending rasterizer, as in triangleHeader()
+  const BlendMode blend = args.blend == BlendMode::NONE && texFmtHasAlpha(tf)
+                              ? BlendMode::ALPHA
+                              : args.blend;
+#else
+  const BlendMode blend = BlendMode::NONE;
+#endif
+  table[(int)tf * RASTER_PER_TEX + (int)blend * 2 + (flat ? 1 : 0)](
+      (uint8_t *)args.row, args.x, args.n, sp, args.screenY);
+}
+#endif  // SHAPOGFX3D_SHADER
+
 // Merge two ascending lists (links are stored in the entries)
 static SHAPOGFX3D_HOT_ATTR uint16_t mergeLists(uint16_t *link, uint16_t a,
                                                uint16_t b) {
@@ -4309,26 +4685,20 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   const int cap = spanCapacity_;
 
   // Output format
-  const RasterFn *table = nullptr;
+  const RasterFn *const table = rasterTable(dst.format);
+  if (!table) return;
   FillFn fillFn = nullptr;
   switch (dst.format) {
 #if SHAPOGFX_FORMAT_RGB565_SWAPPED
     case PixelFormat::RGB565_SWAPPED:
-      table = RASTER_FNS_RGB565_SWAPPED;
       fillFn = fillLineT<PixelFormat::RGB565_SWAPPED>;
       break;
 #endif
 #if SHAPOGFX_FORMAT_RGB565
-    case PixelFormat::RGB565:
-      table = RASTER_FNS_RGB565;
-      fillFn = fillLineT<PixelFormat::RGB565>;
-      break;
+    case PixelFormat::RGB565: fillFn = fillLineT<PixelFormat::RGB565>; break;
 #endif
 #if SHAPOGFX_FORMAT_RGB444
-    case PixelFormat::RGB444:
-      table = RASTER_FNS_RGB444;
-      fillFn = fillLineT<PixelFormat::RGB444>;
-      break;
+    case PixelFormat::RGB444: fillFn = fillLineT<PixelFormat::RGB444>; break;
 #endif
     default: return;
   }
@@ -4380,6 +4750,23 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     bucketTail[line] = (uint16_t)p;
   }
 
+#if SHAPOGFX3D_SHADER
+  SpanShaderContext shaderCtx;
+  shaderCtx.format_ = dst.format;
+  shaderCtx.table_ = table;
+  SpanArgs shaderArgs;
+#endif
+  auto draw = [&](uint8_t *line, int px, const Span &sp, int yi) {
+#if SHAPOGFX3D_SHADER
+    if (const int h = sp.tri->shader) {
+      shadeSpan(shaderCtx, *shaders_[h - 1], shaderArgs, dst.format, ctx, line,
+                px, sp, yi);
+      return;
+    }
+#endif
+    table[sp.tri->rasterFn](line, px, sp.x1 - sp.x0, sp, yi);
+  };
+
   uint16_t active = NONE;  // triangles intersecting the current line (by depth)
   for (int yi = y0; yi < y1; yi++) {
     active = mergeLists(link, active, bucketHead[yi]);
@@ -4423,7 +4810,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
       if (clearEnabled_ && e->x0 > cursor) {
         fillFn(line, xBase + cursor, e->x0 - cursor, clearNative);
       }
-      table[e->tri->rasterFn](line, xBase + e->x0, e->x1 - e->x0, *e, yi);
+      draw(line, xBase + e->x0, *e, yi);
       cursor = e->x1;
     }
     if (clearEnabled_ && cursor < rx1) {
@@ -4431,7 +4818,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     }
 #if SHAPOGFX3D_BLEND
     for (const Span *e = rc.transHead; e; e = e->next) {
-      table[e->tri->rasterFn](line, xBase + e->x0, e->x1 - e->x0, *e, yi);
+      draw(line, xBase + e->x0, *e, yi);
     }
 #endif
   }
@@ -4479,6 +4866,7 @@ Stats Graphics3D::getStats() const {
   st.spanDropped = dropped;
   st.badIndices = badIndices_;
   st.nodesDropped = nodesDropped_;
+  st.shadersDropped = shadersDropped_;
   return st;
 }
 

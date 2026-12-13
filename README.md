@@ -34,7 +34,8 @@ takes its working memory from an arena you hand it.
 - `Graphics3D`: scanline rasterizer rendering any screen region into a band
   buffer; Gouraud shading, textures in any format, environment mapping,
   alpha/additive blending, perspective-correct texturing, built-in shapes,
-  static scene graphs with a visitor hook for animation
+  static scene graphs with a visitor hook for animation, custom vertex and
+  span shaders (optional)
 - Tools: `img2cpp` (images), `gltf2cpp` (glTF 2.0 models), `dbones2cpp`
   (DragonBones armatures) and `svg2cpp` (SVG pictures and SMIL animations)
   generate `const` data headers
