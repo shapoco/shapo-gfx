@@ -222,7 +222,7 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
   water_.update(f, world_, shaded ? 0.0f : 1.0f - 0.85f * f.sunCover, slot);
   water_.build(r, f, slot);
   mark(ST_WATER);
-  flora_.build(r, f, world_);
+  flora_.build(r, f, world_, slot);
   mark(ST_FLORA);
   cubes_.build(r, f);
   mark(ST_CUBES);

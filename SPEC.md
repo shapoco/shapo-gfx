@@ -2622,8 +2622,8 @@ served as a static site.
   painted texels, so that little of the transparent picture is scanned), and the
   meshes themselves when near, lit by the renderer, with the cloud shadow and the haze
   put over that by a vertex shader (one value of each per object). Half of the trees are shrubs: the upper half of a
-  crown standing on the ground, no trunk (near, the crown's upper-half triangles
-  around the ground point; far, one card of the picture's crown down to its middle).
+  crown standing on the ground, no trunk (far, one card of the picture's crown down to its
+  middle).
   Trees are 4 to 12 m, the largest three times the smallest. They gather loosely
   on the low ground (hollows, valleys, the lake shores) and are rare on the heights:
   each jittered 32 m grid cell keeps its tree with a chance that is a logistic
@@ -2632,11 +2632,17 @@ served as a static site.
   A broadleaf tree is a
   trunk with three roots running out of its foot into the ground (three-sided
   pyramids in the bark's color) and forking into four limbs under a
-  crown of 400 loose triangles in a lumpy ellipsoid, large and sparse at the heart
-  (covering the inside cheaply), small and dense towards the edge (where the
-  silhouette gets its detail), dark inside and underneath, light on top and at the
-  edge with some randomness, and lit by normals pointing out of the crown (two
-  shapes, built at startup); a rock is a ball of 320 triangles cut
+  crown (`crown.cpp`) of 42 balls of leaves (two shapes). A ray meets four shells around
+  each ball, the outer ones with few leaves from a map of them, the innermost closed; the
+  hit is lit by the normals of the ball and of the whole crown, darker in the crevices.
+  Tracing that takes about 500 cycles per ray on an ESP32-P4, so near crowns are traced
+  into pictures (64 to 256 texels square by their size on the screen, brightness only, up
+  to ten trees) of which 4096 texels are renewed per frame: each tree shows one picture
+  while its other one is traced, once the view of it is off by about a pixel. A picture
+  stands in the scene facing the eye it was traced for; a span shader puts the colors,
+  haze and cloud shadow in (about 21 cycles per pixel), and the middle without holes
+  is drawn as an opaque piece, so that nothing is drawn behind it. The far trees' picture
+  is painted with the same crown; a rock is a ball of 320 triangles cut
   by 13 planes and roughened by noise (three shapes), with normals between the smooth and
   the flat ones, moss on top and occlusion in the vertex colors and a 128 x 128 texture of
   stone with cracks and lichen made at startup. Towards the ground a vertex shader turns
@@ -2736,8 +2742,8 @@ served as a static site.
   console gets, every 2 seconds, the frame rate, the time per frame of the update
   and of the drawing on each core (with the strips each drew), the detail of the grass, the triangle
   and span counts and the time of each stage of the update. Measured on 2026-12-13:
-  27 to 30 fps in ordinary views, 25 where grass fills the picture, 20 to 22 with trees
-  near enough to be drawn as meshes (the update takes 11 to 24 ms, the grass about 120
+  27 to 30 fps in ordinary views, 25 where grass fills the picture, 22 to 30 with trees
+  near (the update takes 11 to 24 ms, the grass about 120
   cycles per pixel).
 - `example/rp2350-touch-lcd-2/demo2d/`, `demo3d/`, `demorig/`: the three demos on the
   Waveshare RP2350-Touch-LCD-2 (RP2350A, 240 x 320 ST7789T3 on SPI used in landscape

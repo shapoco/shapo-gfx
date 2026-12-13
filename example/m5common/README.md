@@ -93,8 +93,7 @@ Where grassland3d's time goes on the CoreP4X: the grass, which a span shader dra
 following the ray of each pair of pixels through the layers of a height map, takes about
 120 cycles per pixel, a third of which is what it evaluates every 32 pixels: 32 ms of
 drawing, shared by the cores, where it fills 45% of the picture, 51 ms at 75%. That gives 27 to
-30 fps in ordinary views, 25 where grass fills the picture and 20 to 22 with trees near
-enough to be drawn as meshes (measured 2026-12-13; the numbers above are from before). Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
+30 fps in ordinary views, 25 where grass fills the picture and 22 to 30 with trees near (measured 2026-12-13; the numbers above are from before). Of the update, the vertex stage of the scene (about 1000 to 1800 triangles)
 is half, the terrain 3 to 4 ms (the cubes' environment map is a
 world-space map traced once at start-up, so nothing is refilled per frame). The water is
 painted by a span shader (no read-back), which takes 1 to 5 ms of the update for its

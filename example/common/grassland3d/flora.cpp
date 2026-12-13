@@ -10,6 +10,7 @@ namespace {
 
 constexpr int TREE_TEX = 128, ROCK_TEX = 64, FLOWER_TEX = 32;
 constexpr float TREE_EXTENT = 4.4f;  // the impostor spans +-TREE_EXTENT around the trunk
+constexpr float CROWN_UP = 2.5f;     // the center of a crown over the fork of the trunk
 constexpr float ROCK_EXTENT = 1.35f;
 constexpr float FLOWER_EXTENT = 1.15f;  // around the head, in head radii
 constexpr float FLOWER_MIN_UP = 1.0f;    // meters over the water: flowers grow where no sand shows
@@ -40,11 +41,6 @@ void setObjectShade(const Frame &f, const vec3f &p, float dist) {
 
 const g3::Material MAT_BARK = {{0.35f, 0.29f, 0.23f, 1}, {0.35f, 0.29f, 0.23f, 1}, nullptr,
                                g3::BlendMode::NONE, 0, 0, 0, 0, &SHADER_OBJECT};
-// The crowns carry their greens in the vertex colors; their triangles face
-// every which way
-const g3::Material MAT_LEAVES = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
-                                 g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED,
-                                 &SHADER_OBJECT};
 // The flowers' geometry and the stems of the cards are shaded on the CPU
 const g3::Material MAT_FLOWER = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                  g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
@@ -212,9 +208,6 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   paintStone((float *)arena);
   rockVerts_ = pool.array<g3::Vertex>((size_t)ROCK_VARIANTS * ROCK_TRIS * 3);
   rockIdx_ = pool.array<uint16_t>((size_t)ROCK_TRIS * 3);
-  treeVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * TREE_TRIS * 3);
-  shrubVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * TREE_TRIS * 3);
-  treeIdx_ = pool.array<uint16_t>((size_t)TREE_TRIS * 3);
   barkVerts_ = pool.array<g3::Vertex>((size_t)TREE_KINDS * BARK_VERTS);
   barkIdx_ = pool.array<uint16_t>((size_t)BARK_TRIS * 3);
   cardVerts_ = pool.array<g3::Vertex>((size_t)CARDS_MAX * 4);
@@ -232,14 +225,13 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   rockTex_ = pool.array<uint16_t>((size_t)ROCK_TEX * ROCK_TEX);
   flowerTex_ = pool.array<uint16_t>((size_t)FLOWER_TEX * FLOWER_TEX);
   uint16_t *scratch = pool.array<uint16_t>((size_t)TREE_TEX * TREE_TEX);
-  if (!rockVerts_ || !rockIdx_ || !treeVerts_ || !shrubVerts_ || !treeIdx_ || !barkVerts_ || !barkIdx_ ||
+  if (!rockVerts_ || !rockIdx_ || !barkVerts_ || !barkIdx_ ||
       !cardVerts_ || !cardIdx_ || !cards_ ||
       !flowerVerts_ || !flowerIdx_ || !stemVerts_ || !stemIdx_ || !pointVerts_ || !pointIdx_ ||
       !pointSize_ || !treeTex_[0] || !treeTex_[1] || !rockTex_ || !flowerTex_ || !scratch) {
     return false;
   }
   for (int i = 0; i < ROCK_TRIS * 3; i++) rockIdx_[i] = (uint16_t)i;
-  for (int i = 0; i < TREE_TRIS * 3; i++) treeIdx_[i] = (uint16_t)i;
   for (int i = 0; i < FLOWER_CARDS_MAX * 2; i++) stemIdx_[i] = (uint16_t)i;
   for (int k = 0; k < TREE_KINDS; k++) buildTree(k);
   for (int i = 0; i < CARDS_MAX; i++) {
@@ -266,6 +258,8 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
 
   buildRocks();
 
+  if (!crowns_.init(pool)) return false;
+
   // Impostors
   g3::Graphics3D off;
   off.init(TREE_TEX, TREE_TEX, arena, arenaBytes);
@@ -275,9 +269,9 @@ bool Flora::init(Pool &pool, void *arena, size_t arenaBytes) {
   for (int k = 0; k < TREE_KINDS; k++) {
     TreeCard &tc = treeCards_[k];
     tc = measureTree(treeTex_[k], TREE_TEX);
-    // The crown's center in the picture (the picture is 2 TREE_EXTENT tall)
-    const int mid = TREE_TEX - 1 - (int)((treeShapes_[k].forkY + 2.9f) / (2 * TREE_EXTENT) * TREE_TEX);
-    tc.crownMid = std::max(tc.crownY0, std::min(tc.crownY1, mid));
+    // (the picture is 2 TREE_EXTENT tall)
+    const float y = treeShapes_[k].forkY + CROWN_UP - 0.5f;
+    tc.shrubY1 = std::max(tc.crownY0, std::min(tc.crownY1, TREE_TEX - 1 - (int)(y / (2 * TREE_EXTENT) * TREE_TEX)));
   }
   off.deinit();
   off.init(ROCK_TEX, ROCK_TEX, arena, arenaBytes);
@@ -325,8 +319,13 @@ void Flora::paintImpostor(g3::Graphics3D &off, uint16_t *rgb, uint16_t *out, int
   off.enableParallelLight({-0.5f, -0.8f, -0.4f}, {1.0f, 0.97f, 0.9f, 1});
   off.enableEnvironmentLight({0.42f, 0.46f, 0.52f, 1});
   if (what == PAINT_TREE) {
-    Tree t = {{0, 0, 0}, 1.0f, (uint8_t)kind, false};
-    putTree(off, t);
+    const Tree t = {{0, 0, 0}, 1.0f, (uint8_t)kind, false};
+    Frame f;
+    f.cam.eye = {0, cy, 100.0f};
+    f.sunDir = g3::normalize(vec3f{0.5f, 0.8f, 0.4f});
+    putBark(off, t);
+    crowns_.begin(f, 0);
+    putCrown(off, kind, t, true);
   } else if (what == PAINT_ROCK) {
     Rock k = {{0, 0, 0}, {1, 1, 1}, 0.0f, 0};
     // Standing on level grass, under the light at noon
@@ -354,6 +353,7 @@ void Flora::paintImpostor(g3::Graphics3D &off, uint16_t *rgb, uint16_t *out, int
   off.beginRender();
   off.render(0, 0, (int16_t)w, (int16_t)h, s, 0, 0);
   off.endRender();
+  crowns_.reset();
   for (int i = 0; i < w * h; i++) {
     const uint16_t p = rgb[i];
     if (p == KEY) {
@@ -447,15 +447,8 @@ void Flora::putFlower(g3::Vertex *v, const vec3f &head, const vec3f &n, const ve
   v[k++] = {head - n * (0.02f * s), {0, 1, 0}, {0, 0}, cStemTop};
 }
 
-// A broadleaf tree of scale 1 (about 7 m): the trunk, bowed a little to one
-// side at its middle, forks at its top into two limbs, and each of them
-// into two branches that reach up into the crown; three roots run out of
-// its foot into the ground. The crown is a cloud of loose
-// triangles in a lumpy ellipsoid: a few large ones near the heart cover it
-// cheaply, and towards the edge they get smaller and denser, which is where
-// the silhouette gets its detail. The triangles inside and underneath are
-// dark, those on top and at the edge light, with some randomness; the
-// renderer lights each with a normal pointing out of the crown.
+// A tree without its crown (see crown.hpp): a trunk with roots, forking into
+// two limbs and four branches that reach into the crown
 void Flora::buildTree(int kind) {
   Rng rng(1000u + (uint32_t)kind * 77u);
   TreeShape &sh = treeShapes_[kind];
@@ -540,76 +533,16 @@ void Flora::buildTree(int kind) {
       tip(rk, BRANCH_SIDES, end + d2 * rng.range(1.0f, 1.5f), d2);
     }
   }
-  // The crown: an ellipsoid whose radius varies with the direction, so it
-  // is lumpy as a whole
-  const vec3f center = {0, sh.forkY + 2.9f, 0};
-  const vec3f radii = {2.7f, 2.3f, 2.7f};
-  const uint32_t seed = 700 + (uint32_t)kind * 31;
-  const colorf dark = {0.09f, 0.30f, 0.09f, 1}, light = {0.62f, 0.86f, 0.40f, 1};
-  g3::Vertex *v = treeVerts_ + (size_t)kind * TREE_TRIS * 3;
-  int n = 0;
-  for (int t = 0; t < TREE_TRIS; t++) {
-    // A direction on the sphere and a depth: 0 at the heart, 1 at the edge,
-    // most of them near the edge
-    const float z = rng.range(-1.0f, 1.0f), az = rng.range(0, 2 * PI);
-    const float rxy = std::sqrt(1.0f - z * z);
-    const vec3f dir = {rxy * std::cos(az), z, rxy * std::sin(az)};
-    const float rho = std::pow(rng.uniform(), 0.4f);
-    const float lump = 1.0f + 0.28f * fbm(dir.x * 1.6f + dir.y * 0.9f + 3.0f, dir.z * 1.5f - dir.y * 1.2f, 2, seed);
-    const vec3f p = center + vec3f{dir.x * radii.x, dir.y * radii.y, dir.z * radii.z} * (rho * lump);
-    // Large at the heart, small at the edge
-    const float size = lerp(1.5f, 0.3f, smoothstep(0.15f, 1.0f, rho)) * rng.range(0.75f, 1.25f);
-    // The plane: inner triangles lie roughly along the surface (they are
-    // there to cover the inside), the outer ones face every which way
-    vec3f nrm = {rng.range(-1.0f, 1.0f), rng.range(-1.0f, 1.0f), rng.range(-1.0f, 1.0f)};
-    nrm = g3::normalize(dir * (1.0f - rho) + nrm * (0.3f + 0.7f * rho));
-    const vec3f any = std::fabs(nrm.y) < 0.9f ? vec3f{0, 1, 0} : vec3f{1, 0, 0};
-    const vec3f e1 = g3::normalize(g3::cross(nrm, any)), e2 = g3::cross(nrm, e1);
-    const float a0 = rng.range(0, 2 * PI);
-    // Shade: up and out are light, in and under dark, with a random spread
-    const float up = (p.y - center.y) / radii.y;  // -1..1
-    float b = 0.2f + 0.45f * rho + 0.35f * clampf(up * 0.5f + 0.5f, 0, 1);
-    b = clampf(b * rng.range(0.8f, 1.2f), 0, 1);
-    const g2::Color c = g2::makeColorF(lerp(dark, light, b));
-    // Lit by a normal pointing out of the crown, so the sun side is brighter
-    const vec3f lit = g3::normalize(vec3f{p.x - center.x, (p.y - center.y) * 1.3f, p.z - center.z});
-    for (int j = 0; j < 3; j++) {
-      const float a = a0 + j * (2 * PI / 3) + rng.range(-0.35f, 0.35f);
-      const float rr = size * rng.range(0.8f, 1.2f);
-      v[n++] = {p + e1 * (std::cos(a) * rr) + e2 * (std::sin(a) * rr), lit, {0, 0}, c};
-    }
-  }
-  // A shrub: the crown's upper half (the triangles whose middle lies at or
-  // a little under the center's height, so that the ground line is closed)
-  // around the origin, which stands on the ground
-  g3::Vertex *sv = shrubVerts_ + (size_t)kind * TREE_TRIS * 3;
-  int ns = 0;
-  for (int t = 0; t < TREE_TRIS; t++) {
-    const g3::Vertex *tri = v + t * 3;
-    const float midY = (tri[0].position.y + tri[1].position.y + tri[2].position.y) / 3;
-    if (midY < center.y - 0.3f) continue;
-    for (int j = 0; j < 3; j++) {
-      sv[ns * 3 + j] = tri[j];
-      sv[ns * 3 + j].position = tri[j].position - center;
-    }
-    ns++;
-  }
-  shrubTris_[kind] = ns;
 }
 
-void Flora::putShrub(g3::Graphics3D &r, const Tree &t) const {
-  r.pushState();
-  r.translate(t.pos);
-  r.scale(t.scale, t.scale, t.scale);
-  r.setMaterial(MAT_LEAVES);
-  const int n = shrubTris_[t.kind] * 3;
-  g3::VertexBuffer vb = {(uint16_t)n, shrubVerts_ + (size_t)t.kind * TREE_TRIS * 3};
-  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vb, treeIdx_, nullptr};
-  r.putPrimitive(prim);
-  r.popState();
+// The crown of the tree, or the whole shrub: the upper half of a crown. `id`
+// as for Crowns::put()
+bool Flora::putCrown(g3::Graphics3D &r, int id, const Tree &t, bool fine) {
+  const vec3f c = t.pos + vec3f{0, t.shrub ? 0.0f : (treeShapes_[t.kind].forkY + CROWN_UP) * t.scale, 0};
+  return crowns_.put(r, id, t.kind, t.shrub, c, t.scale, t.pos.x + t.pos.z, g_objectShade.tint, g_objectShade.haze, fine);
 }
 
-void Flora::putTree(g3::Graphics3D &r, const Tree &t) const {
+void Flora::putBark(g3::Graphics3D &r, const Tree &t) const {
   r.pushState();
   r.translate(t.pos);
   r.scale(t.scale, t.scale, t.scale);
@@ -618,10 +551,6 @@ void Flora::putTree(g3::Graphics3D &r, const Tree &t) const {
   g3::Primitive bark = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(BARK_TRIS * 3), &bvb, barkIdx_,
                         nullptr};
   r.putPrimitive(bark);
-  r.setMaterial(MAT_LEAVES);
-  g3::VertexBuffer vb = {(uint16_t)(TREE_TRIS * 3), treeVerts_ + (size_t)t.kind * TREE_TRIS * 3};
-  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(TREE_TRIS * 3), &vb, treeIdx_, nullptr};
-  r.putPrimitive(prim);
   r.popState();
 }
 
@@ -654,7 +583,7 @@ void Flora::putRock(g3::Graphics3D &r, const Rock &k) const {
   r.popState();
 }
 
-void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
+void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, int slot) {
   const Camera &cam = f.cam;
   const float cosLimit = cam.cosHalfFovX(0.25f);
   Card *cards = cards_;
@@ -667,15 +596,20 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
   // put on the ground as the terrain mesh draws it (coarser far away than
   // the heightfield they were placed on), so the cards do not float
   f.applyLights(r);
+  crowns_.begin(f, slot);
   for (int i = 0; i < w.treeCount(); i++) {
     Tree t = w.tree(i);
     const float dx = t.pos.x - cam.eye.x, dz = t.pos.z - cam.eye.z;
     const float dist = std::sqrt(dx * dx + dz * dz);
     if (dist > 8.0f * t.scale && !cam.inHorizontalFov(t.pos, cosLimit)) continue;
     t.pos.y = f.groundAt(t.pos.x, t.pos.z) - 0.1f * t.scale;
-    if (dist < tree3d_ * t.scale) {
+    bool near = dist < tree3d_ * t.scale;
+    if (near) {
       setObjectShade(f, t.pos, dist);
-      if (t.shrub) putShrub(r, t); else putTree(r, t);
+      near = putCrown(r, i, t);
+    }
+    if (near) {
+      if (!t.shrub) putBark(r, t);
     } else if (nc < CARDS_MAX) {
       const float cover = World::cloudShadow(t.pos.x, t.pos.z, f.windPhase);
       const colorf c = f.shade({1, 1, 1, 1}, {0, 1, 0}, dist, cover);
@@ -683,7 +617,8 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
       // applied here, around a neutral brightness. Its foot sinks a little
       // further, under the slopes the mesh cuts across. A tree is two cards,
       // the trunk's narrow strip and the crown's wide one (see measureTree);
-      // a shrub one card, the crown's upper half standing on the ground
+      // a shrub one card, the crown with its center on the ground, as
+      // putCrown() has it, cut off a little below
       const vec3f base = {t.pos.x, t.pos.y - 0.25f * t.scale, t.pos.z};
       const g2::Color col = g2::makeColorF({c.r / 1.3f, c.g / 1.3f, c.b / 1.3f, 1});
       const TreeCard &tc = treeCards_[t.kind];
@@ -700,7 +635,8 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
       };
       if (nc + 2 > CARDS_MAX) continue;
       if (t.shrub) {
-        strip(tc.crownX0, tc.crownX1, tc.crownY0, tc.crownMid, 0.0f);
+        const float mid = (treeShapes_[t.kind].forkY + CROWN_UP - 0.25f) * t.scale;
+        strip(tc.crownX0, tc.crownX1, tc.crownY0, tc.shrubY1, (TREE_TEX - 1 - tc.shrubY1) * texel - mid);
       } else {
         if (tc.crownY1 >= 0) {
           strip(tc.crownX0, tc.crownX1, tc.crownY0, tc.crownY1, (TREE_TEX - 1 - tc.crownY1) * texel);
@@ -711,6 +647,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w) {
       }
     }
   }
+  crowns_.refresh();
   for (int i = 0; i < w.rockCount(); i++) {
     Rock k = w.rock(i);
     const float dx = k.pos.x - cam.eye.x, dz = k.pos.z - cam.eye.z;

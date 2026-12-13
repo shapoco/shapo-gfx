@@ -2,8 +2,7 @@
 #define GRASSLAND3D_FLORA_HPP
 
 // Trees, rocks and flowers. Near trees and rocks are drawn as geometry (a
-// bent trunk forking twice under a crown of loose triangles, large and sparse
-// at the heart, small and dense towards the edge; rocks are boulders of 320
+// bent trunk forking twice under a crown, see crown.hpp; rocks are boulders of 320
 // triangles with a texture of stone made at start-up, which take on the
 // color of the ground towards their foot), the far ones as impostors:
 // camera-facing cards with a picture of the model that Graphics3D draws into
@@ -16,6 +15,7 @@
 // wind.
 
 #include "common.hpp"
+#include "crown.hpp"
 #include "world.hpp"
 
 namespace grassland3d {
@@ -34,7 +34,7 @@ class Flora {
   // impostors (at least 64 KB)
   bool init(Pool &pool, void *arena, size_t arenaBytes);
   // Add everything around the camera to the current layer.
-  void build(g3::Graphics3D &r, const Frame &f, const World &w);
+  void build(g3::Graphics3D &r, const Frame &f, const World &w, int slot);
   void setTree3dDistance(float d) { tree3d_ = d; }
   float tree3dDistance() const { return tree3d_; }
   // The trees' pictures, for inspection (ARGB4444, treeTextureSize() square)
@@ -59,11 +59,11 @@ class Flora {
     int trunkY0, trunkY1;
     int crownX0, crownX1;  // the crown's
     int crownY0, crownY1;
-    int crownMid;          // the row of the crown's center: a shrub's card ends there
+    int shrubY1;           // the last row of a shrub's card, a little under the crown's center
   };
   static constexpr int ROCK_TRIS = 320;
   static constexpr int STONE_N = 128;    // the texture of the stone
-  static constexpr int TREE_TRIS = 400;  // the loose triangles of a crown
+
   // The bark: a trunk of three rings of 5 (bent at the middle one), two limbs
   // of two rings of 4 from its top, each forking into two branches of a ring
   // of 3 closed to a tip, and three roots from the foot, each a ring of 3
@@ -82,8 +82,8 @@ class Flora {
   static TreeCard measureTree(const uint16_t *tex, int n);
 
   void buildTree(int kind);
-  void putTree(g3::Graphics3D &r, const Tree &t) const;
-  void putShrub(g3::Graphics3D &r, const Tree &t) const;
+  void putBark(g3::Graphics3D &r, const Tree &t) const;
+  bool putCrown(g3::Graphics3D &r, int id, const Tree &t, bool fine = false);
   void paintStone(float *work);
   void buildRocks();
   void setRockShade(const Frame &f, const Rock &k, const vec3f &foot, const vec3f &n, float sand,
@@ -106,10 +106,7 @@ class Flora {
   colorf stoneMean_ = {1, 1, 1, 1};
   g3::Texture stoneTexture_ = {};
   g3::Material rockStone_ = {};
-  g3::Vertex *treeVerts_ = nullptr;   // TREE_KINDS x TREE_TRIS x 3 (the crowns)
-  g3::Vertex *shrubVerts_ = nullptr;  // TREE_KINDS x TREE_TRIS x 3: the crown's upper half around the origin
-  int shrubTris_[TREE_KINDS] = {};
-  uint16_t *treeIdx_ = nullptr;       // TREE_TRIS x 3
+  Crowns crowns_;
   g3::Vertex *barkVerts_ = nullptr;   // TREE_KINDS x BARK_VERTS (the trunks and branches)
   uint16_t *barkIdx_ = nullptr;       // BARK_TRIS x 3, the same for every kind
   TreeShape treeShapes_[TREE_KINDS] = {};
