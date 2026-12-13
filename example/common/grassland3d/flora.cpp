@@ -13,12 +13,35 @@ constexpr float FLOWER_EXTENT = 1.15f;  // around the head, in head radii
 constexpr uint16_t KEY = 0x1FF8;  // magenta, RGB565 byte-swapped (0xF81F)
 enum { PAINT_TREE, PAINT_ROCK, PAINT_FLOWER };
 
+// The models near the camera get the cloud shadow and the haze of everything
+// around them: a vertex shader puts them over the renderer's lighting, one
+// value of each per object (neutral while the pictures are painted)
+struct ObjectShade {
+  colorf tint = {1, 1, 1, 1}, haze = {0, 0, 0, 1};  // color x tint + haze
+};
+ObjectShade g_objectShade;
+void shadeObject(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t,
+                 g3::VertexOut &out) {
+  const ObjectShade &o = *(const ObjectShade *)ctx.user;
+  const vec3f c = ctx.shade(in);
+  out.color = {c.x * o.tint.r + o.haze.r, c.y * o.tint.g + o.haze.g, c.z * o.tint.b + o.haze.b};
+}
+const g3::Shader SHADER_OBJECT = {shadeObject, nullptr, &g_objectShade};
+// For the object at p, put next
+void setObjectShade(const Frame &f, const vec3f &p, float dist) {
+  const colorf t = f.shadowTint(World::cloudShadow(p.x, p.z, f.windPhase));
+  const float h = f.haze(dist), k = 1.0f - h;
+  g_objectShade.tint = {t.r * k, t.g * k, t.b * k, 1};
+  g_objectShade.haze = {f.hazeColor.r * h, f.hazeColor.g * h, f.hazeColor.b * h, 1};
+}
+
 const g3::Material MAT_BARK = {{0.35f, 0.29f, 0.23f, 1}, {0.35f, 0.29f, 0.23f, 1}, nullptr,
-                               g3::BlendMode::NONE, 0, 0, 0, 0};
+                               g3::BlendMode::NONE, 0, 0, 0, 0, &SHADER_OBJECT};
 // The crowns carry their greens in the vertex colors; their triangles face
 // every which way
 const g3::Material MAT_LEAVES = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
-                                 g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
+                                 g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED,
+                                 &SHADER_OBJECT};
 // The flowers' geometry and the stems of the cards are shaded on the CPU
 const g3::Material MAT_FLOWER = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                  g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
@@ -28,7 +51,7 @@ const g3::Material MAT_FLOWER_LIT = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::Bl
 const g3::Material MAT_STEM = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
                                g3::MaterialFlags::VERTEX_COLOR};
 const g3::Material MAT_ROCK = {{0.93f, 0.91f, 0.87f, 1}, {0.93f, 0.91f, 0.87f, 1}, nullptr,
-                               g3::BlendMode::NONE, 0, 0, 0, 0};
+                               g3::BlendMode::NONE, 0, 0, 0, 0, &SHADER_OBJECT};
 const colorf STEM_GREEN = {0.22f, 0.5f, 0.14f, 1};
 
 // Icosahedron
@@ -533,6 +556,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     if (dist > 8.0f * t.scale && !cam.inHorizontalFov(t.pos, cosLimit)) continue;
     t.pos.y = f.groundAt(t.pos.x, t.pos.z) - 0.1f * t.scale;
     if (near3d && dist < tree3d_ * t.scale) {
+      setObjectShade(f, t.pos, dist);
       if (t.shrub) putShrub(r, t); else putTree(r, t);
     } else if (nc < CARDS_MAX) {
       const float cover = World::cloudShadow(t.pos.x, t.pos.z, f.windPhase);
@@ -578,6 +602,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, bool near3d
     k.pos.y = f.groundAt(k.pos.x, k.pos.z) - k.size.y * 0.35f;
     if (k.pos.y + k.size.y * 1.3f < f.waterLevel) continue;  // sunk
     if (near3d && dist < ROCK_3D_DIST * big) {
+      setObjectShade(f, k.pos, dist);
       putRock(r, k);
     } else if (nc < CARDS_MAX && dist < 260.0f) {
       const colorf c = f.shade({1, 1, 1, 1}, {0, 1, 0}, dist,

@@ -39,3 +39,6 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 # GRAY1 and RGB444 come out (the output is bit-identical)
 CONFIG_SHAPOGFX_FORMAT_GRAY1=n
 CONFIG_SHAPOGFX_FORMAT_RGB444=n
+
+# The lakes are drawn by a span shader (example/common/grassland3d/water.cpp)
+CONFIG_SHAPOGFX3D_SHADER=y

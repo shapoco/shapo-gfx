@@ -6,9 +6,8 @@
 // The rings snap to the grid of the next coarser ring, and the vertices on a
 // ring's outer edge take the height the coarser ring interpolates there, so
 // the rings meet without cracks. The inner rings are textured; the outer two
-// are colored on the CPU (lighting, cloud shadows and distance haze baked
-// into the vertex color), which the renderer fills three times faster than a
-// textured span. The mesh is cut at the water level: cells under water are
+// get lighting, cloud shadows and distance haze from a vertex shader and no
+// texture, which the renderer fills three times faster than a textured span. The mesh is cut at the water level: cells under water are
 // left out and the triangles the shore crosses are clipped to the plane, so
 // the water's plate (Water) meets the ground along the mesh's own shoreline
 // and never has to be sorted against ground that dips under it.
@@ -40,25 +39,31 @@ class Terrain : public HeightField {
   static constexpr int EXTRA = 512;         // vertices a ring's shoreline may add
   static constexpr int RING_VERTS = VERTS * VERTS + EXTRA;
 
+  // The ground texture (64 x 64 RGB565_SWAPPED) in TINT_LEVELS shades of the
+  // cloud shadow, from none to full: a span shader draws each piece of the
+  // textured rings with the texture of its shade, which keeps the
+  // rasterizer's copy path, where a tinted material would cost it the
+  // unpacking and the color multiply of the general loop on every pixel
+  static constexpr int TINT_LEVELS = 16;
+  struct GroundShades {
+    g3::Texture texture[TINT_LEVELS];
+    int32_t perRed;  // shades per step of the tint's red (0..255), 16.16
+  };
+
  private:
   void buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textured);
 
   g3::Vertex *verts_ = nullptr;   // RINGS x RING_VERTS: the grid, then the shoreline's
-  colorf *base_ = nullptr;        // RINGS x VERTS x VERTS, the ground color before lighting
   float ringCx_[RINGS] = {}, ringCz_[RINGS] = {};  // center the ring's heights were built for
   bool ringBuilt_[RINGS] = {};
-  uint32_t frame_ = 0;
   uint16_t *indices_ = nullptr;   // CELLS x CELLS x 12 (a clipped cell may need four triangles)
   float *inView_ = nullptr;       // VERTS x VERTS, 1 where the vertex is in view
-  // The ground texture (64 x 64 RGB565_SWAPPED) in TINT_LEVELS shades of the
-  // cloud shadow, from none to full: the whole inner ring is under one
-  // cover, and a white material with the texture of that shade keeps the
-  // rasterizer's copy path, where a tinted material would cost it the
-  // unpacking and the color multiply of the general loop on every pixel
-  static constexpr int TINT_LEVELS = 16;
   uint16_t *groundTex_[TINT_LEVELS] = {};
-  g3::Texture texGround_[TINT_LEVELS] = {};
-  g3::Material matTex_[TINT_LEVELS] = {};
+  GroundShades shades_ = {};
+  g3::Shader nearShader_ = {}, farShader_ = {};  // of the textured and the coarse rings
+  g3::Material nearMat_ = {}, farMat_ = {};
+  g3::Material openMat_ = {}, shadowMat_ = {};  // of the textured rings off the shadow's edge
+  g2::Color fullShadow_ = 0;  // the tint of a vertex under full cover
 };
 
 }  // namespace grassland3d

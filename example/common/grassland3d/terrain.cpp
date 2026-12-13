@@ -14,9 +14,51 @@ constexpr float RING_SNAP[Terrain::RINGS] = {2.0f, 8.0f, 32.0f, 32.0f};
 // Average color of the ground texture, and the color of the coarse rings
 constexpr colorf GRASS = {0.30f, 0.62f, 0.16f, 1};
 
-const g3::Material MAT_GROUND_FLAT = {
-    {1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
-    g3::MaterialFlags::VERTEX_COLOR};
+// Vertex shader of the coarse rings: the vertex color is the ground's own,
+// lit, under the cloud shadow and hazed here. The user pointer is the Frame.
+void shadeFarGround(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t,
+                    g3::VertexOut &out) {
+  const Frame &f = *(const Frame *)ctx.user;
+  const vec3f &p = in.position;
+  const float dx = p.x - f.cam.eye.x, dz = p.z - f.cam.eye.z;
+  const colorf base = {g2::colorR(in.color) / 255.0f, g2::colorG(in.color) / 255.0f,
+                       g2::colorB(in.color) / 255.0f, 1};
+  const colorf c = f.shade(base, in.normal, std::sqrt(dx * dx + dz * dz),
+                           World::cloudShadow(p.x, p.z, f.windPhase));
+  out.color = {c.r, c.g, c.b};
+}
+
+// Span shader of the textured rings: the vertex color is the tint of the
+// cloud shadow (white in the open). Instead of multiplying the texels by it,
+// each run of the span with one step of it is drawn with the texture of that
+// shade. The user pointer is the Terrain's GroundShades.
+void shadeNearGround(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
+  const Terrain::GroundShades &s = *(const Terrain::GroundShades *)a.user;
+  // The shade in 16.16: 0 at white, TINT_LEVELS - 1 at the full shadow's red
+  int32_t lv = (int32_t)(((int64_t)(255 << 16) - a.r) * s.perRed >> 16) + (1 << 15);
+  const int32_t dlv = (int32_t)(-(int64_t)a.dr * s.perRed >> 16);
+  a.setColor(g3::VERTEX_WHITE);
+  while (a.n > 0) {
+    int k = a.n;
+    int step = lv >> 16;
+    if (dlv != 0) {
+      // Pixels until the shade reaches the next step
+      const int32_t left = dlv > 0 ? ((step + 1) << 16) - lv : lv - (step << 16) + 1;
+      const int32_t rate = dlv > 0 ? dlv : -dlv;
+      const int32_t pixels = (left + rate - 1) / rate;
+      if (pixels < k) k = pixels;
+    }
+    step = step < 0 ? 0 : (step >= Terrain::TINT_LEVELS ? Terrain::TINT_LEVELS - 1 : step);
+    a.setTexture(&s.texture[step]);
+    if (k == a.n) {
+      ctx.drawStandard(a);
+      return;
+    }
+    ctx.drawStandard(a.first(k));
+    a.advance(k);
+    lv += dlv * k;
+  }
+}
 
 // Value noise on a lattice of `period` cells (tileable)
 float tileNoise(float x, float y, int period, uint32_t seed) {
@@ -40,9 +82,8 @@ float snapTo(float v, float step) { return std::floor(v / step + 0.5f) * step; }
 bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColor) {
   verts_ = pool.array<g3::Vertex>((size_t)RINGS * RING_VERTS);
   indices_ = pool.array<uint16_t>((size_t)CELLS * CELLS * 12);
-  base_ = pool.array<colorf>((size_t)RINGS * VERTS * VERTS);
   inView_ = pool.array<float>((size_t)VERTS * VERTS);
-  if (!verts_ || !base_ || !indices_ || !inView_) return false;
+  if (!verts_ || !indices_ || !inView_) return false;
   for (int k = 0; k < TINT_LEVELS; k++) {
     groundTex_[k] = pool.array<uint16_t>((size_t)TEX_N * TEX_N);
     if (!groundTex_[k]) return false;
@@ -71,15 +112,26 @@ bool Terrain::init(Pool &pool, const colorf &flatLight, const colorf &shadowColo
     }
   }
   for (int lv = 0; lv < TINT_LEVELS; lv++) {
-    texGround_[lv] = {g3::PixelFormat::RGB565_SWAPPED, TEX_N, TEX_N, TEX_N * 2, groundTex_[lv]};
-    matTex_[lv] = {{1, 1, 1, 1}, {1, 1, 1, 1}, &texGround_[lv], g3::BlendMode::NONE, 0, 0, 0,
-                   g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR};
+    shades_.texture[lv] = {g3::PixelFormat::RGB565_SWAPPED, TEX_N, TEX_N, TEX_N * 2, groundTex_[lv]};
   }
+  shades_.perRed = (int32_t)((TINT_LEVELS - 1) * 65536.0f / (255.0f * (1.0f - shadowColor.r)));
+  nearShader_ = {nullptr, shadeNearGround, &shades_};
+  nearMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &shades_.texture[0], g3::BlendMode::NONE, 0, 0, 0,
+              g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR, &nearShader_};
+  // Under an even sky the textures go to the screen as they are
+  openMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, &shades_.texture[0], g3::BlendMode::NONE, 0, 0, 0,
+              g3::MaterialFlags::TEXTURE};
+  shadowMat_ = openMat_;
+  shadowMat_.texture = &shades_.texture[TINT_LEVELS - 1];
+  fullShadow_ = g2::makeColorF(shadowColor);
+  farShader_ = {shadeFarGround, nullptr, nullptr};  // the Frame is set by build()
+  farMat_ = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
+             g3::MaterialFlags::VERTEX_COLOR, &farShader_};
   return true;
 }
 
 void Terrain::build(g3::Graphics3D &r, const Frame &f, bool textured) {
-  frame_++;
+  farShader_.user = (void *)&f;
   // An untextured build (an off-screen view from far up) has no use for the
   // fine rings
   for (int level = textured ? 0 : 2; level < RINGS; level++) buildRing(r, f, level, textured);
@@ -127,7 +179,6 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
 
   // Heights, normals and ground colors: the ring moves in steps, so they
   // are kept until it does (the noise is what costs)
-  colorf *base = base_ + (size_t)level * VERTS * VERTS;
   const bool fresh = !ringBuilt_[level] || ringCx_[level] != cx || ringCz_[level] != cz;
   if (fresh) {
     ringBuilt_[level] = true;
@@ -158,37 +209,25 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
         v.position = {x, h, z};
         v.normal = n;
         v.uv = {x * 0.5f, z * 0.5f};  // the 64-texel tile every 2 m
-        // Slight variation of the green, flowers tint the far fields
+        // Slight variation of the green, flowers tint the far fields (the
+        // textured rings replace it by the tint of the cloud shadow below)
         const float var = 0.9f + 0.2f * valueNoise(x / 40.0f, z / 40.0f, 51);
         const float fl = World::flowerDensity(x, z) * 0.35f;
-        base[j * VERTS + i] = {GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f,
-                               GRASS.b * var, 1};
+        v.color = g2::makeColorF({GRASS.r * var + fl * 0.5f, GRASS.g * var + fl * 0.15f,
+                                  GRASS.b * var, 1});
       }
     }
   }
 
-  // Per frame: the view test; the lighting, the haze and the cloud shadows
-  // every frame on the nearest ring, every second on the next and every
-  // fourth on the far ones, where they change slowly
-  const bool recolor = fresh || level == 0 || !textured ||
-                       ((frame_ + (uint32_t)level) & (level < 2 ? 1u : 3u)) == 0;
+  // Per frame: the view test, and the cloud shadow on the textured rings (the
+  // coarse ones are shaded by their vertex shader)
   for (int j = 0; j < VERTS; j++) {
     for (int i = 0; i < VERTS; i++) {
       g3::Vertex &v = vb[j * VERTS + i];
       inView_[j * VERTS + i] = allInView || cam.inHorizontalFov(v.position, cosLimit) ? 1.0f : 0.0f;
-      if (!recolor) continue;
-      if (inner) {
-        // Unlit and white: the texels go to the screen as they are (the
-        // renderer copies such spans); the cloud shadow, one value per ring,
-        // selects a pre-shaded texture
-        v.color = g3::VERTEX_WHITE;
-      } else {
-        const float x = v.position.x, z = v.position.z;
-        const float cover = World::cloudShadow(x, z, f.windPhase);
-        const float dx = x - cam.eye.x, dz = z - cam.eye.z;
-        const float dist = std::sqrt(dx * dx + dz * dz);
-        v.color = g2::makeColorF(f.shade(base[j * VERTS + i], v.normal, dist, cover));
-      }
+      if (!inner) continue;
+      const float cover = World::cloudShadow(v.position.x, v.position.z, f.windPhase);
+      v.color = cover > 0 ? g2::makeColorF(f.shadowTint(cover)) : g3::VERTEX_WHITE;
     }
   }
 
@@ -272,19 +311,31 @@ void Terrain::buildRing(g3::Graphics3D &r, const Frame &f, int level, bool textu
   if (n == 0) return;
 
   g3::VertexBuffer vbuf = {(uint16_t)(VERTS * VERTS + nExtra), vb};
-  const g3::Material *mat = &MAT_GROUND_FLAT;
-  if (inner) {
-    // The texture shaded for the cover at the ring's center (the shades are
-    // of Frame::shadowColor, the frame's shadowTint() at full cover)
-    const float cover = World::cloudShadow(cx, cz, f.windPhase);
-    int lv = (int)(cover * (TINT_LEVELS - 1) + 0.5f);
-    lv = lv < 0 ? 0 : (lv >= TINT_LEVELS ? TINT_LEVELS - 1 : lv);
-    mat = &matTex_[lv];
-  }
-  g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vbuf, indices_, mat};
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  r.putPrimitive(prim);
+  auto put = [&](int first, int end, const g3::Material &mat) {
+    if (first == end) return;
+    r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, (uint16_t)(end - first), &vbuf,
+                    indices_ + first, &mat});
+  };
+  if (!inner) {
+    put(0, n, farMat_);
+    return;
+  }
+  // The textured rings, in runs of triangles wholly in the open, wholly in
+  // the shadow or across its edge: only the last need the span shader
+  auto materialOf = [&](int k) -> const g3::Material & {
+    const g2::Color c = vb[indices_[k]].color;
+    if (c != vb[indices_[k + 1]].color || c != vb[indices_[k + 2]].color) return nearMat_;
+    return c == g3::VERTEX_WHITE ? openMat_ : c == fullShadow_ ? shadowMat_ : nearMat_;
+  };
+  int first = 0;
+  for (int k = 3; k < n; k += 3) {
+    if (&materialOf(k) == &materialOf(first)) continue;
+    put(first, k, materialOf(first));
+    first = k;
+  }
+  put(first, n, materialOf(first));
 }
 
 }  // namespace grassland3d

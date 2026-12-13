@@ -14,6 +14,10 @@ constexpr float WORLD_HALF = 240.0f;  // the camera roams within +-WORLD_HALF
 constexpr int TREE_MAX = 96;
 constexpr int ROCK_MAX = 96;
 constexpr int ROCK_VARIANTS = 3;
+// The edge of the cloud shadows: the value of their noise field where a
+// shadow begins and where it is full. The closer the two, the sharper the
+// edge; their middle sets how much of the land lies in shadow
+constexpr float SHADOW_BEGIN = 0.57f, SHADOW_FULL = 0.65f;
 
 struct Tree {
   vec3f pos;    // base on the ground

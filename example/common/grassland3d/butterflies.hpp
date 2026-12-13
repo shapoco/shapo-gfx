@@ -4,10 +4,7 @@
 // White butterflies wandering near the camera, two flapping wings each (a
 // fore and a hind wing in one fan, of six corners at a distance and ten
 // near the camera), and the glittering scales they shed: one-pixel additive
-// points that drift down and fade. The scales are not in the 3D scene: they
-// are projected at build time and added to the rows after the render and
-// the water (an additive point on the water's key color would come out
-// purple), so they are never hidden by anything.
+// points of the scene that drift down and fade.
 
 #include "common.hpp"
 #include "world.hpp"
@@ -25,13 +22,8 @@ class Butterflies {
   // Where the butterflies drift back to when they have wandered far
   void setAnchor(const vec3f &p) { anchor_ = p; }
   void update(const Frame &f);
-  // The wings into the scene; the scales projected into slot `slot` (0 or
-  // 1) for drawSparks of the same slot, which may be reading the other one
-  // meanwhile
-  void build(g3::Graphics3D &r, const Frame &f, int slot = 0);
-  // Add the scales of slot `slot` to the rendered rows [bandY, bandY +
-  // dst.height) (RGB565_SWAPPED)
-  void drawSparks(const g2::Surface &dst, int bandY, int slot = 0) const;
+  // Add the wings and the scales to the current layer
+  void build(g3::Graphics3D &r, const Frame &f);
   vec3f position(int i) const { return bf_[i].pos; }
 
  private:
@@ -44,14 +36,8 @@ class Butterflies {
     vec3f pos, vel;
     float life;  // seconds left; 0 = free
   };
-  struct SparkDot {
-    int16_t x, y;
-    uint8_t r, g, b;
-  };
   Butterfly bf_[COUNT];
   Spark sparks_[SPARKS_MAX];
-  SparkDot dots_[2][SPARKS_MAX];  // a frame's scales on the screen, by slot
-  int dotCount_[2] = {0, 0};
   vec3f anchor_ = {0, 0, 0};
   // A wing is a fan over its outline: a six-cornered one at a distance, a
   // ten-cornered one near the camera
@@ -60,6 +46,8 @@ class Butterflies {
   static constexpr float NEAR_DIST = 6.0f;
   g3::Vertex *wingVerts_ = nullptr;   // COUNT x 2 x WING_VERTS
   uint16_t *wingIdx_ = nullptr;       // COUNT x 2 x WING_TRIS x 3, built per frame
+  g3::Vertex *sparkVerts_ = nullptr;  // SPARKS_MAX
+  uint16_t *sparkIdx_ = nullptr;      // SPARKS_MAX: 0, 1, 2 ...
   Rng rng_{99};
 };
 

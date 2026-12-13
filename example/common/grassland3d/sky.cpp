@@ -51,13 +51,21 @@ void makeQuad(g3::Vertex *v, const vec3f &center, const vec3f &right, const vec3
 
 }  // namespace
 
-bool Sky::init(Pool &pool) {
+bool Sky::init(Pool &pool, int height) {
+  height_ = height;
+  const colorf plain = skyColor(0.25f);  // without custom shaders
+  for (int s = 0; s < 2; s++) {
+    rowColor_[s] = pool.array<uint16_t>((size_t)height);
+    if (!rowColor_[s]) return false;
+    plateShader_[s] = {nullptr, shadeRows, rowColor_[s]};
+    plateMat_[s] = {plain, plain, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0, &plateShader_[s]};
+  }
   // Dome: rows of DOME_SEG vertices and the pole
   domeVertCount_ = DOME_ROWS * DOME_SEG + 1;
   domeIdxCount_ = (DOME_ROWS - 1) * DOME_SEG * 6 + DOME_SEG * 3;
   domeVerts_ = pool.array<g3::Vertex>(domeVertCount_);
   domeIdx_ = pool.array<uint16_t>(domeIdxCount_);
-  quadVerts_ = pool.array<g3::Vertex>((CLOUDS + 2) * 4);
+  quadVerts_ = pool.array<g3::Vertex>((CLOUDS + 3) * 4);
   glowTex_ = pool.array<uint16_t>(64 * 64);
   for (int i = 0; i < CLOUD_TEXTURES; i++) cloudTex_[i] = pool.array<uint16_t>(CLOUD_W * CLOUD_H);
   if (!domeVerts_ || !domeIdx_ || !quadVerts_ || !glowTex_) return false;
@@ -179,16 +187,37 @@ float Sky::cover(const vec3f &d) const {
   return best;
 }
 
-void Sky::build(g3::Graphics3D &r, const Frame &f, bool withDome) {
+void Sky::build(g3::Graphics3D &r, const Frame &f, bool withDome, int slot) {
   r.beginLayer(g3::LayerFlags::NO_DEPTH);
   r.disableParallelLight();
   r.disableEnvironmentLight();
-  if (withDome) buildDome(r, f);
+  if (withDome) buildDome(r, f); else buildPlate(r, f, slot);
   buildSun(r, f);
   buildClouds(r, f);
 }
 
 colorf Sky::rowColor(float el) { return skyColor(el); }
+
+// A plate across the view, a little larger than it, and the colors of its
+// rows: below the horizon the haze the far ground fades into
+void Sky::buildPlate(g3::Graphics3D &r, const Frame &f, int slot) {
+  const Camera &cam = f.cam;
+  const float tanHalf = std::tan(cam.fovY * 0.5f);
+  const float fy = (height_ * 0.5f) / tanHalf;
+  uint16_t *rows = rowColor_[slot];
+  for (int y = 0; y < height_; y++) {
+    const float el = cam.pitch + std::atan((height_ * 0.5f - (y + 0.5f)) / fy);
+    const colorf c = el > 0 ? skyColor(el) : f.hazeColor;
+    rows[y] = g2::packRgb565Swapped(c.r, c.g, c.b);
+  }
+  const float halfH = DOME_R * tanHalf * 1.02f;
+  g3::Vertex *v = quadVerts_ + (CLOUDS + 2) * 4;
+  makeQuad(v, cam.eye + cam.forward * DOME_R, cam.right, cam.up, halfH * cam.aspect, halfH,
+           g3::VERTEX_WHITE);
+  const g3::VertexBuffer vb = {4, v};
+  const g3::Primitive p = {g3::PrimitiveType::TRIANGLES, 0, 6, &vb, QUAD_IDX, &plateMat_[slot]};
+  r.putPrimitive(p);
+}
 
 void Sky::buildDome(g3::Graphics3D &r, const Frame &f) {
   const vec3f eye = f.cam.eye;

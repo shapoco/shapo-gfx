@@ -12,6 +12,7 @@
 #include "shapoco/gfx2d/graphics2d.hpp"
 #include "shapoco/gfx2d/noise.hpp"
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx3d/shader.hpp"
 
 namespace grassland3d {
 
@@ -32,6 +33,13 @@ using g2::lerp;
 using g2::Rng;
 using g2::smoothstep;
 using g2::valueNoise;
+
+// sin(x) of an x that grows with the time. The C library's sinf() needs about
+// 200 cycles on an ESP32-P4 up to an x of 200 or so, and 2400 above that, so
+// whole turns are taken off first.
+inline float sinOfTime(float x) {
+  return std::sin(x - (2 * PI) * (float)(int)(x * (1.0f / (2 * PI))));
+}
 
 // ---------------------------------------------------------------------------
 // Memory pool: a bump allocator over the block the platform hands to the scene
@@ -220,13 +228,22 @@ struct Frame {
   // (horizontal, in meters), two travelling waves and a gust field
   vec2f sway(float x, float z) const {
     const float along = x * windDir.x + z * windDir.y;
-    const float w = std::sin(windPhase * 1.6f - along * 0.45f) * 0.6f +
-                    std::sin(windPhase * 2.7f - along * 1.3f + x * 0.4f) * 0.25f;
+    const float w = sinOfTime(windPhase * 1.6f - along * 0.45f) * 0.6f +
+                    sinOfTime(windPhase * 2.7f - along * 1.3f + x * 0.4f) * 0.25f;
     const float gust = 0.5f + valueNoise(x / 9.0f - windPhase * 0.35f, z / 9.0f, 61);
     const float a = (0.35f + w) * gust * 0.11f * windStrength;
     return {windDir.x * a, windDir.y * a};
   }
 };
+
+// Span shader: one color per row of the screen. The shader's user pointer is
+// the table of them, RGB565_SWAPPED (the camera never rolls, so the sky and
+// the level water depend on the row alone).
+inline void shadeRows(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
+  const uint16_t *rowColors = (const uint16_t *)a.user;
+  a.setColor(g2::rgb565ToColor(g2::bswap16(rowColors[a.screenY])));
+  ctx.drawStandard(a);  // a plain fill
+}
 
 }  // namespace grassland3d
 

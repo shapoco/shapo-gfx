@@ -6,9 +6,6 @@ namespace grassland3d {
 
 namespace {
 const float RADII[8] = {0.7f, 2.0f, 6.0f, 18.0f, 60.0f, 200.0f, 700.0f, 2500.0f};
-const g3::Material MAT_KEY = {{1, 0, 1, 1}, {1, 0, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0};
-const g3::Material MAT_PLAIN = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0,
-                                g3::MaterialFlags::VERTEX_COLOR};
 constexpr colorf DEEP = {0.05f, 0.20f, 0.28f, 1};  // the water's own color
 // The waves: wave vectors (cycles per meter, over the surface) and speeds
 // (cycles per second), and how far the gradient rocks, in rows per 480
@@ -41,6 +38,11 @@ bool Water::init(Pool &pool, int width, int height) {
   if (!rowBase_ || !rowColor_[0] || !rowColor_[1] || !rowPhase1_ || !rowPhase2_ || !rowAmp_ || !plateVerts_ || !plateIdx_) {
     return false;
   }
+  const colorf plain = lerp(DEEP, Sky::rowColor(0.25f), 0.6f);
+  for (int s = 0; s < 2; s++) {
+    shader_[s] = {nullptr, shadeRows, rowColor_[s]};
+    mat_[s] = {plain, plain, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0, &shader_[s]};
+  }
   for (int i = 0; i < 256; i++) sin8_[i] = (int8_t)std::lround(127.0f * std::sin(i * (2 * PI / 256)));
   for (int y = 0; y < height; y++) {
     rowAmp_[y] = 0;
@@ -58,14 +60,6 @@ void Water::update(const Frame &f, int slot) {
   const float fl = std::sqrt(cam.forward.x * cam.forward.x + cam.forward.z * cam.forward.z);
   const vec2f fwd = fl > 1e-4f ? vec2f{cam.forward.x / fl, cam.forward.z / fl} : vec2f{0, -1};
   const uint16_t haze = g2::packRgb565Swapped(f.hazeColor.r, f.hazeColor.g, f.hazeColor.b);
-  // The horizon's row: el = 0 at y = height / 2 - 0.5 + fy tan(pitch); the
-  // water lies under it (the eye is above the surface), the scan of fill()
-  // starts a row early for safety
-  {
-    const float yh = height_ * 0.5f - 0.5f + fy * std::tan(clampf(cam.pitch, -1.5f, 1.5f));
-    const float first = std::floor(yh) - 1.0f;
-    firstRow_[slot] = first <= 0 ? 0 : (first >= (float)height_ ? height_ : (int)first);
-  }
   // The gradient and the phases: every other row, alternating; the first
   // call does them all
   const int step = calls_ == 0 ? 1 : 2;
@@ -74,8 +68,8 @@ void Water::update(const Frame &f, int slot) {
   for (int y = first; y < height_; y += step) {
     const float el = cam.pitch + std::atan((height_ * 0.5f - (y + 0.5f)) / fy);
     if (el >= -0.001f) {
-      // Not a water row (the plate ends well under the horizon); the haze
-      // in case a key pixel turns up
+      // Not a water row: the eye is above the surface, and the plate ends
+      // well under the horizon. The haze in case it is drawn there after all
       rowBase_[y] = haze;
       rowAmp_[y] = 0;
       continue;
@@ -118,17 +112,15 @@ void Water::update(const Frame &f, int slot) {
   }
 }
 
-void Water::build(g3::Graphics3D &r, const Frame &f, bool keyed) {
+void Water::build(g3::Graphics3D &r, const Frame &f, int slot) {
   const Camera &cam = f.cam;
   const vec3f c = {cam.eye.x, f.waterLevel, cam.eye.z};
-  const g2::Color plain = g2::makeColorF(lerp(DEEP, Sky::rowColor(0.25f), 0.6f));
-  const g2::Color col = keyed ? g2::makeColor(255, 0, 255) : plain;
-  plateVerts_[0] = {c, {0, 1, 0}, {0, 0}, col};
+  plateVerts_[0] = {c, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE};
   for (int ring = 0; ring < RINGS; ring++) {
     for (int s = 0; s < SEG; s++) {
       const float a = s * (2 * PI / SEG);
       plateVerts_[1 + ring * SEG + s] = {c + vec3f{std::sin(a) * RADII[ring], 0, std::cos(a) * RADII[ring]},
-                                         {0, 1, 0}, {0, 0}, col};
+                                         {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE};
     }
   }
   // Sectors behind the camera are left out beyond the second ring
@@ -152,33 +144,8 @@ void Water::build(g3::Graphics3D &r, const Frame &f, bool keyed) {
   r.disableEnvironmentLight();
   const g3::VertexBuffer vb = {(uint16_t)(1 + RINGS * SEG), plateVerts_};
   const g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0, (uint16_t)n, &vb, plateIdx_,
-                              keyed ? &MAT_KEY : &MAT_PLAIN};
+                              &mat_[slot]};
   r.putPrimitive(prim);
-}
-
-void Water::fill(const g2::Surface &dst, int bandY, int slot) const {
-  const int rows = dst.height < height_ - bandY ? dst.height : height_ - bandY;
-  const int w = dst.width < width_ ? dst.width : width_;
-  const int i0 = firstRow_[slot] - bandY > 0 ? firstRow_[slot] - bandY : 0;
-  const uint16_t *rowColor = rowColor_[slot];
-  const uint32_t key2 = (uint32_t)KEY | ((uint32_t)KEY << 16);
-  for (int i = i0; i < rows; i++) {
-    const int y = bandY + i;
-    uint16_t *p = (uint16_t *)dst.linePtr(i);
-    const uint16_t col = rowColor[y];
-    int x = 0;
-    if (((uintptr_t)p & 3) != 0) {  // to a word boundary
-      if (p[0] == KEY) p[0] = col;
-      x = 1;
-    }
-    // Two pixels per load: a key pixel makes a half of the xor zero
-    for (; x + 1 < w; x += 2) {
-      const uint32_t d = *(const uint32_t *)(p + x) ^ key2;
-      if ((d & 0xFFFFu) == 0) p[x] = col;
-      if ((d >> 16) == 0) p[x + 1] = col;
-    }
-    if (x < w && p[x] == KEY) p[x] = col;
-  }
 }
 
 bool Water::sunImage(const Frame &f, float &sx, float &sy, float &strength) const {

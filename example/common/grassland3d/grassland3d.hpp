@@ -72,10 +72,9 @@ class Demo {
   // drawBand() is running.
   void present();
   // Render rows [bandY, bandY + g.target().height) of the presented frame
-  // with render context ctx into g's target (RGB565_SWAPPED), paint the water
-  // over its key pixels, then draw the overlay (flare, frame rate, fade) with
-  // g. Calls with different contexts may run at the same time; they only
-  // read the frame.
+  // with render context ctx into g's target (RGB565_SWAPPED), then draw the
+  // overlay (flare, frame rate, fade) with g. Calls with different contexts
+  // may run at the same time; they only read the frame.
   void drawBand(int ctx, g2::Graphics2D &g, int bandY);
 
   // The renderer of the presented frame
@@ -126,7 +125,6 @@ class Demo {
   // What drawBand() reads of a frame besides the scene: two copies, the one
   // being drawn and the one update() fills (see present())
   struct FrameOut {
-    uint16_t *skyRows = nullptr;  // height_ entries: the sky of each screen row, RGB565_SWAPPED
     FlareDot flares[FLARE_DOTS_MAX];
     int flareCount = 0;
     float fade = 1.0f;
@@ -138,7 +136,6 @@ class Demo {
   int frontRenderer() const { return renderers_ == 2 ? cur_ : 0; }
   int backRenderer() const { return renderers_ == 2 ? cur_ ^ 1 : 0; }
   void buildWorld(g3::Graphics3D &r, const Frame &f, int slot);
-  void fillSky(g2::Graphics2D &g, int bandY) const;
   void computeFlares(FrameOut &o);
   void addFlare(FrameOut &o, float sx, float sy, float intensity, float scale);
   void drawOverlay(g2::Graphics2D &g, int bandY) const;

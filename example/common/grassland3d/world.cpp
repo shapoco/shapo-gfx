@@ -27,7 +27,7 @@ float World::cloudShadow(float x, float z, float windPhase) {
   const float n = valueNoise(x / 180.0f - windPhase * 0.08f, z / 180.0f + 1000.0f, 5);
   // 0 = no shadow, which is most of the field (the near ground is then drawn
   // by the renderer's plain texture copy)
-  return smoothstep(0.5f, 0.72f, n);
+  return smoothstep(SHADOW_BEGIN, SHADOW_FULL, n);
 }
 
 // How much of the ground around a point lies higher than it: 0 on a hilltop,

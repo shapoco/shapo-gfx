@@ -40,16 +40,11 @@ bool Demo::init(int width, int height, void *pool, size_t poolBytes, void *arena
   offArenaBytes_ = OFF_ARENA_BYTES;
   offArena_ = pool_.alloc(offArenaBytes_);
   if (!offArena_) return false;
-  for (int s = 0; s < 2; s++) {
-    out_[s] = FrameOut();
-    out_[s].skyRows = pool_.array<uint16_t>((size_t)height);
-    if (!out_[s].skyRows) return false;
-    for (int y = 0; y < height; y++) out_[s].skyRows[y] = 0;
-  }
+  for (int s = 0; s < 2; s++) out_[s] = FrameOut();
   frame_ = Frame();
   frame_.sunDir = SUN_DIR;
   if (!terrain_.init(pool_, frame_.shade({1, 1, 1, 1}, {0, 1, 0}, 0), frame_.shadowColor) || !water_.init(pool_, width, height) ||
-      !sky_.init(pool_) || !grass_.init(pool_) ||
+      !sky_.init(pool_, height) || !grass_.init(pool_) ||
       !flora_.init(pool_, offArena_, offArenaBytes_) || !envMap_.init(pool_) ||
       !cubes_.init(pool_, &envMap_.texture()) || !butterflies_.init(pool_)) {
     return false;
@@ -216,16 +211,14 @@ void Demo::updateControl(float t, float dt) {
 }
 
 void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
-  // The frame paints the sky under the render (fillSky): no dome
-  sky_.build(r, f, false);
+  sky_.build(r, f, false, slot);
   mark(ST_SKY);
   r.beginLayer();
   terrain_.build(r, f, true);
   mark(ST_TERRAIN);
-  // The lakes: in the key color the frame paints over (its row tables for
-  // the painting are made here too)
+  // The lakes, and the row colors their span shader paints them with
   water_.update(f, slot);
-  water_.build(r, f, true);
+  water_.build(r, f, slot);
   mark(ST_WATER);
   flora_.build(r, f, world_, true);
   mark(ST_FLORA);
@@ -233,7 +226,7 @@ void Demo::buildWorld(g3::Graphics3D &r, const Frame &f, int slot) {
   mark(ST_GRASS);
   cubes_.build(r, f);
   mark(ST_CUBES);
-  butterflies_.build(r, f, slot);
+  butterflies_.build(r, f);
   mark(ST_BUTTERFLIES);
 }
 
@@ -302,21 +295,9 @@ void Demo::update(float t) {
   o.fade = director_.fade();
   computeFlares(o);
 
-  // The sky of each screen row: the camera never rolls, so it depends on the
-  // row's elevation alone. Below the horizon it is the haze the far ground
-  // fades into.
-  {
-    const float fy = (height_ * 0.5f) / std::tan(f.cam.fovY * 0.5f);
-    for (int y = 0; y < height_; y++) {
-      const float el = f.cam.pitch + std::atan((height_ * 0.5f - (y + 0.5f)) / fy);
-      const colorf c = el > 0 ? Sky::rowColor(el) : f.hazeColor;
-      o.skyRows[y] = g2::packRgb565Swapped(c.r, c.g, c.b);
-    }
-  }
-
-  // The scene, rendered over the sky rows; the renderer's last render (the
-  // frame before the presented one, or the presented one itself with a
-  // single renderer) is over by now
+  // The scene, whose sky covers the whole frame (no clear); the renderer's
+  // last render (the frame before the presented one, or the presented one
+  // itself with a single renderer) is over by now
   r.endRender();
   r.disableClear();
   r.beginScene();
@@ -389,21 +370,8 @@ void Demo::computeFlares(FrameOut &o) {
 void Demo::drawBand(int ctx, g2::Graphics2D &g, int bandY) {
   const g2::Surface &dst = g.target();
   const int slot = frontRenderer();
-  fillSky(g, bandY);
   r_[slot].render(ctx, 0, (int16_t)bandY, (int16_t)width_, dst.height, dst, 0, 0);
-  water_.fill(dst, bandY, slot);
-  butterflies_.drawSparks(dst, bandY, slot);
   drawOverlay(g, bandY);
-}
-
-void Demo::fillSky(g2::Graphics2D &g, int bandY) const {
-  const g2::Surface &dst = g.target();
-  const uint16_t *skyRows = out_[frontRenderer()].skyRows;
-  const int rows = std::min((int)dst.height, height_ - bandY);
-  const int w = std::min((int)dst.width, width_);
-  for (int y = 0; y < rows; y++) {
-    g2::fill16((uint16_t *)dst.linePtr(y), w, skyRows[bandY + y]);
-  }
 }
 
 void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {

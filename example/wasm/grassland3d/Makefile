@@ -15,7 +15,8 @@ HDRS := $(wildcard $(REPO_ROOT)/include/shapoco/gfx2d/*.hpp) \
         $(wildcard $(REPO_ROOT)/include/shapoco/gfx3d/*.hpp) \
         $(wildcard $(COMMON)/*.hpp)
 
-CXXFLAGS := -O2 -std=c++17 -Wall -Wextra -I $(REPO_ROOT)/include -I $(COMMON)
+# SHAPOGFX3D_SHADER: the lakes are drawn by a span shader (water.cpp)
+CXXFLAGS := -O2 -std=c++17 -Wall -Wextra -DSHAPOGFX3D_SHADER=1 -I $(REPO_ROOT)/include -I $(COMMON)
 
 EXPORTS := _grassland3d_init,_grassland3d_frame,_grassland3d_get_fb,_grassland3d_get_width,_grassland3d_get_height,_grassland3d_set_screen,_grassland3d_pointer_down,_grassland3d_pointer_move,_grassland3d_pointer_up
 
