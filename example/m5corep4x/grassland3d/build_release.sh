@@ -49,8 +49,9 @@ cp "${BUILD_DIR}/grassland3d.elf" "${OUT_DIR}/${NAME}.elf"
 cp "${BUILD_DIR}/bootloader/bootloader.bin" \
    "${BUILD_DIR}/partition_table/partition-table.bin" \
    "${BUILD_DIR}/grassland3d.bin" \
-   "${BUILD_DIR}/flash_args" \
    "${OUT_DIR}/parts/"
+# (the files are in directories of their own there)
+sed 's|[^ ]*/||' "${BUILD_DIR}/flash_args" > "${OUT_DIR}/parts/flash_args"
 (cd "${OUT_DIR}" && sha256sum "${NAME}.bin" > "${NAME}.sha256")
 
 cat > "${OUT_DIR}/FLASH.txt" <<EOT
