@@ -7,6 +7,11 @@
 既定では無効です。ライブラリを ``SHAPOGFX3D_SHADER=1`` (ESP-IDF では ``CONFIG_SHAPOGFX3D_SHADER=y``) で
 ビルドしてください。無効のライブラリでもシェーダー付きのシーンはコンパイルでき、標準の描き方になります。
 
+ブラウザで動くサンプル `shader3d <../../example/shader3d/>`__ で、水面・氷・岩・金属・草・爬虫類の鱗・溶岩・トゥーン・木目の
+シェーダーを試せます。モデルと光の向きはドラッグで動かせます。ソースは
+`example/common/shader3d/shaders.cpp <https://github.com/shapoco/shapo-gfx/blob/main/example/common/shader3d/shaders.cpp>`__
+です (解説は :doc:`../samples`)。
+
 .. code-block:: cpp
 
    #include "shapoco/gfx3d/shader.hpp"

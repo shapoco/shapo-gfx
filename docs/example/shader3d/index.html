@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-KJ53WNQ22G"></script>
+<script>
+  var remoteHost = window.location.hostname;
+  if (remoteHost == "localhost") {
+    console.log(`Google Analytics disabled on: '${remoteHost}'`);
+  }
+  else {
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-KJ53WNQ22G');
+  }
+</script>
+
+<title>ShapoGFX shader3d</title>
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ShapoGFX">
+<meta property="og:title" content="ShapoGFX shader3d">
+<meta property="og:description" content="Water, ice, rock, metal, grass, reptile scales and more, made by custom shaders of a software 3D renderer for embedded systems, running in WebAssembly.">
+<meta property="og:url" content="https://shapoco.github.io/shapo-gfx/example/shader3d/">
+<meta property="og:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<meta property="og:image:width" content="800">
+<meta property="og:image:height" content="450">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<h1>ShapoGFX shader3d (custom shaders of a software 3D renderer for embedded systems, running in WebAssembly)</h1>
+<canvas id="screen"></canvas>
+<div class="help">
+  Every material is a <a href="../../ref/gfx3d/shader.html">custom shader</a> (reference manual, in Japanese): a function that
+  colors the visible pixels of the model, without any texture.
+  The buttons at the top choose the model, those at the bottom the shader. Drag the model to turn it (it turns by itself again
+  after three seconds), drag the arrow to move the light.
+  <code>?screen=WxH</code> in the URL sets the frame buffer size (upright, default 360x480, e.g.
+  <a href="?screen=240x320">240x320</a>, <a href="?screen=720x960">720x960</a>).
+</div>
+<div id="status">Loading...</div>
+<div class="help">
+  <a href="../demo2d/">demo2d</a> &nbsp;|&nbsp;
+  <a href="../demo3d/">demo3d</a> &nbsp;|&nbsp;
+  <a href="../demorig/">demorig</a> &nbsp;|&nbsp;
+  <a href="../grassland3d/">grassland3d</a> &nbsp;|&nbsp;
+  <a href="https://github.com/shapoco/shapo-gfx">github.com/shapoco/shapo-gfx</a>
+</div>
+<script src="../viewer.js"></script>
+<script>
+  startDemoViewer({ wasm: 'shader3d.wasm', prefix: 'shader3d',
+                    // (twice as large where the window has the room)
+                    scale: window.innerHeight >= 1150 ? 2 : 1, screenQuery: true, pointer: true });
+</script>
+</body>
+</html>

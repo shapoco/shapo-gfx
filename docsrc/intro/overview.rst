@@ -28,7 +28,7 @@ RP2350 や ESP32 のような MCU から、SPI やパラレルバスで接続さ
    "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D レンダラ、基本形状、静的シーン (Mesh / Node / Scene)、ベクトル・行列"
    "``src/gfx2d/``, ``src/gfx3d/``", "実装 (C++17 でコンパイルするソース)"
    "``bin/``", "画像、glTF、DragonBones、SVG を C++ コードに変換する Python ツール (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)"
-   "``example/wasm/``, ``docs/example/``", "サンプル (demo2d, demo3d) とブラウザ用ページ"
+   "``example/wasm/``, ``docs/example/``", "サンプル (demo2d, demo3d, demorig, grassland3d, shader3d) とブラウザ用ページ"
    "``test/``", "自己検査テスト (CTest)"
 
 対応ピクセルフォーマット

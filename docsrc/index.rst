@@ -6,7 +6,7 @@ ShapoGFX は、小さなディスプレイを駆動するマイクロコント�
 スキャンライン方式の 3D レンダラと、ビットマップフォント付きの 2D 描画 API を提供します。
 
 - GitHub: `github.com/shapoco/shapo-gfx <https://github.com/shapoco/shapo-gfx>`__
-- ブラウザで動くデモ: `demo2d <../example/demo2d/>`__ / `demo3d <../example/demo3d/>`__ / `demorig <../example/demorig/>`__
+- ブラウザで動くデモ: `demo2d <../example/demo2d/>`__ / `demo3d <../example/demo3d/>`__ / `demorig <../example/demorig/>`__ / `grassland3d <../example/grassland3d/>`__ / `shader3d <../example/shader3d/>`__
 - 英語の設計仕様書: `SPEC.md <https://github.com/shapoco/shapo-gfx/blob/main/SPEC.md>`__
 
 .. toctree::

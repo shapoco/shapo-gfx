@@ -5,6 +5,7 @@ example/wasm/*/demo2d
 example/wasm/*/demo3d
 example/wasm/*/demorig
 example/wasm/*/grassland3d
+example/wasm/*/shader3d
 *.ppm
 
 # Editor / tool state
@@ -29,3 +30,6 @@ docs/ref/
 example/m5*/*/managed_components/
 example/m5*/*/sdkconfig
 example/m5*/*/sdkconfig.old
+example/cyd/*/managed_components/
+example/cyd/*/sdkconfig
+example/cyd/*/sdkconfig.old

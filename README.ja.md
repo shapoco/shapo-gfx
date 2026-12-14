@@ -13,7 +13,9 @@ ShapoGFX は、小型ディスプレイを駆動するマイコン向けの、�
 - **ドキュメント (日本語):** https://shapoco.github.io/shapo-gfx/ref/
 - **ライブデモ:** [demo2d](https://shapoco.github.io/shapo-gfx/example/demo2d/),
   [demo3d](https://shapoco.github.io/shapo-gfx/example/demo3d/),
-  [demorig](https://shapoco.github.io/shapo-gfx/example/demorig/)
+  [demorig](https://shapoco.github.io/shapo-gfx/example/demorig/),
+  [grassland3d](https://shapoco.github.io/shapo-gfx/example/grassland3d/),
+  [shader3d](https://shapoco.github.io/shapo-gfx/example/shader3d/)
 - **設計仕様 (英語):** [SPEC.md](SPEC.md)
 
 ## 特長
@@ -156,10 +158,11 @@ src/                     実装
 bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp とその依存パッケージ定義
 library.json             PlatformIO マニフェスト
 lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
-example/wasm/            demo2d, demo3d, demorig (WASM 版とネイティブ版のエントリポイント)
-example/common/          各デモ (demo2d, demo3d, demorig) のシーン (WASM 版と実機版で共用)
+example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM 版とネイティブ版のエントリポイント)
+example/common/          各デモ (demo2d, demo3d, demorig, grassland3d, shader3d) のシーン (WASM 版と実機版で共用)
 example/m5*/demorig/     M5Stack CoreS3 / Tab5 版の demorig (ESP-IDF プロジェクト)
 example/m5common/        それらが共用する ESP-IDF コンポーネント (同ディレクトリの README 参照)
+example/cyd/shader3d/    Cheap Yellow Display (ESP32-2432S028R) 版の shader3d (ESP-IDF プロジェクト)
 example/rp2350-touch-lcd-2/  Waveshare RP2350-Touch-LCD-2 版の demo2d, demo3d, demorig (Pico SDK、同ディレクトリの README 参照)
 example/rp2common/       それらが共用する RP2350 のフロントエンド (パネル、タッチ、2 コアのフレームループ)
 docs/                    公開サイト: デモページとその WASM ビルド

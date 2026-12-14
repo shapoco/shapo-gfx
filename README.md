@@ -14,7 +14,8 @@ takes its working memory from an arena you hand it.
 - **Live demos:** [demo2d](https://shapoco.github.io/shapo-gfx/example/demo2d/),
   [demo3d](https://shapoco.github.io/shapo-gfx/example/demo3d/),
   [demorig](https://shapoco.github.io/shapo-gfx/example/demorig/),
-  [grassland3d](https://shapoco.github.io/shapo-gfx/example/grassland3d/)
+  [grassland3d](https://shapoco.github.io/shapo-gfx/example/grassland3d/),
+  [shader3d](https://shapoco.github.io/shapo-gfx/example/shader3d/)
 - **Design specification (English):** [SPEC.md](SPEC.md)
 
 ## Highlights
@@ -157,11 +158,12 @@ src/                     implementation
 bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
 library.json             PlatformIO manifest
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
-example/wasm/            demo2d, demo3d, demorig, grassland3d (WASM and native entry points)
-example/common/          the demos' scenes (demo2d, demo3d, demorig, grassland3d), shared by the WASM and device builds
+example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM and native entry points)
+example/common/          the demos' scenes (demo2d, demo3d, demorig, grassland3d, shader3d), shared by the WASM and device builds
 example/m5*/demorig/     demorig on M5Stack CoreS3 / Tab5 (ESP-IDF projects)
 example/m5corep4x/grassland3d/  grassland3d on M5Stack CoreP4X (ESP-IDF project)
 example/m5common/        their shared ESP-IDF components (see its README)
+example/cyd/shader3d/    shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF project)
 example/rp2350-touch-lcd-2/  demo2d, demo3d, demorig on the Waveshare RP2350-Touch-LCD-2 (Pico SDK, see its README)
 example/rp2common/       their shared RP2350 front end (panel, touch, dual-core frame loop)
 docs/                    published site: demo pages and their WASM builds

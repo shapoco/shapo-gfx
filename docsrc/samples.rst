@@ -113,8 +113,28 @@
   そのすぐ隣も避け、移動するカットは終点がそれらに入らないところまで短くします)。タップまたはクリックですぐに
   フェードアウトに入ります (カメラの動きは白くなるまで続き、飛びません)。右上に薄くフレームレートを表示します。
   ``?screen=WxH`` で画面サイズを変えられます (例: `480x480 <../example/grassland3d/?screen=480x480>`__、既定は 480x320)。
+- `shader3d <../example/shader3d/>`__: カスタムシェーダー (:doc:`gfx3d/shader`) の見本。市松模様の前で回る立方体・球・トーラスを、
+  シェーダーなし (灰色)、水面、氷、岩、金属、草、爬虫類の鱗、溶岩、トゥーン、木目のどれかで描きます。上のボタンでモデル、
+  下のボタンでシェーダーを選びます。モデルをドラッグすると回転し (離して 3 秒後に自動回転を再開)、
+  矢印をドラッグすると平行光の向きが変わります (光源は画面の手前側の半球に限ります)。
+  画像のテクスチャは使いません。``SHAPOGFX3D_SHADER=1`` が必須です。仕組みは次のとおりです (``shaders.cpp``)。
 
-いずれも 480x320 (demorig と grassland3d は指定したサイズ) の RGB565_SWAPPED バッファに描画し、``docs/example/viewer.js`` が RGB565_SWAPPED をキャンバスに展開しています。
+  - 頂点シェーダーは法線を頂点色に入れてスパンシェーダーに渡します。スパンシェーダーは画面上の位置と深度から
+    モデル上の点を求めます (``eachPixel()``)。4 または 8 ピクセルごとに正確に計算し、間は線形補間します。
+  - 岩・溶岩・木目などの模様は、その点の 3 次元ノイズ (``Field``、16x16x16 の乱数表) から作るので、UV も継ぎ目もありません。
+    ノイズの傾きで法線を傾けて凹凸を付けます。ゆるやかに変わるノイズは 4 ピクセルごとに計算して補間します。
+  - 氷は、背景の市松模様が計算で求まることを利用し、屈折した視線の先の色を直接求めます。描画済みの画素は読まないので、
+    帯単位の描画でも使えます。
+  - 草は、葉の高さだけ膨らませたメッシュの面から視線を進め、葉の高さマップに当たったところを描きます。当たらなければ
+    何も描かないので、輪郭にも葉が出ます (このため ``BlendMode::ALPHA`` です)。
+  - 爬虫類の鱗は、半枚ずつずらした列に並べ、上に重なる鱗から順に調べます。色は鱗の中心のノイズで決めるので、
+    1 枚の中で模様が途切れません。
+  - トゥーンの輪郭線は、頂点シェーダーで少し膨らませ、裏返して黒く塗ったもう 1 つのモデルです。
+
+  ボタンの絵は、起動時に同じレンダラとシェーダーで描きます。既定の画面は 360x480 で、``?screen=WxH`` で変えられます
+  (縦長のみ。例: `240x320 <../example/shader3d/?screen=240x320>`__)。
+
+shader3d 以外は 480x320 (demorig と grassland3d は指定したサイズ) の RGB565_SWAPPED バッファに描画し、``docs/example/viewer.js`` が RGB565_SWAPPED をキャンバスに展開しています。
 
 ソース
 ================================================================================
@@ -130,6 +150,9 @@
    "``example/common/demorig/``", "demorig のシーン (``scene.cpp``) とビュー・ボタン・FPS 表示 (``demorig.cpp``)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有。``model/rgb_chan.hpp`` と ``model/pop_star.hpp`` は ``make -C example/wasm/demorig model`` で ``assets/2d/`` から生成"
    "``example/wasm/grassland3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
    "``example/common/grassland3d/``", "grassland3d のシーン (``grassland3d.cpp`` と、地形・草・花木岩・空・蝶・キューブ・ディレクタの各ファイル)。ShapoGFX だけに依存し、WASM 版と CoreP4X 版で共有"
+   "``example/wasm/shader3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
+   "``example/common/shader3d/``", "shader3d の画面と操作 (``shader3d.cpp``)、シェーダー (``shaders.cpp``)、モデルのメッシュと数式 (``models.cpp``)。ShapoGFX だけに依存"
+   "``example/cyd/shader3d/``", "Cheap Yellow Display 版 shader3d の ESP-IDF プロジェクト (下記)。デモとボードのコンポーネントは ``example/cyd/components/``"
    "``example/m5cores3/demorig/`` ほか", "M5Stack 版 demorig の ESP-IDF プロジェクト (下記)"
    "``example/m5corep4x/grassland3d/``", "M5Stack CoreP4X 版 grassland3d の ESP-IDF プロジェクト (下記)"
    "``example/m5common/``", "M5Stack 版の共通コンポーネント (ShapoGFX、demorig / grassland3d の共通コード、M5Unified を使うフロントエンド)"
@@ -155,6 +178,8 @@
    # (m、度) でカメラをそこに固定、GRASSLAND3D_TWO_ARENAS=1 で 2 面 (前のフレームを描きながら次を組み立てる) 形式にする
    # (0 キューブ、1 木、2 岩、3 花、4 蝶、5 風景、6 湖)
    GRASSLAND3D_SUBJECT=6 ./build/example/wasm/grassland3d/grassland3d lake.ppm 24 480x480 6 20
+   # shader3d: モデル (0 立方体、1 球、2 トーラス)、シェーダー (0〜9、ボタンの順)、経過秒、画面サイズ、バンド数、光源の方向 x,y,z
+   ./build/example/wasm/shader3d/shader3d frame.ppm 1 5 2 240x320 4 0.6,0.2,0.7
 
 WASM のビルド
 ================================================================================
@@ -167,10 +192,31 @@ WASM のビルド
    (cd example/wasm/demo3d && make)   # docs/example/demo3d/demo3d.wasm
    (cd example/wasm/demorig && make)  # docs/example/demorig/demorig.wasm
    (cd example/wasm/grassland3d && make)  # docs/example/grassland3d/grassland3d.wasm
+   (cd example/wasm/shader3d && make)  # docs/example/shader3d/shader3d.wasm
    ./launch_web_server.sh             # docs/ を http://localhost:52880/ で配信
 
 ``fetch()`` を使うため ``file://`` では動きません。WASM バイナリはリポジトリにコミットされており、
 ``docs/`` を GitHub Pages でそのまま公開できます。
+
+Cheap Yellow Display 版 shader3d
+================================================================================
+
+shader3d は Cheap Yellow Display (ESP32-2432S028R、240x320、抵抗膜式タッチ) でも動きます。ESP-IDF 5.5 の
+プロジェクトで、外部コンポーネントは使いません。
+
+.. code-block:: sh
+
+   cd example/cyd/shader3d
+   ./build.sh          # ビルド (ESP-IDF は IDF_PATH、既定 ~/esp/esp-idf)
+   ./run.sh [PORT]     # ビルドして書き込み
+   ./monitor.sh [PORT] # シリアルログ (2 秒ごとのフレームレートと処理時間)
+
+画面の向き、タッチの座標、色の並びは個体で違うため、初回起動時に画面の指示に従って校正します。結果は NVS に保存します。
+画面に触れたままリセットすると校正をやり直せます。
+
+フレームレートは球で 18 (草) 〜 42 (シェーダーなし)、最も重いトーラスの草で 13 fps 程度です。
+モデルのある 174 行だけを毎フレーム描いて転送し、ボタンは選択が変わったときだけ描き直します。
+32 行のストリップを 4 行ずつ 2 つのコアで分担して描き、その間に前のストリップを SPI DMA で送ります。
 
 M5Stack 版 demorig
 ================================================================================

@@ -2471,7 +2471,7 @@ module.
 
 ## Sample programs
 
-The samples are 480x320 and render into an RGB565_SWAPPED buffer. Their scenes are
+The samples are 480x320 (shader3d 360x480) and render into an RGB565_SWAPPED buffer. Their scenes are
 `example/common/<name>/` (ShapoGFX only), shared with the builds for devices. Each has a
 WASM entry point (`<name>_init`, `<name>_frame`, `<name>_get_fb`, `<name>_get_width`,
 `<name>_get_height`) driven by `docs/example/viewer.js`, and a native `main()` that
@@ -2714,6 +2714,45 @@ served as a static site.
   held there, and with `GRASSLAND3D_TWO_ARENAS=1` the demo runs in its two-scene
   form (a frame built while the previous one is drawn), for checking that it draws
   the same picture.
+- `example/wasm/shader3d/` (scene: `example/common/shader3d/`): custom shaders (see Custom
+  shaders; built with `SHAPOGFX3D_SHADER=1`) on a cube, a sphere or a torus that turns
+  before a checkerboard: none, water, ice, rock, metal, grass, scales, lava, toon and
+  wood, without any picture. Buttons choose the model (top, the frame rate below
+  them) and the shader (bottom);
+  their pictures are drawn at start-up by the same renderer and shaders. A drag on the
+  model turns it, which stops its own turning until 3 seconds after the release; a drag on
+  the arrow moves the parallel light over the half sphere on the viewer's side, so that the
+  arrow never hides behind the model. Upright screens of 180 x 240 and up.
+  The vertex shader sends the normal in place of the color. The span shader
+  recovers the point in model space from the screen position and the depth, exactly every
+  4 or 8 pixels and linearly in between (`eachPixel()`), so patterns are functions of the point,
+  made of one 16^3 table of smooth noise that also returns its slope (`Field`, in integers), and need no
+  texture coordinates. Noise that is large on the screen is computed every 4 pixels only
+  and interpolated along with the point. Grass and scales ask a formula of the model instead
+  (`models.hpp`: normal, height over the surface, coordinates on it, rows of scales).
+  Ice computes the color of the checkerboard where the refracted line of sight meets it, so
+  it reads no pixels and works in bands. Grass blows the mesh up by the height of the blades
+  and follows the line of sight through a 128 x 128 height map of blades; pixels that
+  miss are left out (`BlendMode::ALPHA`), which gives the outline blades too. The outline of
+  toon is the model blown up by a vertex shader, inside out and in one color. The sphere
+  mesh is a cube of 8 x 8 quads per face (6 x 6 on screens under 300 pixels) pushed out to
+  the sphere, so it has no poles; only the chosen model has a mesh in memory.
+  The demo takes 80 KB for the arena of the renderer and, at 240 x 320, 69 KB for the rest
+  (pictures, mesh, tables), in up to four blocks (`Demo::addMemory()`).
+- `example/cyd/shader3d/`: shader3d on the Cheap Yellow Display (ESP32-2432S028R: ESP32 at
+  240 MHz, no PSRAM, 240 x 320 SPI panel, resistive touch), an ESP-IDF 5.5 project with the
+  components `shader3d` (the demo) and `cyd_board` (panel, touch) of
+  `example/cyd/components/`. Orientation, touch and colors differ between units, so the
+  first start (or one with a finger on the screen) asks for a calibration, kept in NVS.
+  Strips of 32 rows go out by SPI DMA at 40 MHz while the next one is drawn, both cores
+  taking turns at 4 rows of it; only the 174 rows with the model are drawn and sent every
+  frame, the rest after a selection. The FPU of the ESP32 has no division or root, only
+  first approximations of them, which `inverse()` and `inverseSqrt()` refine
+  (`example/common/shader3d/common.hpp`). Frames per second on the sphere: none 42, water
+  21, ice 19, rock 23, metal 28, grass 18, scales 25, lava 25, toon 33, wood 26; the
+  slowest is grass on the torus, 13. The noise and the tables of the shaders are kept in
+  internal RAM (`example/cyd/components/shader3d/linker.lf`): in flash they can push a
+  shader out of the cache at every pixel, which made a frame ten times as long.
 - `example/m5cores3/demorig/`, `example/m5tab5/demorig/`: demorig on M5Stack
   CoreS3 (320 x 240, touch) and Tab5 (a 640 x 360 frame scaled twice by the PPA,
   touch), ESP-IDF 5.5 projects sharing the components of

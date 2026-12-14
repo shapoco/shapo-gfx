@@ -142,6 +142,7 @@ if(SHAPOGFX_BUILD_EXAMPLES AND NOT EMSCRIPTEN)
     add_subdirectory(example/wasm/demo3d)
     add_subdirectory(example/wasm/demorig)
     add_subdirectory(example/wasm/grassland3d)
+    add_subdirectory(example/wasm/shader3d)  # (takes a library from the one before)
 endif()
 
 if(SHAPOGFX_BUILD_TESTS AND NOT EMSCRIPTEN)

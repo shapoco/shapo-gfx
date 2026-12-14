@@ -1,0 +1,12 @@
+# What every pixel shares, the noise and the tables, in internal RAM. Flash is
+# read through a cache of 32 KB, two ways, per core: when a shader, the noise
+# and a table fall on the same lines of it, which any change of the program
+# can bring about, they push each other out at every pixel and a frame takes
+# ten times as long. (The shaders themselves stay in flash: from RAM they are
+# a little slower, perhaps because of their constants, which lie in the code.)
+[mapping:shader3d]
+archive: libshader3d.a
+entries:
+    shaders:_ZNK8shader3d5Field2atERKN7shapoco5gfx3d5vec3fERS3_ (noflash_text)
+    shaders:_ZNK8shader3d5Field8facetsAtERKN7shapoco5gfx3d5vec3fERS3_ (noflash_text)
+    shaders (noflash_data)
