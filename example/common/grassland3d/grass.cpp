@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <cstring>
 
+// Put before the shader of the grass, where most of the drawing time goes: an
+// attribute that places it in RAM, where code runs from a slow flash
+#ifndef GRASSLAND3D_HOT_ATTR
+#define GRASSLAND3D_HOT_ATTR
+#endif
+
 namespace grassland3d {
 
 namespace {
@@ -219,7 +225,7 @@ inline uint32_t Grass::noisesAt(float x, float z) const {
 }
 inline int Grass::noiseAt(float x, float z) const { return noisesAt(x, z) & 255; }
 
-void Grass::shade(const g3::SpanShaderContext &, g3::SpanArgs &a) {
+GRASSLAND3D_HOT_ATTR void Grass::shade(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   const Slot &s = *(const Slot *)a.user;
   const Grass &g = *s.grass;
   uint16_t *out = (uint16_t *)a.row + a.x;

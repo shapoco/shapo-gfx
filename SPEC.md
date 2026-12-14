@@ -2785,6 +2785,15 @@ served as a static site.
   27 to 30 fps in ordinary views, 25 where grass fills the picture, 22 to 30 with trees
   near (the update takes 11 to 24 ms, the grass about 120
   cycles per pixel).
+- `example/m5cores3/grassland3d/`: the same on the M5Stack CoreS3 (ESP32-S3 at 240 MHz,
+  quad PSRAM, 320 x 240 SPI panel, touch), with the same components. Strips of 16 rows go
+  out by SPI DMA at 40 MHz, a timer starting the next transfer at the end of one. The pool
+  and the scene's state are in PSRAM; the two arenas (96 KB each,
+  `Config::internalArenaBytes`), the shader of the grass and the rasterization side of the
+  renderer (`SHAPOGFX3D_HOT_ATTR`) are in internal RAM. The terrain has a quarter of the
+  triangles (`GRASSLAND3D_TERRAIN_CELLS=8`): small ones cut the rows of the grass into
+  short spans, whose preparation outweighed the marching. Measured on 2026-12-14: 20 to 32
+  fps, 20 to 26 with grass or trees filling the picture; about 7 s to start.
 - `example/rp2350-touch-lcd-2/demo2d/`, `demo3d/`, `demorig/`: the three demos on the
   Waveshare RP2350-Touch-LCD-2 (RP2350A, 240 x 320 ST7789T3 on SPI used in landscape
   as 320 x 240, CST816D touch), Pico SDK projects sharing `example/rp2common/`: the

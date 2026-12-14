@@ -670,7 +670,10 @@ static inline uintptr_t alignUp8(uintptr_t p) {
 // Float to int for screen coordinates (the range is limited first)
 static constexpr float COORD_MAX = 1e8f;
 [[maybe_unused]] static inline int floorInt(float v) {
-  return (int)std::floor(clampf(v, -COORD_MAX, COORD_MAX));
+  // (floor() is a library call on most microcontrollers)
+  v = clampf(v, -COORD_MAX, COORD_MAX);
+  const int i = (int)v;
+  return i - (v < (float)i ? 1 : 0);
 }
 
 // v x scale rounded to an integer, saturating at +-maxAbs (or at the largest
@@ -678,12 +681,17 @@ static constexpr float COORD_MAX = 1e8f;
 // limit only). Converts the float setup's results to the record formats.
 // Branch-free: the limits go through fminf / fmaxf (vminnm / vmaxnm on the
 // Cortex-M33; the setup calls this about twenty times per triangle), which
-// also map a NaN to -maxAbs instead of leaving it for the conversion.
+// also map a NaN to -maxAbs instead of leaving it for the conversion. Where
+// those two are library calls (Xtensa), comparisons that do the same.
 [[maybe_unused]] static inline int32_t fixF(float v, float scale,
                                             int32_t maxAbs) {
   constexpr float FLOAT_INT_MAX = 2147483520.0f;  // 2^31 - 2^7
   const float lim = maxAbs > 2147483520 ? FLOAT_INT_MAX : (float)maxAbs;
+#ifdef __XTENSA__
+  const float s = clampf(v * scale, -lim, lim);
+#else
   const float s = std::fmin(std::fmax(v * scale, -lim), lim);
+#endif
   return (int32_t)(s < 0.0f ? s - 0.5f : s + 0.5f);
 }
 
@@ -2171,9 +2179,9 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     const int wPot = 1 << ps.log2w;
     const int hPot = 1 << ps.log2h;
     const float uOff =
-        (float)((int)std::floor(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
+        (float)(floorInt(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
     const float vOff =
-        (float)((int)std::floor(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
+        (float)(floorInt(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
     if (!SHAPOGFX3D_SHADER || tex) {  // (a shader's own values stay as they are)
       for (int i = 0; i < 3; i++) {
         u[i] = clampf(u[i] - uOff, 0.0f, 30000.0f);

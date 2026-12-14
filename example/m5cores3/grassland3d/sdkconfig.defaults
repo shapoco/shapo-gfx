@@ -1,0 +1,43 @@
+# grassland3d on M5Stack CoreS3 (ESP32-S3, 16 MB flash, 8 MB PSRAM).
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# The ESP-IDF default (DIO) takes twice as long per cache miss
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# USB-C goes to the chip's own USB-Serial/JTAG
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# The scene's pool lives in PSRAM, which is a quad one on the CoreS3
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# The largest caches there are: the textures and vertices come from PSRAM
+# and the code from flash
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+
+# Reaches the whole tree: the frame time is spent in ShapoGFX's rasterizer
+# and in M5GFX, not only in our own translation units.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+CONFIG_FREERTOS_HZ=1000
+
+# The frame loop builds the scene on top of its own locals (some 7.5 KB)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+
+# Both cores draw and neither yields for long, so the watchdog would fire on
+# whichever one the idle task never reaches.
+CONFIG_ESP_TASK_WDT_INIT=n
+
+# More than the 1 MB default app partition next to M5Unified
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# ShapoGFX draws into RGB565_SWAPPED (the byte order the panel wants), so
+# GRAY1 and RGB444 come out (the output is bit-identical)
+CONFIG_SHAPOGFX_FORMAT_GRAY1=n
+CONFIG_SHAPOGFX_FORMAT_RGB444=n
+
+# The grass and the lakes are drawn by span shaders (example/common/grassland3d/)
+CONFIG_SHAPOGFX3D_SHADER=y

@@ -149,12 +149,13 @@ shader3d 以外は 480x320 (demorig と grassland3d は指定したサイズ) �
    "``example/wasm/demorig/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
    "``example/common/demorig/``", "demorig のシーン (``scene.cpp``) とビュー・ボタン・FPS 表示 (``demorig.cpp``)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有。``model/rgb_chan.hpp`` と ``model/pop_star.hpp`` は ``make -C example/wasm/demorig model`` で ``assets/2d/`` から生成"
    "``example/wasm/grassland3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
-   "``example/common/grassland3d/``", "grassland3d のシーン (``grassland3d.cpp`` と、地形・草・花木岩・空・蝶・キューブ・ディレクタの各ファイル)。ShapoGFX だけに依存し、WASM 版と CoreP4X 版で共有"
+   "``example/common/grassland3d/``", "grassland3d のシーン (``grassland3d.cpp`` と、地形・草・花木岩・空・蝶・キューブ・ディレクタの各ファイル)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有"
    "``example/wasm/shader3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
    "``example/common/shader3d/``", "shader3d の画面と操作 (``shader3d.cpp``)、シェーダー (``shaders.cpp``)、モデルのメッシュと数式 (``models.cpp``)。ShapoGFX だけに依存"
    "``example/cyd/shader3d/``", "Cheap Yellow Display 版 shader3d の ESP-IDF プロジェクト (下記)。デモとボードのコンポーネントは ``example/cyd/components/``"
    "``example/m5cores3/demorig/`` ほか", "M5Stack 版 demorig の ESP-IDF プロジェクト (下記)"
    "``example/m5corep4x/grassland3d/``", "M5Stack CoreP4X 版 grassland3d の ESP-IDF プロジェクト (下記)"
+   "``example/m5cores3/grassland3d/``", "M5Stack CoreS3 版 grassland3d の ESP-IDF プロジェクト (下記)"
    "``example/m5common/``", "M5Stack 版の共通コンポーネント (ShapoGFX、demorig / grassland3d の共通コード、M5Unified を使うフロントエンド)"
    "``example/rp2350-touch-lcd-2/``", "Waveshare RP2350-Touch-LCD-2 版の demo2d / demo3d / demorig (Pico SDK のプロジェクト、下記)"
    "``example/rp2common/``", "RP2350 版の共通部分 (ボード定義、クロック設定、パネル・タッチのドライバ、2 コアのフレームループ)"
@@ -282,6 +283,19 @@ M5GFX / M5Unified は 0.3.1 に固定しています。
 実測 (2026-12-12) は更新 13〜25 ms、コア 1 の描画 18〜35 ms (12 本中 8〜10 本)、コア 0 は更新後に 2〜4 本 (4〜11 ms) で、
 多くのカットで 36〜49 fps、木や岩がメッシュで描かれるほど近いカットやキューブが画面を覆うカットで 29〜30 fps です
 (パイプライン化前は 26〜38 fps と 21〜22 fps でした)。
+
+M5Stack CoreS3 版 grassland3d
+================================================================================
+
+M5Stack CoreS3 (ESP32-S3 240 MHz、320x240 の SPI パネル、タッチ) でも、CoreP4X 版と同じコンポーネントで動きます。
+プロジェクトは ``example/m5cores3/grassland3d/`` で、使い方は CoreP4X 版と同じです。
+どちらも ``build_release.sh`` で、アドレス 0x0 に書き込む配布用のイメージを ``build_release/`` に作れます。
+
+PSRAM が遅いので、三角形を置くアリーナ (96 KB x 2) と、草のシェーダーおよび 3D 描画のコードを内部 RAM に置きます。
+地形のメッシュは三角形を 4 分の 1 に減らしています (``GRASSLAND3D_TERRAIN_CELLS=8``)。細かい三角形は草の行を短いスパンに分断し、
+スパンごとの準備が描画時間の大半を占めてしまうためです。
+フレームは 16 行のストリップ単位で、SPI DMA (40 MHz) で送ります。
+実測 (2026-12-14) は 20〜32 fps で、草や木が画面を占めるカットでは 20〜26 fps です。起動時の環境マップの計算に約 7 秒かかります。
 
 RP2350 版 (Waveshare RP2350-Touch-LCD-2)
 ================================================================================

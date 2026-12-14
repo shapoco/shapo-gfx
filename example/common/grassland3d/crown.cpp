@@ -363,7 +363,9 @@ bool Crowns::put(g3::Graphics3D &r, int id, int kind, bool shrub, const vec3f &c
 }
 
 void Crowns::refresh() {
-  int budget = TEXELS_PER_FRAME;
+  // (for pictures of 320 rows and more: a smaller one has smaller crowns)
+  const float size = std::fmin(1.0f, f_->height * (1.0f / 320.0f));
+  int budget = (int)(TEXELS_PER_FRAME * size * size);
   while (budget > 0) {
     // The one begun first, else the one farthest from right
     Slot *next = nullptr;

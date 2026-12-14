@@ -17,3 +17,26 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra)
+
+# Without these, fmax() and fmin() are library calls on the Xtensa cores, as
+# they have to return the number where one argument is a NaN. The scene makes
+# no NaNs. Divisions are calls as well, so those by constants are to become
+# multiplications.
+if(CONFIG_IDF_TARGET_ARCH_XTENSA)
+    target_compile_options(${COMPONENT_LIB} PRIVATE
+        -fno-math-errno -ffinite-math-only -fno-signed-zeros
+        -freciprocal-math)
+endif()
+
+# The ESP32-S3 draws 320x240 pixels: a coarser terrain for it (PUBLIC, as it
+# sizes the classes). Its code comes from flash through a cache of 32 KB that
+# the two cores share, so the shader of the grass and the scanline loop of the
+# renderer go to internal RAM.
+if(IDF_TARGET STREQUAL "esp32s3")
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC GRASSLAND3D_TERRAIN_CELLS=8)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        "GRASSLAND3D_HOT_ATTR=__attribute__((section(\".iram1.grassland3d\")))")
+    idf_component_get_property(SHAPOGFX_LIB ${SHAPOGFX_COMPONENT} COMPONENT_LIB)
+    target_compile_definitions(${SHAPOGFX_LIB} PRIVATE
+        "SHAPOGFX3D_HOT_ATTR=__attribute__((section(\".iram1.gfx3d\")))")
+endif()

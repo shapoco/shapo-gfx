@@ -20,6 +20,7 @@ struct Config {
   int rotation;          // of M5.Display: 0 or 2 (the PPA output turns the frame)
   int stripH;            // frame rows per strip
   bool touchRotate180;   // the touch panel reports coordinates turned by 180 degrees
+  int internalArenaBytes;  // of each of the two renderer arenas in internal RAM (0: large ones in PSRAM)
   float frameBudget;     // seconds per frame the grass detail adapts to (0: none)
 };
 

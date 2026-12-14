@@ -162,6 +162,7 @@ example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM an
 example/common/          the demos' scenes (demo2d, demo3d, demorig, grassland3d, shader3d), shared by the WASM and device builds
 example/m5*/demorig/     demorig on M5Stack CoreS3 / Tab5 (ESP-IDF projects)
 example/m5corep4x/grassland3d/  grassland3d on M5Stack CoreP4X (ESP-IDF project)
+example/m5cores3/grassland3d/   grassland3d on M5Stack CoreS3 (ESP-IDF project)
 example/m5common/        their shared ESP-IDF components (see its README)
 example/cyd/shader3d/    shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF project)
 example/rp2350-touch-lcd-2/  demo2d, demo3d, demorig on the Waveshare RP2350-Touch-LCD-2 (Pico SDK, see its README)

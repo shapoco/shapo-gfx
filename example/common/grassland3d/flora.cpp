@@ -593,13 +593,17 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, int slot) {
   // the heightfield they were placed on), so the cards do not float
   f.applyLights(r);
   crowns_.begin(f, slot);
+  // (the distances are for pictures of 320 rows and more: on a smaller one
+  // the same number of pixels is reached nearer)
+  const float lod = std::fmin(1.0f, f.height * (1.0f / 320.0f));
+  const float tree3d = tree3d_ * lod, rock3d = ROCK_3D_DIST * lod;
   for (int i = 0; i < w.treeCount(); i++) {
     Tree t = w.tree(i);
     const float dx = t.pos.x - cam.eye.x, dz = t.pos.z - cam.eye.z;
     const float dist = std::sqrt(dx * dx + dz * dz);
     if (dist > 8.0f * t.scale && !cam.inHorizontalFov(t.pos, cosLimit)) continue;
     t.pos.y = f.groundAt(t.pos.x, t.pos.z) - 0.1f * t.scale;
-    bool near = dist < tree3d_ * t.scale;
+    bool near = dist < tree3d * t.scale;
     if (near) {
       setObjectShade(f, t.pos, dist);
       near = putCrown(r, i, t);
@@ -653,7 +657,7 @@ void Flora::build(g3::Graphics3D &r, const Frame &f, const World &w, int slot) {
     const float ground = f.groundAt(k.pos.x, k.pos.z);
     k.pos.y = ground - k.size.y * 0.35f;
     if (k.pos.y + k.size.y * 1.3f < f.waterLevel) continue;  // sunk
-    if (dist < ROCK_3D_DIST * big) {
+    if (dist < rock3d * big) {
       const float e = 0.8f * big;
       const vec3f n = g3::normalize({f.groundAt(k.pos.x - e, k.pos.z) - f.groundAt(k.pos.x + e, k.pos.z), 2 * e,
                                      f.groundAt(k.pos.x, k.pos.z - e) - f.groundAt(k.pos.x, k.pos.z + e)});

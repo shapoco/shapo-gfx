@@ -11,7 +11,7 @@ namespace grassland3d {
 
 namespace {
 constexpr size_t OFF_ARENA_BYTES = 192 * 1024;  // the off-screen renderer of the flora's impostors
-constexpr int SPAN_CAPACITY = 1024;
+constexpr int SPAN_CAPACITY = 256;  // per render context and row: some 200 are used at most
 // The sun: afternoon, south-west, 34 degrees up
 const vec3f SUN_DIR = g3::normalize({-0.62f, 0.56f, -0.55f});
 }  // namespace

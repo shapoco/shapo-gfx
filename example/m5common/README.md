@@ -8,6 +8,7 @@ built for the browser by `example/wasm/demorig/`) and grassland3d
 |---|---|---|---|---|
 | `example/m5cores3/demorig/` | M5Stack CoreS3 (ESP32-S3) | 320x240 | SPI DMA, 40 MHz | zoom buttons, swipe to scroll |
 | `example/m5tab5/demorig/` | M5Stack Tab5 (ESP32-P4) | 640x360 | PPA, scaled x2 into the 1280x720 DSI framebuffer | zoom buttons, swipe to scroll |
+| `example/m5cores3/grassland3d/` | M5Stack CoreS3 (ESP32-S3) | 320x240 | SPI DMA, 40 MHz | touch takes the camera |
 | `example/m5corep4x/grassland3d/` | M5Stack CoreP4X (ESP32-P4) | 480x480 | PPA into the 480x480 DSI framebuffer | tap to cut to the next shot |
 
 ```sh
@@ -37,9 +38,10 @@ add its root to `EXTRA_COMPONENT_DIRS` and turn GRAY1 and RGB444 off in
 - `m5demorig`: the front end: `runner.cpp` (M5Unified bring-up, touch, the frame
   loop), `panel_spi.cpp` (ESP32-S3) or `panel_ppa.cpp` (ESP32-P4)
 - `grassland3d`: `example/common/grassland3d/` (the whole scene; ShapoGFX only)
-- `m5grassland3d` (ESP32-P4 only): its front end: `runner.cpp` (M5Unified bring-up,
-  the pool and arena in PSRAM, two render contexts, touch, the frame loop and the
-  stage timers of the log) and `panel_ppa.cpp` (the Tab5's PPA output generalized to
+- `m5grassland3d`: its front end: `runner.cpp` (M5Unified bring-up,
+  the pool in PSRAM and the arenas there or in internal RAM, two render contexts, touch, the frame loop and the
+  stage timers of the log), `panel_spi.cpp` (ESP32-S3: both cores' strips over the one
+  bus) and `panel_ppa.cpp` (the Tab5's PPA output generalized to
   rotation 0 or 2 and a frame centered in the panel; demorig's copy is untouched)
 
 ## Frame loop
@@ -100,3 +102,21 @@ painted by a span shader (no read-back), which takes 1 to 5 ms of the update for
 rows and the land it mirrors, and up to 70 ms of drawing, shared by the cores, where it
 fills the picture: 22 fps then, 30 to 39 where it takes about half of it or less
 (measured 2026-12-13).
+
+On the CoreS3 grassland3d runs at 20 to 32 fps: 20 to 26 where the ground or trees
+fill the picture (measured 2026-12-14), after 7 s of tracing the environment map. What
+mattered the most:
+
+- A terrain of a quarter of the triangles (`GRASSLAND3D_TERRAIN_CELLS=8`). Small triangles
+  cost more than their setup: they cut the rows of the grass into short spans, and
+  what its shader prepares per span outweighed the marching. Fewer layers of grass
+  gained next to nothing.
+- The triangles in internal RAM (`Config::internalArenaBytes`, two arenas of 96 KB), for
+  which the scene's state goes to PSRAM. With the arenas in the quad PSRAM, sorting
+  1100 triangles alone took 12 ms, and 0.4 ms now.
+- The shader of the grass and the scanline loop of the renderer in internal RAM
+  (`GRASSLAND3D_HOT_ATTR`, `SHAPOGFX3D_HOT_ATTR`): 9%. About 35 KB of internal RAM are left.
+- No library calls for `fmax()`, `fmin()` and `floor()`, which the FPU has no
+  instructions for (the compiler options in `components/grassland3d/CMakeLists.txt`).
+- No polling for the end of a transfer: a timer starts the next one (`panel_spi.cpp`).
+- On pictures of less than 320 rows, rocks and trees turn into cards nearer.

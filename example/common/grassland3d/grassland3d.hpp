@@ -10,8 +10,8 @@
 // look at a point. A ring gauge with a play mark then shows the time left
 // before the next automatic shot, pushed back by every touch; tapping the
 // mark cuts at once. Depends on ShapoGFX only; shared by the browser build
-// (example/wasm/grassland3d/) and the M5Stack CoreP4X build
-// (example/m5corep4x/grassland3d/). Start-up traces the environment map the
+// (example/wasm/grassland3d/) and the M5Stack CoreP4X and CoreS3 builds
+// (example/m5corep4x/grassland3d/, example/m5cores3/grassland3d/). Start-up traces the environment map the
 // cubes reflect (envmap.hpp), which takes a moment.
 //
 //   Demo demo;

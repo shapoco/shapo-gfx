@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <new>
 
 #include "grassland3d.hpp"
 #include "panel_out.hpp"
@@ -23,15 +24,13 @@ namespace g2 = shapoco::gfx2d;
 namespace {
 
 constexpr int ARENA2D_BYTES = 16384;  // the overlay's antialiased discs keep edges here
-constexpr uint32_t WORKER_STACK_BYTES = 16 * 1024;
+constexpr uint32_t WORKER_STACK_BYTES = 8 * 1024;  // some 3.5 KB are used
 constexpr int64_t LOG_INTERVAL_US = 2000000;
 
-grassland3d::Demo g_demo;
+grassland3d::Demo *g_demo = nullptr;
 int g_w = 0, g_h = 0, g_stripH = 0, g_strips = 0;
 
-// One 2D context per core, each with its own arena
-g2::Graphics2D g_gfx[2];
-alignas(8) uint8_t g_arena2d[2][ARENA2D_BYTES];
+g2::Graphics2D g_gfx[2];  // one 2D context per core, each with its own arena
 
 // The strips of the presented frame are drawn by whichever core takes them
 // first: core1 from the moment core0 hands the frame over, core0 once it
@@ -69,13 +68,13 @@ void drawStrips(int ctx, CoreWork &work) {
     const int64_t d0 = esp_timer_get_time();
     g.setTarget({g2::PixelFormat::RGB565_SWAPPED, (int16_t)g_w, (int16_t)rows, (uint32_t)(g_w * 2),
                  out.buffer(ctx, idx)});
-    g_demo.drawBand(ctx, g, y);
+    g_demo->drawBand(ctx, g, y);
     const int64_t d1 = esp_timer_get_time();
     // Only now wait for the previous strip: it went out while this one was
     // drawn
     out.drain(ctx);
-    const int64_t d2 = esp_timer_get_time();
     out.submit(ctx, idx, y, rows);
+    const int64_t d2 = esp_timer_get_time();
     work.drawUs += (uint32_t)(d1 - d0);
     work.drainUs += (uint32_t)(d2 - d1);
     work.strips++;
@@ -105,20 +104,16 @@ void workerTask(void *) {
   }
 }
 
-// A big buffer: PSRAM first (the L2 cache makes it as fast as internal RAM
-// for the renderer), internal RAM if there is none
-void *allocBig(size_t bytes, const char *what) {
-  void *p = heap_caps_aligned_alloc(8, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  const char *where = "PSRAM";
-  if (!p) {
-    p = heap_caps_aligned_alloc(8, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    where = "internal RAM";
+// A big buffer: in PSRAM or in internal RAM, in the other kind if it does
+// not fit there
+void *allocBig(size_t bytes, bool internal, const char *what) {
+  void *p = nullptr;
+  for (int i = 0; i < 2 && !p; i++, internal = !internal) {
+    p = heap_caps_aligned_alloc(
+        16, bytes, (internal ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT);
+    if (p) std::printf("%s: %u bytes in %s\n", what, (unsigned)bytes, internal ? "internal RAM" : "PSRAM");
   }
-  if (p) {
-    std::printf("%s: %u bytes in %s\n", what, (unsigned)bytes, where);
-  } else {
-    std::printf("%s: %u bytes did not fit\n", what, (unsigned)bytes);
-  }
+  if (!p) std::printf("%s: %u bytes did not fit\n", what, (unsigned)bytes);
   return p;
 }
 
@@ -140,11 +135,11 @@ void pollTouch(bool rotate180) {
     }
   }
   if (down && !wasDown) {
-    g_demo.pointerDown(x, y);
+    g_demo->pointerDown(x, y);
   } else if (down) {
-    g_demo.pointerMove(x, y);
+    g_demo->pointerMove(x, y);
   } else if (wasDown) {
-    g_demo.pointerUp();
+    g_demo->pointerUp();
   }
   wasDown = down;
 }
@@ -162,14 +157,14 @@ void logStats(Stats &s, int64_t now) {
   const int n = s.frames;
   const float fps = n * 1e6f / (float)(now - s.since);
   const int fps10 = (int)(fps * 10 + 0.5f);
-  const shapoco::gfx3d::Stats st = g_demo.renderer().getStats();
+  const shapoco::gfx3d::Stats st = g_demo->renderer().getStats();
   std::printf(
       "%d.%d fps, us/frame: update %lld, draw core0 %lld (%lld.%lld strips) core1 %lld (%lld.%lld "
       "strips), wait core1 %lld, wait panel %lld | grass %d%%, tris %d (dropped %d), span peak %d/%d "
       "(dropped %d), tri bytes %u/%u\n",
       fps10 / 10, fps10 % 10, s.updateUs / n, s.draw0Us / n, s.strips0 / n,
       (s.strips0 * 10 / n) % 10, s.draw1Us / n, s.strips1 / n, (s.strips1 * 10 / n) % 10,
-      s.joinUs / n, s.drainUs / n, (int)(g_demo.grassDetail() * 100 + 0.5f), st.triCount, st.triDropped, st.spanPeak,
+      s.joinUs / n, s.drainUs / n, (int)(g_demo->grassDetail() * 100 + 0.5f), st.triCount, st.triDropped, st.spanPeak,
       st.spanCapacity, st.spanDropped, (unsigned)st.triBytes, (unsigned)st.triBytesTotal);
   std::printf("  update:");
   for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) {
@@ -210,24 +205,37 @@ void run(const Config &cfg) {
               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
+  // Either large arenas in PSRAM and the small things in internal RAM, or the
+  // other way round: where PSRAM is slow (ESP32-S3), the triangles are what
+  // gains the most from internal RAM. The arenas come first, before anything
+  // else breaks it up.
+  const bool internal = cfg.internalArenaBytes > 0;
+  const size_t arenaBytes = internal ? cfg.internalArenaBytes : grassland3d::Demo::ARENA_BYTES;
+  void *arena = allocBig(arenaBytes, internal, "arena");
+  void *arena2 = allocBig(arenaBytes, internal, "arena 2");
+  void *pool = allocBig(grassland3d::Demo::POOL_BYTES, false, "pool");
+  void *demo = allocBig(sizeof(grassland3d::Demo), !internal, "demo");
+  if (!pool || !arena || !arena2 || !demo) halt("out of memory");
+  g_demo = new (demo) grassland3d::Demo;
+
   PanelOut &out = panelOut();
   if (!out.init(M5.Display, g_w, g_h, 1, g_stripH, 2)) halt("panel output failed");
-  for (int i = 0; i < 2; i++) g_gfx[i].init(g_arena2d[i], ARENA2D_BYTES);
+  for (int i = 0; i < 2; i++) {
+    void *arena2d = allocBig(ARENA2D_BYTES, !internal, "2D arena");
+    if (!arena2d) halt("out of memory");
+    g_gfx[i].init(arena2d, ARENA2D_BYTES);
+  }
 
-  void *pool = allocBig(grassland3d::Demo::POOL_BYTES, "pool");
-  void *arena = allocBig(grassland3d::Demo::ARENA_BYTES, "arena");
-  void *arena2 = allocBig(grassland3d::Demo::ARENA_BYTES, "arena 2");
-  if (!pool || !arena || !arena2) halt("out of memory");
   const int64_t i0 = esp_timer_get_time();
-  g_demo.setProgress(showProgress);
-  if (!g_demo.init(g_w, g_h, pool, grassland3d::Demo::POOL_BYTES, arena,
-                   grassland3d::Demo::ARENA_BYTES, 2, arena2, grassland3d::Demo::ARENA_BYTES)) {
+  g_demo->setProgress(showProgress);
+  if (!g_demo->init(g_w, g_h, pool, grassland3d::Demo::POOL_BYTES, arena, arenaBytes, 2, arena2,
+                   arenaBytes)) {
     halt("scene init failed");
   }
-  g_demo.setFrameBudget(cfg.frameBudget);
-  g_demo.setClock(clockUs);
+  g_demo->setFrameBudget(cfg.frameBudget);
+  g_demo->setClock(clockUs);
   std::printf("scene ready in %lld ms, pool %u / %u bytes\n",
-              (esp_timer_get_time() - i0) / 1000, (unsigned)g_demo.poolUsed(),
+              (esp_timer_get_time() - i0) / 1000, (unsigned)g_demo->poolUsed(),
               (unsigned)grassland3d::Demo::POOL_BYTES);
 
   g_mainTask = xTaskGetCurrentTaskHandle();
@@ -244,8 +252,8 @@ void run(const Config &cfg) {
   Stats stats;
   stats.since = start;
   // The first frame, so that the loop always has a presented frame to draw
-  g_demo.update(0.0f);
-  g_demo.present();
+  g_demo->update(0.0f);
+  g_demo->present();
   // Every turn of the loop draws the presented frame on core1 while core0
   // builds the next one, then core0 joins the drawing; the last strip of
   // each core's queue is still going out when the next frame starts, so its
@@ -257,10 +265,10 @@ void run(const Config &cfg) {
 
     M5.update();
     pollTouch(cfg.touchRotate180);
-    g_demo.update((float)(t0 - start) * 1e-6f);
+    g_demo->update((float)(t0 - start) * 1e-6f);
     const int64_t t1 = esp_timer_get_time();
     stats.updateUs += t1 - t0;
-    for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) g_stageUs[i] += g_demo.stageUs()[i];
+    for (int i = 0; i < grassland3d::Demo::STAGE_COUNT; i++) g_stageUs[i] += g_demo->stageUs()[i];
 
     CoreWork work0;
     drawStrips(0, work0);
@@ -280,7 +288,7 @@ void run(const Config &cfg) {
     // just drawn
     if (t3 - stats.since >= LOG_INTERVAL_US) logStats(stats, t3);
 
-    g_demo.present();
+    g_demo->present();
   }
 }
 

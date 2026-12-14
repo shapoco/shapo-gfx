@@ -38,9 +38,11 @@ static inline float hash01(int x, int y, uint32_t seed) {
 // Value noise: random values (0..1) at the integer points, smoothly
 // interpolated between them
 static inline float valueNoise(float x, float y, uint32_t seed = 0) {
-  const float x0 = std::floor(x), y0 = std::floor(y);
-  const int xi = (int)x0, yi = (int)y0;
-  float fx = x - x0, fy = y - y0;
+  // (floor() is a library call on most microcontrollers)
+  int xi = (int)x, yi = (int)y;
+  if (x < (float)xi) xi--;
+  if (y < (float)yi) yi--;
+  float fx = x - (float)xi, fy = y - (float)yi;
   fx = fx * fx * (3 - 2 * fx);
   fy = fy * fy * (3 - 2 * fy);
   const float n00 = hash01(xi, yi, seed), n10 = hash01(xi + 1, yi, seed);

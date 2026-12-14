@@ -16,6 +16,12 @@
 #include "grass.hpp"
 #include "world.hpp"
 
+// Cells per side of a ring of the terrain: 16, or 8 for a mesh of a quarter of
+// the triangles that covers the same ground, for small screens on slow devices
+#ifndef GRASSLAND3D_TERRAIN_CELLS
+#define GRASSLAND3D_TERRAIN_CELLS 16
+#endif
+
 namespace grassland3d {
 
 class Terrain : public HeightField {
@@ -29,7 +35,7 @@ class Terrain : public HeightField {
   float heightAt(float x, float z) const override;
 
   static constexpr int RINGS = 4;
-  static constexpr int CELLS = 16;          // cells per side of a ring
+  static constexpr int CELLS = GRASSLAND3D_TERRAIN_CELLS;          // cells per side of a ring
   static constexpr int VERTS = CELLS + 1;   // vertices per side
   static constexpr int EXTRA = 512;         // vertices a ring's shoreline may add
   static constexpr int RING_VERTS = VERTS * VERTS + EXTRA;
@@ -42,7 +48,7 @@ class Terrain : public HeightField {
   bool ringBuilt_[RINGS] = {};
   static constexpr int INDICES = CELLS * CELLS * 15;
   uint16_t *indices_ = nullptr;   // INDICES (two triangles per cell, more where one is cut)
-  uint8_t *inView_ = nullptr;     // VERTS x VERTS, 1 where the vertex is in view
+  uint8_t *flags_ = nullptr;     // VERTS x VERTS, flags: outside of what, its color is this frame's
   uint8_t sand_[RINGS][VERTS * VERTS] = {};  // the sandiness of the grid's vertices, 0..255
 };
 
