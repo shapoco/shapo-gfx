@@ -22,16 +22,14 @@ OUT := $(REPO_ROOT)/docs/image/cover.gif
 BUILD := build
 
 # Output
-WIDTH := 480
-HEIGHT := 270
-FPS := 4
-SECONDS := 5
-FRAMES := $(shell echo $$(( $(FPS) * $(SECONDS) )))
+WIDTH := 640
+HEIGHT := 160
+FPS := 8
+FRAMES := 28
 HALF_W := $(shell echo $$(( $(WIDTH) / 2 )))
 
-# GIF palette and dithering (2026-12-15: 712 KB, PSNR 32.3 dB against the
-# frames; 64 colors with bayer_scale=3 made 629 KB at 29.3 dB)
-GIF_COLORS := 128
+# GIF palette and dithering
+GIF_COLORS := 64
 GIF_STATS := full
 GIF_DITHER := bayer:bayer_scale=5
 
@@ -40,13 +38,13 @@ GIF_DITHER := bayer:bayer_scale=5
 # VX,VY,VZ (meters per second)
 GRASS_T0 := 5
 GRASS_CAMERA := -140,-3.86,152,295,10
-GRASS_VELOCITY := 2.719,0,-1.268
+GRASS_VELOCITY := 5.4,0,-2.4
 
 # demorig: scene time of the first frame, zoom and the scene point at the
 # center (pixels of the screen at zoom 1)
-RIG_T0 := 1
-RIG_ZOOM := 1.8
-RIG_CENTER := 172 125
+RIG_T0 := 1.1
+RIG_ZOOM := 3
+RIG_CENTER := 180 60
 
 CXXFLAGS := -O2 -std=c++17 -Wall -Wextra -I $(REPO_ROOT)/include
 
