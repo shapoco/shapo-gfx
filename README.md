@@ -1,10 +1,14 @@
 # ShapoGFX
 
+<p align="center">
+  <img src="docs/image/cover.gif" style="width: 100%; height: auto;">
+</p>
+
 English | [日本語](README.ja.md)
 
 2D/3D graphics libraries for embedded systems.
 
-ShapoGFX is a small, dependency-free C++17 software renderer for
+ShapoGFX is a dependency-free C++17 software renderer for
 microcontrollers driving small displays: a 2D drawing API with bitmap fonts
 and a scanline 3D renderer that needs neither a frame buffer nor a Z buffer.
 The library never allocates memory; it draws into buffers you provide and

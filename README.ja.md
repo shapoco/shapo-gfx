@@ -1,5 +1,9 @@
 # ShapoGFX
 
+<p align="center">
+  <img src="docs/image/cover.gif" style="width: 100%; height: auto;">
+</p>
+
 [English](README.md) | 日本語
 
 組込みシステム向けの 2D/3D グラフィックスライブラリです。
