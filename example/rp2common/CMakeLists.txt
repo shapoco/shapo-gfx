@@ -99,3 +99,38 @@ function(rp2common_setup target)
     endif()
     pico_add_extra_outputs(${target})
 endfunction()
+
+# Run the code of some object files from RAM: rp2common_code_in_ram(<demo>
+# <pattern>...), the patterns as in a linker script's EXCLUDE_FILE, e.g.
+# *libshapogfx.a:gfx3d.cpp.o or *common/demo3d/scene.cpp.o. The flash .text
+# rule leaves them out, so the catch-all *(.text*) of .data (copied to RAM at
+# startup) takes them. Their read-only data stays in flash. From SDK 2.3 the
+# rule is in default_text_excludes.incl, overridden for the target; before,
+# in memmap_default.ld, which is copied.
+function(rp2common_code_in_ram target)
+    string(JOIN " " PATTERNS ${ARGN})
+    set(RULE_START "*(EXCLUDE_FILE(*libgcc.a:")
+    set(DIR ${CMAKE_CURRENT_BINARY_DIR}/${target}_code_in_ram)
+    set(INCL ${PICO_SDK_PATH}/src/rp2_common/pico_standard_link/script_include/default_text_excludes.incl)
+    set(OLD_LD ${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld)
+    if(EXISTS ${INCL})
+        set(SRC ${INCL})
+    elseif(EXISTS ${OLD_LD})
+        set(SRC ${OLD_LD})
+    else()
+        message(FATAL_ERROR "rp2common_code_in_ram: no linker script of a known Pico SDK")
+    endif()
+    file(READ ${SRC} TEXT)
+    string(FIND "${TEXT}" "${RULE_START}" FOUND)
+    if(FOUND EQUAL -1)
+        message(FATAL_ERROR "rp2common_code_in_ram: ${SRC} has no ${RULE_START} rule")
+    endif()
+    string(REPLACE "${RULE_START}" "*(EXCLUDE_FILE(${PATTERNS} *libgcc.a:" TEXT "${TEXT}")
+    get_filename_component(NAME ${SRC} NAME)
+    file(WRITE ${DIR}/${NAME} "${TEXT}")
+    if(SRC STREQUAL INCL)
+        pico_add_linker_script_override_path(${target} ${DIR} FILES ${NAME})
+    else()
+        pico_set_linker_script(${target} ${DIR}/${NAME})
+    endif()
+endfunction()

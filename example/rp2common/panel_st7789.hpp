@@ -43,9 +43,9 @@ class St7789Panel {
   // Clear the panel to black (blocking)
   void clear();
 
-  // Open the window of the whole screen. Call after drain(), before the
-  // first strip of a frame.
-  void beginFrame();
+  // Open the window of the screen rows [top, bottom) (all of them by
+  // default). Call after drain(), before the first strip of a frame.
+  void beginFrame(int top = 0, int bottom = -1);
 
   // Push `rows` rows from buffer i (the next rows of the frame). Returns at
   // once; the buffer must not be drawn into until drain() has returned.

@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 DEMOS=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do DEMOS+=("${1%/}"); shift; done
 [ "$1" = "--" ] && shift
-[ ${#DEMOS[@]} -eq 0 ] && DEMOS=(demo2d demo3d demorig)
+[ ${#DEMOS[@]} -eq 0 ] && DEMOS=(demo2d demo3d demorig shader3d)
 for d in "${DEMOS[@]}"; do
   cmake -S "$d" -B "$d/build" -G Ninja "$@"
   cmake --build "$d/build"

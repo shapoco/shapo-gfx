@@ -3,6 +3,7 @@
 #include "runner.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 #include "clocks.hpp"
@@ -64,6 +65,22 @@ struct Job {
   int y, rows;
 };
 Job g_job;
+#endif
+// Config::turnRows: the strip both cores take rows of, and its first row
+// nobody has taken yet
+Job g_strip;
+int g_turnRows = 0;
+std::atomic<int> g_nextRow{0};
+
+[[maybe_unused]] void drawTurns(int core) {
+  const Job &s = g_strip;
+  for (int r; (r = g_nextRow.fetch_add(g_turnRows)) < s.rows;) {
+    g_app->drawRows(core, s.pixels + r * g_w, s.y + r,
+                    std::min(g_turnRows, s.rows - r));
+  }
+}
+
+#if RP2COMMON_DUAL_CORE
 
 // core1's stack, larger than the SDK's 2 KB (PICO_CORE1_STACK_SIZE is 0, so
 // SCRATCH_X is left to core0's stack, which grows down into it from
@@ -78,7 +95,11 @@ void core1Main() {
     __dmb();  // see g_job as core0 wrote it
     diagMark(1, Phase::DRAW, g_job.y);
     const uint64_t t0 = time_us_64();
-    if (g_job.rows > 0) g_app->drawRows(1, g_job.pixels, g_job.y, g_job.rows);
+    if (g_turnRows > 0) {
+      drawTurns(1);
+    } else if (g_job.rows > 0) {
+      g_app->drawRows(1, g_job.pixels, g_job.y, g_job.rows);
+    }
     __dmb();  // the pixels written before core0 hands them to the DMA
     multicore_fifo_push_blocking((uint32_t)(time_us_64() - t0));
   }
@@ -88,12 +109,12 @@ void core1Main() {
 // One pointer, in screen pixels. The touch reports the panel's portrait
 // coordinates; the landscape screen has x along the touch's y (Waveshare's
 // demo maps them so too).
-void pollTouch() {
+void pollTouch(bool portrait) {
   static bool wasDown = false;
   int tx = 0, ty = 0;
   const bool down = g_touch.read(tx, ty);
-  int x = std::clamp(ty, 0, g_w - 1);
-  int y = std::clamp(g_h - 1 - tx, 0, g_h - 1);
+  int x = std::clamp(portrait ? tx : ty, 0, g_w - 1);
+  int y = std::clamp(portrait ? ty : g_h - 1 - tx, 0, g_h - 1);
   if (RP2COMMON_LCD_FLIP) {
     x = g_w - 1 - x;
     y = g_h - 1 - y;
@@ -169,12 +190,13 @@ void run(App &app, const Config &cfg) {
   pc.nativeW = RP2COMMON_LCD_WIDTH;
   pc.nativeH = RP2COMMON_LCD_HEIGHT;
   pc.baud = RP2COMMON_LCD_BAUD;
-  pc.landscape = true;
+  pc.landscape = !cfg.portrait;
   pc.flip = RP2COMMON_LCD_FLIP != 0;
   pc.backlight = RP2COMMON_BACKLIGHT;
-  g_w = RP2COMMON_LCD_HEIGHT;
-  g_h = RP2COMMON_LCD_WIDTH;
+  g_w = cfg.portrait ? RP2COMMON_LCD_WIDTH : RP2COMMON_LCD_HEIGHT;
+  g_h = cfg.portrait ? RP2COMMON_LCD_HEIGHT : RP2COMMON_LCD_WIDTH;
   const int stripH = std::min(cfg.stripH, g_h);
+  g_turnRows = std::max(cfg.turnRows, 0);
   const bool panelOk = g_panel.init(pc, stripH);
   if (panelOk) {
     g_panel.clear();
@@ -229,15 +251,19 @@ void run(App &app, const Config &cfg) {
     diagFeedWatchdog();
     diagMark(0, Phase::UPDATE, 0);
     const uint64_t t0 = time_us_64();
-    if (cfg.touch && g_touchOk) pollTouch();
+    if (cfg.touch && g_touchOk) pollTouch(cfg.portrait);
     const uint64_t t1 = time_us_64();
     app.update((float)(t1 - start) * 1e-6f);
     const uint64_t t2 = time_us_64();
     stats.touchUs += t1 - t0;
     stats.updateUs += t2 - t1;
 
-    for (int y = 0; y < g_h; y += stripH) {
-      const int rows = std::min(stripH, g_h - y);
+    int top = 0, bottom = g_h;
+    app.frameRows(top, bottom);
+    top = std::max(top, 0);
+    bottom = std::min(bottom, g_h);
+    for (int y = top; y < bottom; y += stripH) {
+      const int rows = std::min(stripH, bottom - y);
       const int idx = cur;
       cur ^= 1;
       uint16_t *buf = g_panel.buffer(idx);
@@ -248,17 +274,23 @@ void run(App &app, const Config &cfg) {
 #if RP2COMMON_DUAL_CORE
       const int upper = rows / 2;
       g_job = {buf + upper * g_w, y + upper, rows - upper};
+      g_strip = {buf, y, rows};
+      g_nextRow.store(0);
       __dmb();
       multicore_fifo_push_blocking(0);
       diagMark(0, Phase::DRAW, y);
-      app.drawRows(0, buf, y, upper);
+      if (g_turnRows > 0) {
+        drawTurns(0);
+      } else {
+        app.drawRows(0, buf, y, upper);
+      }
       const uint64_t d1 = time_us_64();
       diagMark(0, Phase::WAIT_CORE1, y);
       stats.draw1Us += multicore_fifo_pop_blocking();
       __dmb();
 #else
       diagMark(0, Phase::DRAW, y);
-      app.drawRows(0, buf, y, rows);
+      app.drawRows(0, buf, y, rows);  // (in one piece: no one to share with)
       const uint64_t d1 = time_us_64();
 #endif
       const uint64_t d2 = time_us_64();
@@ -266,7 +298,7 @@ void run(App &app, const Config &cfg) {
       // Only now wait for the previous strip: it went out while this one
       // was drawn
       g_panel.drain();
-      if (y == 0) g_panel.beginFrame();
+      if (y == top) g_panel.beginFrame(top, bottom);
       const uint64_t d3 = time_us_64();
       __dmb();  // the pixels in memory before the DMA reads them
       g_panel.submit(idx, rows);

@@ -88,8 +88,10 @@ bool St7789Panel::init(const PanelConfig &cfg, int stripH) {
   command(0x11);  // SLPOUT
   sleep_ms(120);
   uint8_t madctl = MADCTL_BGR;
-  if (cfg.landscape) madctl |= MADCTL_MV;
-  if (cfg.flip) madctl |= MADCTL_MY | MADCTL_MX;
+  // (upright, the panel's columns run from the right without MX, against the
+  // touch's x)
+  madctl |= cfg.landscape ? MADCTL_MV : MADCTL_MX;
+  if (cfg.flip) madctl ^= MADCTL_MY | MADCTL_MX;
   command(0x36, &madctl, 1);
   for (const uint8_t *p = INIT_SEQUENCE; *p != 0xFF; p += 2 + p[1]) {
     command(p[0], p + 2, p[1]);
@@ -118,11 +120,12 @@ void St7789Panel::command(uint8_t cmd, const uint8_t *data, int n) {
   if (n > 0) spi_write_blocking(cfg_.spi, data, (size_t)n);
 }
 
-void St7789Panel::beginFrame() {
+void St7789Panel::beginFrame(int top, int bottom) {
+  const int last = (bottom < 0 ? h_ : bottom) - 1;
   const uint8_t caset[] = {0, 0, (uint8_t)((w_ - 1) >> 8),
                            (uint8_t)((w_ - 1) & 0xFF)};
-  const uint8_t raset[] = {0, 0, (uint8_t)((h_ - 1) >> 8),
-                           (uint8_t)((h_ - 1) & 0xFF)};
+  const uint8_t raset[] = {(uint8_t)(top >> 8), (uint8_t)(top & 0xFF),
+                           (uint8_t)(last >> 8), (uint8_t)(last & 0xFF)};
   command(0x2A, caset, 4);
   command(0x2B, raset, 4);
   command(0x2C);  // RAMWR; DC stays high for the pixels

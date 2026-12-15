@@ -157,7 +157,7 @@ Sources
    "``example/m5corep4x/grassland3d/``", "ESP-IDF project for the M5Stack CoreP4X version of grassland3d (below)"
    "``example/m5cores3/grassland3d/``", "ESP-IDF project for the M5Stack CoreS3 version of grassland3d (below)"
    "``example/m5common/``", "Common components for the M5Stack versions (ShapoGFX, the common code of demorig / grassland3d, and front ends using M5Unified)"
-   "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
+   "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig / shader3d for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
    "``example/rp2common/``", "Common parts of the RP2350 versions (board definitions, clock setup, panel and touch drivers, dual-core frame loop)"
    "``docs/example/``", "``viewer.js`` (common viewer), ``style.css``, and each demo's ``index.html`` and ``.wasm``"
 
@@ -300,9 +300,9 @@ Measured (2026-12-14): 20 to 32 fps, and 20 to 26 fps in cuts where grass or tre
 RP2350 version (Waveshare RP2350-Touch-LCD-2)
 ================================================================================
 
-demo2d, demo3d and demorig also run on the `Waveshare RP2350-Touch-LCD-2 <https://www.waveshare.com/wiki/RP2350-Touch-LCD-2>`__
-(the -C with a camera as well). They are Pico SDK projects that use the 2-inch 240x320 panel (ST7789T3, SPI)
-turned sideways at 320x240; demo3d and demorig are controlled with the touch panel (CST816D).
+demo2d, demo3d, demorig and shader3d also run on the `Waveshare RP2350-Touch-LCD-2 <https://www.waveshare.com/wiki/RP2350-Touch-LCD-2>`__
+(the -C with a camera as well). They are Pico SDK projects that use the 2-inch 240x320 panel (ST7789T3, SPI),
+turned sideways at 320x240 except for shader3d (upright); all but demo2d are controlled with the touch panel (CST816D).
 
 .. csv-table::
    :header: "Demo", "Project", "Controls"
@@ -310,11 +310,12 @@ turned sideways at 320x240; demo3d and demorig are controlled with the touch pan
    "demo2d", "``example/rp2350-touch-lcd-2/demo2d/``", "None (320x240 layout, FPS at the bottom left)"
    "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "Drag to rotate the camera, (+) / (-) for distance"
    "demorig", "``example/rp2350-touch-lcd-2/demorig/``", "Buttons and swipes (same as the M5Stack version)"
+   "shader3d", "``example/rp2350-touch-lcd-2/shader3d/``", "Buttons and drags (same as the browser version), 240x320 upright"
 
 .. code-block:: sh
 
    cd example/rp2350-touch-lcd-2
-   ./build.sh               # build all 3 (<demo>/build/<demo>.uf2)
+   ./build.sh               # build all 4 (<demo>/build/<demo>.uf2)
    ./flash.sh demorig       # flash with picotool (copying the .uf2 to the RP2350 drive also works)
 
 The Pico SDK is taken from ``PICO_SDK_PATH`` (default ``~/pico/pico-sdk``). The CPU runs in ARM (Cortex-M33) mode,
@@ -325,6 +326,9 @@ After a reboot caused by a HardFault or hang, its details (PC, position of each 
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
 demo3d uses a render context per core (``Config::renderContexts = 2``) and places all 3D drawing code in RAM
 (executing from flash through the XIP cache takes 12.3 ms to build the scene for 31 fps; from RAM it takes 5.4 ms for 41 fps).
+shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
+since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
+Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).
 The USB serial shows the clock setup at boot, then the frame rate and the time of each stage every 2 seconds.
 For options (disabling the interpolator path, single-core drawing, rotating the screen 180 degrees, the atlas model for demorig, etc.) see
 ``example/rp2350-touch-lcd-2/README.md``.

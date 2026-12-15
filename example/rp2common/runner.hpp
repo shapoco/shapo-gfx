@@ -6,7 +6,8 @@
 // boards/waveshare_rp2350_touch_lcd_2.h).
 //
 // A frame is drawn in strips of rows. Each strip is split between the two
-// cores (core0 the upper half, core1 the lower one, at the same time), and
+// cores (core0 the upper half, core1 the lower one, at the same time, or in
+// turns of a few rows, see Config::turnRows), and
 // while the next strip is drawn into the other buffer the previous one goes
 // out to the panel by DMA. The last strip of a frame is left in flight while
 // the next frame is updated. The same as the M5Stack builds of demorig
@@ -35,6 +36,11 @@ class App {
   // Advance to time t (seconds) on core0, once per frame before its strips
   virtual void update(float t) = 0;
 
+  // After update(): the screen rows [top, bottom) to draw and send in this
+  // frame (all of them when left as they are), for demos whose other rows
+  // have not changed. An empty range skips the frame's drawing.
+  virtual void frameRows(int &top, int &bottom) { (void)top, (void)bottom; }
+
   // Draw the screen rows [y, y + rows) into pixels (RGB565_SWAPPED, a row
   // is the screen width). Called on core `core` (0 or 1); both cores draw
   // their own rows of a strip at the same time.
@@ -49,6 +55,11 @@ struct Config {
   const char *name;  // for the log
   int stripH;        // screen rows per strip
   bool touch;        // poll the touch controller
+  bool portrait = false;  // 240x320 upright instead of 320x240
+  // 0: core0 draws the upper half of each strip and core1 the lower one.
+  // n: the cores take n rows of the strip at a time until none are left,
+  // for scenes whose work is uneven down the screen.
+  int turnRows = 0;
 };
 
 // Bring the board up (clocks, panel, touch), start core1 and run the frame

@@ -1,6 +1,6 @@
 # ShapoGFX demos on the Waveshare RP2350-Touch-LCD-2
 
-Pico SDK projects that run demo2d, demo3d and demorig (the scenes of
+Pico SDK projects that run demo2d, demo3d, demorig and shader3d (the scenes of
 `example/common/`, also built for the browser by `example/wasm/`) on the
 [Waveshare RP2350-Touch-LCD-2](https://www.waveshare.com/wiki/RP2350-Touch-LCD-2)
 (or -C, the same board with a camera): RP2350A, 2-inch 240x320 ST7789T3 panel
@@ -11,13 +11,14 @@ on SPI, CST816D touch on I2C, 16 MB flash.
 | `demo2d/` | 320x240, the compact layout of the scene, frame rate at the bottom left | none |
 | `demo3d/` | 320x240, two render contexts (one per core), the 3D renderer's code in RAM | drag to turn the camera, (+) / (-) to move it closer / farther |
 | `demorig/` | 320x240, the atlas model (`rgb_chan.hpp`) | zoom and (AA) buttons, swipe to scroll, the touched part of the character lights up |
+| `shader3d/` | 240x320 upright, the renderer and the shaders in RAM, the cores take 4 rows at a time, only the model's rows sent each frame | model and shader buttons, drag the model to turn it, the arrow to move the light |
 
-The screen is used in landscape. `-DRP2COMMON_LCD_FLIP=ON` turns it by 180
-degrees.
+The screen is used in landscape, except by shader3d. `-DRP2COMMON_LCD_FLIP=ON`
+turns it by 180 degrees.
 
 ```sh
 cd example/rp2350-touch-lcd-2
-./build.sh                  # all three: <demo>/build/<demo>.uf2
+./build.sh                  # all four: <demo>/build/<demo>.uf2
 ./build.sh demorig -- -DDEMORIG_ATLAS=OFF  # one, with cmake options
 ./flash.sh demorig          # picotool load -f -x (or copy the .uf2 to the RPI-RP2 drive)
 ```
@@ -45,8 +46,9 @@ each core, waiting for core1 and waiting for the panel.
   prints what happened and where each core was (`*** previous run: ...`);
   look the PC up with `arm-none-eabi-addr2line -Cfpe <demo>/build/<demo>.elf 0x...`
 - `panel_st7789.cpp`: the panel (Waveshare's initialization sequence, MADCTL
-  0x28 for landscape), written by DMA in strips; one window per frame, so a
-  strip costs no commands
+  0x28 for landscape, 0x48 upright), written by DMA in strips; one window per
+  frame (all the rows, or those the demo asks for), so a strip costs no
+  commands
 - `touch_cst816.cpp`: the touch controller, polled once per frame while the
   last strip is still going out (it shares its reset pin with the panel, so it
   is reset once, by the panel)
@@ -55,7 +57,14 @@ each core, waiting for core1 and waiting for the panel.
   of a strip on core0 and the lower half on core1 at the same time, into one of
   two strip buffers; while the next strip is drawn, the previous one goes out
   by DMA, and the last one of a frame stays in flight while the next frame is
-  updated. core1 runs on an 8 KB stack of its own.
+  updated. core1 runs on an 8 KB stack of its own. A demo may instead have
+  the cores take a few rows of the strip at a time (`Config::turnRows`), be
+  upright (`Config::portrait`) and draw only some rows of a frame
+  (`App::frameRows`).
+- `CMakeLists.txt`: `rp2common_code_in_ram(<demo> <pattern>...)` runs the code
+  of the object files named from RAM, by a linker rule that leaves them out of
+  flash (from Pico SDK 2.3 by overriding `default_text_excludes.incl`, before
+  by a copy of `memmap_default.ld`)
 
 Options (`./build.sh <demo> -- -D...`):
 
@@ -66,8 +75,9 @@ Options (`./build.sh <demo> -- -D...`):
 | `RP2COMMON_LCD_FLIP` | OFF | turn the screen by 180 degrees |
 | `RP2COMMON_STDIO_UART` | OFF | log to UART0 (GP0 / GP1) instead of USB |
 | `DEMO3D_HOT` (demo3d) | ON | the span rasterizer in RAM (`SHAPOGFX3D_HOT_ATTR`) |
-| `DEMO3D_GFX3D_IN_RAM` (demo3d) | ON | all the code of `src/gfx3d/` and of the scene in RAM (a linker script derived from the SDK's, which leaves those files out of flash): building the scene from flash through the 16 KB XIP cache took 12.3 ms instead of 5.4, 31 fps instead of 41; costs about 62 KB of RAM |
+| `DEMO3D_GFX3D_IN_RAM` (demo3d) | ON | all the code of `src/gfx3d/` and of the scene in RAM (`rp2common_code_in_ram`): building the scene from flash through the 16 KB XIP cache took 12.3 ms instead of 5.4, 31 fps instead of 41; costs about 62 KB of RAM |
 | `DEMO3D_PROFILE` (demo3d) | OFF | every 2 seconds: the time of each part of the scene's build, the sort, the backdrop / 3D / overlay of each core, the XIP cache hit rates and the scene's size |
+| `SHADER3D_CODE_IN_RAM` (shader3d) | ON | the code of `src/gfx3d/` and of the shaders in RAM |
 | `DEMORIG_ATLAS` (demorig) | ON | the atlas model (`rgb_chan.hpp`): a power-of-two stride, so the turned parts take the interpolator path, though more bytes are read from flash per frame; OFF for one texture per image (`rgb_chan_sep.hpp`, as on the M5Stack). The atlas was a little faster: 28.6 against 28.0 fps at zoom 1 |
 
 The clocks are set by cache variables of the same names as the macros of
