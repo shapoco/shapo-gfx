@@ -31,6 +31,7 @@ Vertex / VertexBuffer
      uint16_t vertexCount;
      const Vertex *vertices;                // if nullptr, packed is used
      const PackedVertex *packed = nullptr;  // 16-byte vertices
+     const FixedVertex *fixed = nullptr;    // 28-byte fixed-point vertices, if both above are nullptr
      vec3f scale = {1, 1, 1};               // coordinate scale of packed
      vec3f bias = {0, 0, 0};                // coordinate offset of packed
    };
@@ -42,9 +43,9 @@ Decoding happens only once per vertex (absorbed by the vertex cache), so the ben
 ``bin/gltf2cpp --vertex-format packed`` outputs this format
 (:doc:`../tools/gltf2cpp`).
 
-Whichever format a ``VertexBuffer`` points to, it carries ``packed`` and the scale and offset,
-so it is 36 bytes on a 32-bit target (8 bytes for just a pointer and a count).
-Buffers using ``Vertex`` pay these extra 28 bytes,
+Whichever format a ``VertexBuffer`` points to, it carries ``packed``, ``fixed`` and the scale and offset,
+so it is 40 bytes on a 32-bit target (8 bytes for just a pointer and a count).
+Buffers using ``Vertex`` pay these extra 32 bytes,
 and packed vertices save 20 bytes per vertex.
 With 2 or more vertices per primitive packing is smaller,
 but the gain is small for models with many primitives of only a few vertices.
@@ -152,7 +153,7 @@ Stats
      int spanCapacity;      // span pool capacity (per context)
      int spanPeak;          // max spans used at once on one line, from the context that used the most (reset by beginRender())
      int spanDropped;       // number discarded due to pool overflow, summed over all contexts (reset by beginRender())
-     int badIndices;        // number of triangles discarded for out-of-range indices (reset by beginScene())
+     int badIndices;        // out-of-range index references; their primitives are discarded (reset by beginScene())
      int nodesDropped;      // number of nodes skipped because the stack was full (reset by beginScene())
      int shadersDropped;    // number of primitives drawn the standard way because no span shader slot was free (reset by beginScene())
    };
@@ -178,7 +179,7 @@ Building a Scene
    "``void beginScene()``", "Resets the triangle buffer, layers, stack and current matrix, and starts building"
    "``void endScene()``", "Finishes building"
    "``void beginLayer(uint32_t flags = 0)``", "Opens a new layer. Subsequent primitives are drawn in front of everything before. Ignored if there is no room"
-   "``void endLayer()``", "Closes the current layer. Subsequent primitives go into a new layer with default flags"
+   "``void endLayer()``", "Closes the current layer. Subsequent primitives go into a new layer with default flags (once ``SHAPOGFX3D_LAYER_MAX`` layers exist, they stay in the last one)"
    "``void loadIdentity()``", "Sets the current matrix to identity"
    "``void translate(const vec3f &)`` / ``translate(x, y, z)``", "Multiplies a translation on the right"
    "``void rotate(float angle, const vec3f &axis)`` / ``rotate(angle, x, y, z)``", "Rotation (radians; the axis need not be normalized)"

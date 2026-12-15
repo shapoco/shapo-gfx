@@ -32,7 +32,7 @@
 // every pixel; 4 saves a few instructions per pixel and keeps the color of a
 // group of 4 pixels constant, which is invisible unless the color changes by
 // a whole shade within 4 pixels. The default is 4 on the RP2040 / RP2350
-// (see arch/arch.hpp) and 1 elsewhere.
+// and 1 elsewhere.
 #include "../common/arch_detect.hpp"
 #ifndef SHAPOGFX3D_GOURAUD_STEP
 #if defined(SHAPOGFX_ARCH_RP2)
@@ -131,7 +131,8 @@
 #endif
 
 // Depth resolution of the records: 32 bits (8.24 fixed point, the default) or
-// 16 bits (1.15, 6 bytes instead of 12 per record with depth). With 16 bits
+// 16 bits (a 2.14 value evaluated in 1.15, 8 bytes instead of 12 per record
+// with depth). With 16 bits
 // the depth gradient is quantized to 2^-15 NDC per pixel, which can shift a
 // depth by up to 0.06 NDC across a span of 2000 pixels: surfaces that cross
 // far from the camera may then swap where they meet.
@@ -3170,7 +3171,7 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
 
 void Graphics3D::putCube(const vec3f &center, const vec3f &size, int divs) {
   if (!recBase_ || !curMat_) return;
-  if (divs < 1) divs = 1;
+  divs = std::min(std::max(divs, 1), 64);
   // One vertex-stage setup (light in model space, fixed-point material
   // colors) for all 6 x divs x divs quads: they share material and matrix
   PrimSetup ps;
@@ -4743,7 +4744,9 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   if (dy + rh > dst.height) rh = dst.height - dy;
   if (rw <= 0 || rh <= 0) return;
 
-  const int rx0 = rx, rx1 = rx + rw;
+  // ... and to the screen
+  const int rx0 = std::max(rx, 0);
+  const int rx1 = std::min(rx + rw, (int)screenW_);
   const int y0 = std::max(ry, 0);
   const int y1 = std::min(ry + rh, (int)screenH_);
   if (y0 >= y1 || rx0 >= rx1) return;
@@ -4827,7 +4830,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     // Draw the opaque spans (ascending x) and the background in the gaps,
     // then composite the translucent spans on top
     uint8_t *line = dst.linePtr(dy + (yi - ry));
-    const int xBase = dx - rx0;  // screen x -> dst x
+    const int xBase = dx - rx;  // screen x -> dst x
     int cursor = rx0;
     for (const Span *e = rc.opaque; e; e = e->next) {
       if (clearEnabled_ && e->x0 > cursor) {

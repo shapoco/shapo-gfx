@@ -156,7 +156,7 @@ class Graphics2D {
   // translate(), scale(), rotate() and applyTransform() multiply on the
   // right, like a canvas context: the one given last applies first. Only
   // affine transforms. Coordinates are continuous like those of affine2f;
-  // see "Coordinates" in SPEC.md for how the integer ones map. Does nothing
+  // see "Coordinates" in spec/04_graphics2d.md for how the integer ones map. Does nothing
   // with SHAPOGFX2D_TRANSFORM=0.
   void setTransform(const affine2f &m);
   void resetTransform();
@@ -497,7 +497,8 @@ class Graphics2D {
   void setFont(Font font);
   Font font() const { return state_.text.font; }
   // The scratch memory the largest glyph of an LVGL font takes when expanded
-  // (0 for a GFXfont); size the arena with arenaBytes(this) at least
+  // (0 for a GFXfont); size the arena with
+  // arenaBytes(glyphScratchBytes(font)) at least
   static size_t glyphScratchBytes(Font font);
   void setTextColor(Color fg, Color bg = Colors::TRANSPARENT) {
     state_.text.color = fg;

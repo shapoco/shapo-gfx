@@ -156,7 +156,7 @@ struct Armature {
   Color colorKey;
   RectF bounds;          // of the bind pose, for reference
   uint32_t signature;    // of the bone and slot names (see Animation)
-  // The features the data uses (bits to be defined; 0 today). init() refuses
+  // The features the data uses (FEATURE_* bits). init() refuses
   // an armature with a bit outside SUPPORTED_FEATURES.
   uint16_t features;
 };
@@ -259,7 +259,7 @@ struct Animation {
   const DrawOrderKey *drawOrderKeys;  // by frame
   const Curve *curves;
   uint32_t signature;  // Armature::signature of the armature it animates
-  // The features the data uses (as Armature::features; 0 today). pose()
+  // The features the data uses (as Armature::features). pose()
   // refuses an animation with a bit outside SUPPORTED_FEATURES.
   uint16_t features;
 };
@@ -337,21 +337,22 @@ class Instance {
   // Memory init() needs for the armature (bone transforms, slot states, draw
   // order), alignment slack included
   static size_t bytes(const Armature &a);
-  // False (and not initialized) if `size` is too small. Starts in the bind
-  // pose.
+  // False (and not initialized) if `size` is too small or the armature uses
+  // a feature outside SUPPORTED_FEATURES. Starts in the bind pose.
   bool init(const Armature &a, void *memory, size_t size);
   void deinit();
   bool isInitialized() const { return arm_ != nullptr; }
   const Armature *armature() const { return arm_; }
 
   // Pose at `frame` (fractions interpolate; clamped to [0, duration]). False
-  // (and nothing changes) if the animation belongs to another armature.
+  // (and nothing changes) if the animation belongs to another armature or
+  // uses a feature outside SUPPORTED_FEATURES.
   bool pose(const Animation &anim, float frame, BoneVisitor *visitor = nullptr);
   void poseBind(BoneVisitor *visitor = nullptr);  // without animation
 
   // Draw with the transform of `g` as the placement of the armature (its
   // clip, blend mode and opacity apply too). Restores the transform,
-  // opacity, blend mode and color key of `g` afterwards. Needs
+  // opacity, blend mode, color key and clip rectangle of `g` afterwards. Needs
   // SHAPOGFX2D_TRANSFORM (draws nothing without). `painter` paints the slots
   // with custom paint on (nullptr: they are not drawn).
   void draw(Graphics2D &g, SlotPainter *painter = nullptr) const {

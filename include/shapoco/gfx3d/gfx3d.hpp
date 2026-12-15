@@ -157,7 +157,8 @@ struct Stats {
   size_t arenaUsed;  // bytes actually used in the last frame (fixed part +
                      // triangles + span peak)
   size_t triBytes;   // bytes of the triangle buffer holding the current scene
-                     // (records plus 4 bytes of sort order and link each)
+                     // (records plus their entries: record offset, a
+                     // scanline link per render context and the row range)
   size_t triBytesTotal;  // bytes available for the triangle buffer. Records
                          // vary in size, so this is a byte budget rather than
                          // a triangle count.
@@ -172,8 +173,8 @@ struct Stats {
                     // busiest render context (reset by beginRender())
   int spanDropped;  // spans dropped because a pool overflowed, all contexts
                     // together (reset by beginRender())
-  int badIndices;  // triangles dropped because an index was out of range (reset
-                   // by beginScene())
+  int badIndices;  // out-of-range index references; the primitives using them
+                   // are dropped (reset by beginScene())
   int nodesDropped;  // nodes skipped because the state stack was full (reset by
                      // beginScene())
   int shadersDropped;  // primitives whose span shader was ignored because the
@@ -402,7 +403,8 @@ class Graphics3D {
   // ----------------------------------------------------------- All shapes are
   // centered at `center`, have their axis along +Y, outward normals and
   // counter-clockwise front faces. Segment counts are clamped to [3, 64]
-  // (subdivision counts to [1, 64]). Vertex colors are white.
+  // (segmentsV of putSphereUV to [2, 64]) and subdivision counts to [1, 64].
+  // Vertex colors are white.
   //
   // Box; divs: subdivisions per edge of each face
   void putCube(const vec3f &center, const vec3f &size, int divs = 1);
@@ -511,8 +513,8 @@ class Graphics3D {
 
   // Triangle buffer. Primitive records vary in size (see gfx3d.cpp), so they
   // are packed downwards from the end of the region while the entry array
-  // (record offset + scanline link, 4 bytes each) grows upwards from its
-  // start; the scene is complete as long as the two have not met.
+  // (record offset, a scanline link per render context and the row range: 8
+  // bytes each with one context) grows upwards from its start; the scene is complete as long as the two have not met.
   uint8_t *recBase_ = nullptr;   // start of the region (entry array)
   uint8_t *recTop_ = nullptr;    // lowest record stored so far
   uint8_t *recEnd_ = nullptr;    // end of the region

@@ -1,0 +1,225 @@
+# Scene construction
+
+## Sequence
+
+1. `beginScene()` resets the triangle buffer, the layers, the matrix stack and the
+   current matrix.
+2. Set up the camera and lights with the matrix functions, then add primitives.
+3. `endScene()`.
+
+## Layers
+
+A scene is a sequence of layers, and **every layer is drawn in front of the layers
+opened before it**; the application guarantees this by adding its geometry back to
+front. Inside a layer the usual depth resolution applies. A scene that never calls
+`beginLayer()` is a single layer and behaves exactly as one that predates them.
+
+- `beginLayer(flags)` closes the current layer and opens a new one. The layer is
+  created when its first primitive arrives, so an empty one costs nothing. When
+  `SHAPOGFX3D_LAYER_MAX` layers are already in use the call is ignored and counted
+  in `Stats::layersDropped`; the primitives stay in the current layer.
+- `endLayer()` closes the current layer. What follows goes into a new layer with
+  the default flags, still in front of everything before it (once
+  `SHAPOGFX3D_LAYER_MAX` layers exist, it stays in the last layer, with that layer's
+  flags).
+- `LayerFlags::NO_DEPTH`: the layer carries no depth at all. Its primitives are
+  drawn in the order they were added (the later one wins), its records hold no
+  depth plane (12 bytes less each, 8 with `SHAPOGFX3D_DEPTH_BITS=16`) and it is not sorted. Use it for geometry that
+  is already ordered back to front; `setDepthBias()` has no effect in it.
+
+Layer order is resolved where spans meet (see [`render()`](12_rendering_pipeline.md#render)), so it also settles cases
+the depth comparison cannot, such as a polygon that spans a large depth range
+crossing another one.
+
+## Primitive processing
+
+`putPrimitive()` decomposes the primitive into triangles and performs per-vertex
+lighting (Gouraud shading), transformation and projection immediately. The results
+are stored in the triangle buffer and rasterized later by `render()`, which may be
+called several times for different regions and targets.
+
+Vertices shared by several triangles of one primitive are transformed once thanks to
+a direct-mapped vertex cache (64 entries) invalidated at the start of each primitive.
+
+Triangles are discarded at this stage when they cross or lie in front of the near
+plane (no clipping), when back-face culling applies, when they cover no scanline, when
+the triangle buffer has no room left for their record (`Stats::triDropped`), or when
+one of their indices is outside the vertex buffer (`Stats::badIndices`). The index check makes it safe to draw
+data of unverified origin.
+
+## Shapes
+
+The shape functions generate geometry on the fly and feed it to `putPrimitive()`:
+parametric surfaces (plane, sphere, cylinder, cone, torus) are emitted as
+`TRIANGLE_STRIP`s one band at a time in chunks of 16 segments from a stack buffer of
+34 vertices; disks and caps are `TRIANGLE_FAN`s; the icosphere emits one strip per row
+of each subdivided icosahedron face. Sines and cosines are tabulated once per call, so
+regenerating a shape every frame costs little more than drawing a stored mesh (the
+vertices shared between chunks are shaded twice). Segment counts are clamped to
+3..64 (`segmentsV` of `putSphereUV()` to 2..64), subdivisions to 1..64 and the icosphere level to 0..4. `putCube()` emits one
+`TRIANGLES` primitive per quad.
+
+Conventions: shapes are centered at `center` with their axis along +Y, normals point
+outward and front faces are counter-clockwise, so single-sided materials show the
+outside. UVs: sphere u = longitude around +Y starting at +X towards +Z, v = 0 at the
+north pole; the icosphere uses the same equirectangular mapping with the seam and the
+poles handled per face; cylinder/cone side u = around the axis, v = 0 at the top; plane
+u along +X, v along +Z; disk u/v = bounding square; torus u = around the ring, v =
+around the tube. All shape vertices are white (`VERTEX_WHITE`).
+
+## Points and lines
+
+`POINTS`, `LINES`, `LINE_STRIP` and `LINE_LOOP` are processed without lighting,
+texturing or culling: the vertex color is `diffuse` (times `Vertex::color` with
+`VERTEX_COLOR`, pre-multiplied by the opacity for `ADD`). Lines are clipped against the
+near plane in view space (a segment with one end behind the plane is shortened; the
+color is interpolated at the cut); points behind it are dropped. Both are stored in the
+triangle buffer (one record each, counted in `Stats::triCount`; never textured, so
+they use one of the smaller layouts) and turned into spans by `render()`:
+
+- A line covers, on each pixel row it crosses, either the single pixel at the row center
+  (steep lines) or the run of columns whose centers map into that row (shallow lines), so
+  the coverage is that of a Bresenham line with both end points drawn. Depth and color are
+  interpolated along the run.
+- A point is an axis-aligned square of `pointSize()` pixels centered on the projected
+  position.
+
+Their spans go through the same opaque / translucent lists as triangle spans, so lines are
+hidden by nearer surfaces (hidden-line removal) and blended with `ALPHA` / `ADD` like any
+other primitive. Line width is fixed at one pixel.
+
+## Depth bias
+
+`setDepthBias(bias)` adds `bias` to the NDC depth (range -1..1) of every primitive emitted
+afterwards; negative values bring them nearer. A layer with `LayerFlags::NO_DEPTH`
+stores no depth, so the bias does nothing there. Its purpose is drawing wireframes or
+markers on top of coplanar polygons without z-fighting (e.g. `-0.002`). It applies to
+triangles as well.
+
+## Vertex colors
+
+With `MaterialFlags::VERTEX_COLOR` the lit color (ambient + diffuse terms, or the plain
+diffuse color without lights) is multiplied by `Vertex::color` (RGB, 0..255). The alpha
+of the vertex color is ignored; translucency is per material.
+
+## Static scenes
+
+`Mesh`, `Node` and `Scene` describe a model as plain aggregates so that a whole model
+(vertices, indices, textures, materials, nodes) can be `static const` data in flash,
+typically generated by `bin/gltf2cpp`. `putMesh()` draws every primitive with its own
+material. `putNode()` pushes the state, multiplies the current matrix by the node's
+transform, draws its mesh, recurses into the children and pops; `putScene()` does this
+for every root. The optional `NodeVisitor` is called before each node with a copy of
+its local transform: it may modify the transform (animation) or return `false` to skip
+the node and its subtree. When the state stack (16 levels) is full the subtree is
+skipped and counted in `Stats::nodesDropped`, so deep or malformed trees cannot corrupt
+the matrix stack.
+
+Memory safety of scene data rests on three points: all references are to static
+storage (nothing is owned or freed), every array is paired with its count and the
+traversal never reads past it, and the index check in `putPrimitive()` bounds every
+vertex access.
+
+**Room for later features** (skinning, keyframe animation, morph targets, more
+material parameters): as in `rig`, generated headers initialize the model structures
+by position, so from `MODEL_FORMAT_VERSION` 1 on members are only appended, a header
+generated before a member leaves it zero, and zero means "not used" for every
+appended member; a generated header `static_assert`s on the version it needs. The
+renderer reads none of the reserved members. (Version 2 appended `Material::shader`,
+which it does read.) Where padding was, it holds them for
+free: `Material::alphaCutoff` / `wrap` / `shininess` (alpha test threshold, texture
+wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type` and
+`indexCount` moved next to it, so a `Primitive` is 16 bytes), `Mesh::flags`,
+`Node::flags` and `Scene::nodeCount`. Appended: `Node::trs`, the translation /
+rotation / scale the transform was composed from (what an animation changes one
+component of; gltf2cpp emits it for nodes given as TRS, nullptr for a matrix), and
+`Scene::nodes`, every node in the order of the source file, which is what glTF
+animation channels and skins refer to. Skins, morph targets and animations
+themselves would be appended arrays and a run-time state object of their own.
+`VertexBuffer` and `FixedVertex` keep their layout: their padding lies after
+`vertexCount` / before `color`, where a member would break the hand-written
+`{count, vertices}` idiom, and neither has a plausible per-buffer or per-vertex use.
+
+## Lighting
+
+```
+color = ambient * environmentLight                 (if the environment light is enabled)
+      + diffuse * parallelLight * max(0, n . -L)   (if the parallel light is enabled)
+```
+
+Without lights the vertex color is `diffuse`. For `BlendMode::ADD` the color is
+pre-multiplied by the opacity. Vertex colors are interpolated linearly across each
+span and modulate the texel when a texture is present.
+
+Without `SHAPOGFX3D_GOURAUD` the lit color of the first vertex of each triangle
+(the first end point of each line) is used for all of it, so the interpolation above does not happen.
+
+Vertex normals must be unit length. When the upper 3x3 of the current matrix is a
+rotation times a uniform scale (the usual case), the light direction is transformed
+into model space once per primitive and `n . -L` is a single dot product per vertex;
+otherwise (non-uniform scale, shear, or environment mapping) the normal is transformed
+to view space and normalized per vertex.
+
+## Environment mapping
+
+A material with `TEXTURE | ENV_MAP` is a mirror of its surroundings: the texture holds
+the environment in every direction of the world, and the texture coordinates come from
+the reflection of the view vector at the vertex (`Vertex::uv` is ignored). `I` is the
+unit vector from the eye to the view-space vertex position, `n` the unit view-space
+normal, `R = I - 2 (n . I) n`, then turned into the world's axes. The reflection
+depends on the vertex position, so a flat face whose vertices share a normal still
+gets a gradient across it under perspective.
+
+**The map.** With `R` in the world (+Y up),
+
+```
+(u, v) = 0.5 + (R.x, R.z) / (2 sqrt(R.x^2 + R.z^2 + (1 - R.y)^2))
+```
+
+which is a sphere map with its axis pointing down: straight down is the center of the
+texture, the horizon the circle of radius 0.354 around it (+X right, +Z down), straight
+up the rim of the inscribed disc; the corners should hold the color of the zenith.
+One square texture holds all directions without a seam, with the detail in the middle
+where the ground is and the one singular direction in the sky. Every texel of the disc
+covers the same solid angle, `16 / N^2` steradians of an `N x N` map. `envMapUV()`
+and `envMapDir()` (`math3d.hpp`) convert between directions and coordinates; a map is
+filled by evaluating the environment at `envMapDir((i + 0.5) / N, (j + 0.5) / N)`. The
+environment is infinitely far away: the map does not depend on where the surface is.
+
+**The world's axes.** The current matrix is the camera times the object's pose, so the
+renderer has to be told which part is the camera: `setEnvironmentMapAxes()` takes the
+axes of the current matrix for the world's, and is called where a light in world
+space would be set. `lookAt()` calls it by itself while the stack is empty. The axes
+stay set until the next call, over `beginScene()` too; until the first call they are
+those of the view, so the reflections turn with the camera.
+
+**Accuracy.** The coordinates are interpolated linearly across each triangle (with the
+perspective correction of any texture), while the true course of the reflections in the
+map is curved; a large flat mirror close to the camera needs subdividing. At the
+zenith, the rim, the interpolation would cut straight through the disc, horizon and
+ground included. An edge whose middle would come out too low that way (by 0.05 of the
+range of `(1 + R.y) / 2`) is recognized when the triangle is added, and the triangle
+keeps the height of each vertex's reflection but takes the azimuth of the lowest for
+all three: the sky's gradient stays right and continuous with the neighboring triangles,
+clouds right at the zenith are smeared within that triangle. This costs some ten
+multiplications per environment-mapped triangle and no memory.
+
+## Textures
+
+Any enabled format. Texels are fetched through a format-specific sampler and
+converted to 5/6/5 before modulation: GRAY1 becomes white or black, RGB444 and
+ARGB4444 are expanded, RGB565_SWAPPED is byte-swapped, RGB565 is taken as it is. An
+ARGB4444 texture supplies a
+per-texel alpha `a4` (0..15); the triangle becomes translucent, and a material with
+`BlendMode::NONE` is rasterized as `ALPHA` with `opacity = a4 / 15`, while `ALPHA`
+and `ADD` multiply their opacity by `a4 / 15`. Texel alpha 0 skips the pixel.
+
+An opaque flat span (`BlendMode::NONE`, equal vertex colors) whose color is white
+and whose texture has the target's own format (RGB565_SWAPPED into an RGB565_SWAPPED
+buffer, RGB565 into RGB565) is the texels themselves: the rasterizer copies them
+(`SoftTex::fetchRawNext()`) without the unpacking and the color multiply of the
+general loop, which costs about twice the time per pixel on an ESP32-P4 (so a ground
+that needs a few shades is better drawn from pre-shaded copies of its texture, all
+with white vertices, than with a tinted material). It is not taken at
+perspective correction level 2, whose texture coordinates are evaluated per
+sub-span.

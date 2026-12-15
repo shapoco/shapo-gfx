@@ -152,6 +152,26 @@ static void testBandsAndClear() {
   CHECK_EQ(pixelAt(part, 12, 13), g2::Colors::MAGENTA);
   CHECK_EQ(pixelAt(part, 42, 14), g2::Colors::MAGENTA);
 
+  // A region reaching past the screen on both sides: only the screen's
+  // columns are drawn (and cleared), at their place in the target
+  g2::OwnedSurface wide =
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W + 40, H);
+  g2::Graphics2D gw(wide);
+  gw.clear(g2::Colors::MAGENTA);
+  r.beginRender();
+  r.render(-10, 0, W + 20, H, wide, 5, 0);
+  r.endRender();
+  for (int y = 0; y < H; y++) {
+    for (int x = 0; x < W + 40; x++) {
+      const int sx = x - 15;  // screen column of target column x
+      if (sx >= 0 && sx < W) {
+        CHECK_EQ(pixelAt(wide, x, y), pixelAt(whole, sx, y));
+      } else {
+        CHECK_EQ(pixelAt(wide, x, y), g2::Colors::MAGENTA);
+      }
+    }
+  }
+
   // Transparent clear keeps the background where nothing is drawn
   g2::OwnedSurface bg =
       g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
@@ -876,7 +896,7 @@ static void testFarVertex() {
   }
   CHECK(inside > W * H / 8);
 #if SHAPOGFX3D_FIXED_POINT
-  (void)wrong;  // clamped: see SPEC.md, "Fixed-point vertex stage"
+  (void)wrong;  // clamped: see spec/12_rendering_pipeline.md, "Fixed-point vertex stage"
 #else
   CHECK_EQ(wrong, 0);
 #endif

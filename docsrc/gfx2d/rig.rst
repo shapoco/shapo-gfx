@@ -146,9 +146,9 @@ Instance
    :header: "Function", "Description"
 
    "``static size_t bytes(const Armature &)``", "Memory required by ``init()`` (24 bytes per bone, 21 bytes per slot, rounded up to a multiple of 4, plus 3 bytes of slack for alignment)"
-   "``bool init(armature, memory, size)``", "false if the memory is insufficient. On success the instance is in the bind pose"
+   "``bool init(armature, memory, size)``", "false if the memory is insufficient or the armature uses a feature outside ``SUPPORTED_FEATURES``. On success the instance is in the bind pose"
    "``void deinit()`` / ``bool isInitialized()`` / ``armature()``", "Release (the memory simply stops being used) and state queries"
-   "``bool pose(anim, frame, visitor = nullptr)``", "Set the pose at ``frame`` (fractional allowed, clamped to ``[0, duration]``). For an animation of another armature, returns false and changes nothing"
+   "``bool pose(anim, frame, visitor = nullptr)``", "Set the pose at ``frame`` (fractional allowed, clamped to ``[0, duration]``). For an animation of another armature, or one using a feature outside ``SUPPORTED_FEATURES``, returns false and changes nothing"
    "``void poseBind(visitor = nullptr)``", "Set the bind pose"
    "``void draw(g, painter = nullptr)`` / ``draw(g, first, end, painter = nullptr)``", "Draw (see below). The latter draws only the slots at draw positions ``[first, end)``. ``painter`` draws custom-paint slots"
    "``int drawIndexOf(slot)`` / ``int slotAt(drawIndex)``", "Mapping between slots and current draw positions. -1 if out of range"

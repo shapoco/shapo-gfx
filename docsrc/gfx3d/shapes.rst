@@ -9,7 +9,7 @@ Common Conventions
 
 - Shapes are centered at ``center`` with the axis along **+Y**. Use ``rotate()`` to change the orientation.
 - Normals point outward and front faces are counterclockwise. With a single-sided material, the outside is visible.
-- Segment counts are clamped to 3 to 64 (subdivision counts to 1 to 64, icosphere levels to 0 to 4).
+- Segment counts are clamped to 3 to 64 (``segmentsV`` of ``putSphereUV()`` to 2 to 64), subdivision counts to 1 to 64 and icosphere levels to 0 to 4.
 - Vertex colors are white (``VERTEX_WHITE``).
 
 Function List

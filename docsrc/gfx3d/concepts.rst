@@ -158,6 +158,7 @@ A scene that never calls ``beginLayer()`` is treated as a single layer and drawn
   When the number of layers (``SHAPOGFX3D_LAYER_MAX``, default 8) is exhausted, the call is ignored and
   counted in ``Stats::layersDropped`` (subsequent primitives go into the current layer).
 - ``endLayer()`` closes the current layer. Subsequent primitives go into a new layer with default flags
+  (once ``SHAPOGFX3D_LAYER_MAX`` layers exist, they stay in the last layer, with its flags)
   (which is still in front).
 - A layer with ``LayerFlags::NO_DEPTH`` has no depth at all.
   Submission order directly determines the front-to-back order (later ones are in front), the depth plane (12 bytes, 8 bytes with ``SHAPOGFX3D_DEPTH_BITS=16``) is omitted from the records,
@@ -222,7 +223,7 @@ so scene data written for the full feature set still compiles and renders as is.
    :header: "Macro", "Appearance when set to 0"
 
    "``SHAPOGFX3D_TEXTURE``", "``Material::texture`` and the ``TEXTURE`` / ``ENV_MAP`` flags are ignored; drawn in the material's shaded solid color"
-   "``SHAPOGFX3D_GOURAUD``", "The color of the first vertex of a primitive is used for the whole primitive. Smooth curved surfaces get one color per face"
+   "``SHAPOGFX3D_GOURAUD``", "The color of the first vertex of a triangle is used for the whole triangle. Smooth curved surfaces get one color per face"
    "``SHAPOGFX3D_BLEND``", "Everything is drawn opaque. Blend modes and the alpha of ARGB4444 textures are ignored"
    "``SHAPOGFX3D_LINES``", "Line primitives are not drawn (including ``putLine()`` and ``putWireCube()``)"
    "``SHAPOGFX3D_POINTS``", "Point primitives are not drawn"
@@ -232,16 +233,16 @@ However, since primitives are stored in record formats that hold only the attrib
 records are small even without removing features.
 For example, even in a full-featured build, the record of a primitive with uniform vertex color and no texture
 is the same size as in a build with both removed.
-Record sizes in bytes on a 32-bit target at the default perspective correction level (including the 4-byte entry):
+Record sizes in bytes on a 32-bit target at the default perspective correction level (the record alone; each primitive also takes an entry of 8 bytes with one render context):
 
 .. csv-table::
    :header: "Record", "Bytes", "Chosen when"
 
-   "Header and solid color", "48", "—"
-   "+ Depth plane", "60 (56)", "Layer without ``LayerFlags::NO_DEPTH``"
-   "+ Interpolated color", "76 (72)", "The 3 vertex colors differ (``SHAPOGFX3D_GOURAUD``)"
-   "+ Texture coordinates", "104 (100)", "Textured material (``SHAPOGFX3D_TEXTURE``)"
-   "All", "120 (116)", ""
+   "Header and solid color", "44", "—"
+   "+ Depth plane", "56 (52)", "Layer without ``LayerFlags::NO_DEPTH``"
+   "+ Interpolated color", "72 (68)", "The 3 vertex colors differ (``SHAPOGFX3D_GOURAUD``)"
+   "+ Texture coordinates", "100 (96)", "Textured material (``SHAPOGFX3D_TEXTURE``)"
+   "All", "116 (112)", ""
 
 Values in parentheses are for ``SHAPOGFX3D_DEPTH_BITS=16``. 16-bit depth shrinks the depth plane from 12 bytes to 8 bytes,
 but the boundary of surfaces intersecting far away may shift slightly.
@@ -268,14 +269,14 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
    "Triangle buffer", "All the rest"
 
 Since record sizes vary, the triangle buffer is a budget in bytes rather than a count.
-Records grow downward from the end of the region, and entries (record position and scanline link, 4 bytes each) grow
+Records grow downward from the end of the region, and entries (record position, a scanline link per render context and the row range: 8 bytes each with one context) grow
 upward from the start; the buffer is full when they meet.
 Usage and total are available in ``Stats::triBytes`` / ``Stats::triBytesTotal``.
 For example, with a 128 KB arena at 480x320, the triangle buffer is about 111 KB with default settings,
-holding about 970 full records, or about 1490 typical records of lit meshes (depth + interpolated color).
+holding about 910 full records, or about 1410 typical records of lit meshes (depth + interpolated color).
 Note that records are referenced by 16-bit offsets, so the triangle buffer has an upper limit.
 ``init()`` chooses the offset unit from the region size: 4 bytes up to 256 KB (records need no padding),
-8 bytes up to 512 KB (60 / 76-byte records grow by 4 bytes), and 16 bytes up to 1 MB
+8 bytes up to 512 KB (44 / 60 / 100 / 116-byte records grow by 4 bytes), and 16 bytes up to 1 MB
 (any arena beyond that is unused).
 
 The span pool can be set explicitly with ``Config::spanCapacity``. Overflowing spans are not drawn and leave holes in the image,

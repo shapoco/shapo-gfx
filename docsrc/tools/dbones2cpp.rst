@@ -153,7 +153,7 @@ there was no change. The ways to reduce the total are ``--scale`` (proportional 
    "``--hull`` (default 8)", "Skips scanning transparent pixels. Frame −5.5% (−9% at 640x360, −10% at 2x zoom)", "The farther the part shapes are from rectangles (limbs, hair, diagonal things). Not attached to rectangular parts, so there is no loss", "4 bytes × vertex count per attachment, and a few dozen multiply-adds per row per part"
    "``--fit-rotate``", "Drops margins to shrink the atlas (338 KB → 296 KB). With ``--hull``, draw time when zoomed changes by only about 1%", "Art where elongated parts are drawn diagonally. When you want to fit into flash or cache", "Rotated parts are resampled once and get slightly blurry. This is noticeable at low source resolution, so draw the assets at 2x the display size and halve ``--scale`` (demorig does this)"
    "``--atlas-width 0``", "Eliminates row margins, reducing cache lines per frame by a third (64-byte lines, 5133 → 3464). The header also gets smaller (296 KB → 227 KB)", "When the parts are in flash and the packed total fits in the cache. 30 → 42 fps on M5Stack Tab5 (L2 256 KB), no change on CoreS3 (64 KB, neither fits)", "On RP2040 / RP2350, leaves the ``SHAPOGFX2D_RP2_INTERP`` path (power-of-2 stride)"
-   "``--out-format auto``", "Turns parts without non-edge semi-transparency into key color. Opaque pixels are copied instead of blended, frame −30% (3.90M → 2.73M instructions, −35% at 640x360). On devices, CoreS3 24 → 27 fps, Tab5 42 → 56 fps", "When speed is the top priority and jagged edges are acceptable. Semi-transparent parts (tie and bracelet in rgb_chan) stay ARGB4444", "Key-colored parts lose edge anti-aliasing (α below ``--alpha-threshold`` is transparent, at or above is opaque). Not used in demorig for image quality"
+   "``--out-format auto``", "Turns parts without non-edge semi-transparency into key color. Opaque pixels are copied instead of blended, frame −30% (3.90M → 2.73M instructions, −35% at 640x360). On devices, CoreS3 24 → 27 fps, Tab5 42 → 56 fps", "When speed is the top priority and jagged edges are acceptable. Semi-transparent parts (tie and bracelet in rgb_chan) stay ARGB4444", "Key-colored parts lose edge anti-aliasing (α below ``--alpha-threshold`` is transparent, at or above is opaque). demorig uses it"
    "``--out-format rgb565_swapped``", "Key color for all parts. Frame −33%", "Art without semi-transparent parts, when speed is the top priority", "Semi-transparent parts cannot be represented"
    "``--scale``", "Flash and cache usage (proportional to area). Drawing time is determined by the number of on-screen pixels, so it hardly changes", "Match the scale at which the character is shown 1:1 on screen. Making it slightly smaller to fit the cache is also an option", "Gets coarse when zoomed in"
 
@@ -174,9 +174,9 @@ The demorig character is built with the following commands (``make -C example/wa
 
 .. code-block:: sh
 
-   bin/dbones2cpp --scale 0.4 --fit-rotate assets/2d/rgb_chan/rgb_chan_ske.json \
+   bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto assets/2d/rgb_chan/rgb_chan_ske.json \
        assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan.hpp
-   bin/dbones2cpp --scale 0.4 --fit-rotate --atlas-width 0 assets/2d/rgb_chan/rgb_chan_ske.json \
+   bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto --atlas-width 0 assets/2d/rgb_chan/rgb_chan_ske.json \
        assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan_sep.hpp  # M5Stack version
 
 The assets are drawn at 2x the display resolution, and ``--scale 0.4`` brings them to the size of a 480x320 screen.

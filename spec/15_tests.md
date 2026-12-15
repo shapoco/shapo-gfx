@@ -1,0 +1,249 @@
+# Tests
+
+`test/` builds `shapogfx_tests` (registered with CTest) without any external
+framework. The CMake options of the renderer are passed to the tests as well, so a
+configuration with a feature compiled out skips the tests that need it and the rest
+must still pass.
+
+The tests are meant to be run with AddressSanitizer and UndefinedBehaviorSanitizer on
+the native build, and with ThreadSanitizer for the ones that draw on two threads
+(where it stops with "unexpected memory mapping", run the tests with `setarch -R`).
+`SHAPOGFX2D_FIXED_POINT` changes which code draws the pictures of the other tests, so
+the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
+
+| File | Covers |
+|---|---|
+| `test/pixel_test.cpp` | pixel formats, colors, cursors |
+| `test/graphics2d_test.cpp` | `Graphics2D` |
+| `test/gfx3d_test.cpp` | `Graphics3D` |
+| `test/shader_test.cpp` | custom shaders of the 3D renderer |
+| `test/tools_test.cpp` | the output of the tools (img2cpp, gltf2cpp, dbones2cpp, svg2cpp) |
+| `test/rig_test.cpp` | skeletal animation |
+| `test/vg_test.cpp` | vector graphics, antialiasing |
+| `test/fixed_test.cpp` | `SHAPOGFX2D_FIXED_POINT` |
+| `test/lvfont_test.cpp` | LVGL fonts, UTF-8 |
+| `test/check.hpp`, `test/test_main.cpp` | the check macros and the runner |
+
+`test/data` holds the inputs and the headers generated from them, which
+`test/tools/make_test_*.py` regenerate.
+
+## Pixels and colors
+
+- Color conversions and cursors for every enabled format, cursor `skip()`, blending
+  identities.
+- Consistency between RGB565_SWAPPED and RGB444 targets, and RGB565 holding exactly
+  the byte-swapped RGB565_SWAPPED pixels, drawn or blitted.
+
+## Graphics2D
+
+- Clipping, fills, polygons, lines, ellipses, image blits, bitmaps, text and its
+  metrics.
+- The blend state: opacity against the color's alpha, additive shapes and text,
+  `NONE` writing the alpha of an ARGB4444 target.
+- The state stack: what is saved and restored, the cursor kept, the depth limit, a
+  clip rectangle restored onto a smaller target.
+- Scaled and transformed images: every format pair and blend against a per-pixel
+  reference built from 1 x 1 blits; the mapping of the scaled path exactly, the
+  transformed one wherever a pixel center is not within 1/500 texel of a texel edge;
+  nothing outside the source rectangle is read even where centers fall on its edges;
+  transforms without rotation equal the scaled path with snapped corners.
+- The polygon overload of `drawImage()` likewise (source points within 1/500 texel of
+  an edge of the polygon left out), under rotations, shears, plain translations and
+  scales, with a triangle, a diamond of the other winding, a hexagon and an octagon;
+  a polygon around the whole rectangle draws what the plain call draws, one beside it,
+  a degenerate one and too many vertices draw nothing, two vertices mean no polygon,
+  and the polygon applies without a transform.
+- The color key: plain, scaled and transformed, every format pair and blend, against
+  1 x 1 blits of the pixels not keyed out.
+- Transformed shapes: integer and fractional translations draw what drawing at the
+  offset draws; scales equal the scaled rectangles; a quarter turn maps rectangles,
+  frames, images, pixels, lines, text and ellipses exactly; a turned rectangle and a
+  turned image cover the same pixels; sectors under a mirroring shear still partition
+  the ellipse; turned rounded rectangles and frames.
+- Polygons: integer and float vertices agree, triangles sharing an edge partition
+  their quadrilateral, the scratch-memory and the per-row paths agree, clipping above
+  the top.
+- The float API against the integer one, `affine2f`.
+- Arcs and sectors: a full turn equals the ellipse, sectors between consecutive cuts
+  cover it exactly once, parametric angles, wrap-around, mirrored quarters.
+- Rings: the ring and the inner ellipse make up the ellipse exactly, for every
+  rectangle, thickness and transform of the arc tests, the float rectangle and the
+  circle forms agreeing; ring sectors between consecutive cuts cover the ring once and
+  equal the sector minus the hole; no hole for a thickness of 0 or one too large;
+  antialiased, the hole stays clear and the coverages of the slices, and of the ring
+  plus the hole, add up.
+- The `SHAPOGFX_COORD_BITS` limits, and 2D lines and polygons with far-off vertices.
+
+## Antialiasing (`test/vg_test.cpp`)
+
+- The area fills against the paths of the same shapes: rectangles float and integer
+  under a rotation, the plain fill under a translation, ellipses, circles, rounded
+  rectangles, polygons with pixel-center vertices; nothing with the flag off or the
+  `NONE` blend mode.
+- Lines and outlines: axis-aligned lines and a rectangle's outline unchanged, a
+  diagonal line partial along the plain one, frames against the even-odd path, an
+  ellipse and a rounded rectangle outline within their fills, a quarter arc in its
+  quadrant, a sector and the full-turn sector equal to the ellipse, a pixel wide under
+  a scale.
+- Sampled text and bitmaps: unchanged untransformed, gray at a fractional scale along
+  the plain shape, a turned bitmap with both colors.
+- Images: a solid image turned and clipped to a polygon equals the antialiased
+  quadrilateral and triangle, a 2 x 2 checker scaled 8 x is a monotonic gradient
+  between the texel centers, the scaled overload samples the same way and an unscaled
+  copy stays plain, a keyed texel lends no color, an ARGB4444 image's alpha multiplies
+  the coverage, the plain copy with the flag off.
+
+## Vector graphics (`test/vg_test.cpp`)
+
+- The path builder: ops, coordinates, bounds, overflow.
+- A rectangle path filling what `fillRect()` fills under translations and scales and,
+  turned, exactly the pixels whose centers are inside; a circle path against
+  `fillEllipse()`; the fill rules (a star's center, holes with either winding).
+- Antialiasing: a quarter and half covered corners and edges, a thin slanted stroke
+  never covering a pixel fully, none with the flag off or the `NONE` blend mode, every
+  format.
+- Gradients: linear along x, PAD / REPEAT / REFLECT, radial symmetry, three stops
+  under a turned transform, the brush's alpha, no stops, `ADD` and `NONE`, antialiased
+  edges.
+- Strokes: butt / square / round caps pixel-exact, miter / bevel / round joins, the
+  miter limit, a closed polyline, a translucent stroke painted once, width 0,
+  zero-length subpaths, the width under a non-uniform scale, a gradient stroke, a
+  mirrored transform.
+- Flattening: a unit circle scaled 60 x within a pixel of the true circle, a
+  quadratic curve.
+- Pictures: brushes, the current color, clips moving with the transform, a feature
+  bit, IMAGE shapes against `drawImage()`, TEXT shapes against `drawString()`, the
+  state restored.
+- Drawing without an arena and with a too-small one: the same pixels as with one for
+  opaque colors; a star antialiased identically from the stack buffer.
+- The state stack and opacity / clipping.
+- The vector attachments of rig: a hand-made armature with a VECTOR attachment in the
+  slot's color, a clipped slot, `drawBind()` against `Instance::draw()`, a COLOR
+  timeline, the feature bit off.
+
+## svg2cpp (`test/tools_test.cpp`)
+
+`test/tools/make_test_vg.py` writes `test_vg.svg`, a static SVG exercising every
+element and most properties, and `test_vg_anim.svg` with every animation element, and
+converts them to `test_vg.hpp` (picture), `test_vg_text.hpp` (the same with a DejaVu
+font, when installed) and `test_vg_anim.hpp` (rig, `--keep kept`, 30 fps, 2 s), plus
+their `--dump` JSONs. The tests check:
+
+- the shape kinds, flags, clips and gradients the conversion decided on;
+- the drawn pixels: the class rule, gradients, a dash gap, even-odd, the clip, `use`,
+  `switch`, hidden elements, the images, the texts outlined or as bitmap text,
+  nothing right of an end-anchored text;
+- the armature: 13 bones, 8 slots, the names of the kept element and the collapsed
+  backdrop, the quarter turn, the summed translation, the position and radius keys,
+  the hidden interval, the color timeline, the stroke width timeline divided by the
+  radius scale, the pixels at three frames, `drawBind()` against the instance.
+
+## Fixed point (`test/fixed_test.cpp`)
+
+The test includes the internal header for the helpers.
+
+- The division of 64 by 32 bits, the reciprocal, the shifted products (against
+  128-bit arithmetic), the conversions between float and fixed point and the
+  `AffineQ` product (against float, and what does not fit).
+- In either build, images under transforms beyond the range of the fixed point
+  (texels a hundred pixels wide, a placement far off the target, steps of thousands
+  of texels per pixel) against the source points computed in double.
+- The rig tests draw an instance magnified beyond that range against the calls made
+  by hand.
+
+## LVGL fonts (`test/lvfont_test.cpp`)
+
+- The bundled fonts against their own data: every pixel of a glyph of Unscii8 and of
+  DejaVuSans16 against the bit stream, with the color the same blend gives through
+  `fillRect()`, so the comparison is exact; every glyph of the four 2-bit ShapoFont
+  fonts the same way, one at a time, with their advances and a code point they lack;
+  the background box, a translucent color, a GRAY1 target.
+- The compressed font against the plain one pixel for pixel on three formats, and
+  skipped without an arena or with too little scratch memory while the cursor still
+  advances.
+- Kerning from the class table of DejaVuSans16 as LVGL applies it, in
+  `textMetrics()`, `charMetrics()` and `drawString()`, not across a line break, and
+  off with the font's flag.
+- UTF-8: 2-, 3- and 4-byte sequences, a Latin-1 byte, a code point the font lacks, a
+  GFXfont seeing the same code points; the byte semantics with
+  `SHAPOGFX2D_UNICODE=0`.
+- Synthetic fonts built in the test for 2 and 8 bits per pixel, `stride`, the
+  FORMAT0_FULL, SPARSE_FULL and SPARSE_TINY maps (a gap, an out-of-order mapping, a
+  code point beyond the BMP), 8- and 16-bit kern pairs and the fallback chain.
+- The RLE decoder against an encoder written from the format for 2, 3 and 4 bits per
+  pixel with and without the prefilter, over runs of every length the format
+  distinguishes (the compressed DejaVu font pins the decoder to lv_font_conv's
+  output).
+- Glyphs scaled by 2 (every pixel a 2 x 2 block), antialiased and rotated, a 1-bit
+  font under a transform without an arena, and an alpha glyph skipped without one.
+- The font through the state stack, fonts the renderer rejects, and a vg TEXT shape
+  with an LVGL font against `drawString()`.
+- With `SHAPOGFX2D_LVGL_FONT=0`: such a font sets no font and GFXfont text is
+  unchanged.
+
+## 3D renderer (`test/gfx3d_test.cpp`)
+
+- Banded versus whole-frame rendering (byte identical), offset rendering, a region
+  reaching past the screen on both sides, transparent clear.
+- All texture formats on both output formats, texel alpha.
+- The winding of every shape (culled and double-sided renders must match), vertex
+  colors, the index range check.
+- Points and lines: Bresenham coverage, end points, `LINE_LOOP`, hidden-line removal,
+  point size, near-plane clipping, depth bias.
+- Watertight shared edges (no background pixel inside the silhouette of a subdivided
+  plane or an icosphere) and exact coverage of a triangle with a vertex far beyond the
+  guard band (float build).
+- Two halves rendered on two threads with two render contexts against a single call,
+  byte for byte (checked with ThreadSanitizer).
+
+## Custom shaders (`test/shader_test.cpp`)
+
+- Shaders that do what the renderer does draw the same bytes, for every kind of
+  material, in whole spans and in pieces, with records of the same size.
+- Every visible pixel shaded exactly once, also in an offset region; two contexts on
+  two threads.
+- Position, view offset, limited colors and the vertex cache.
+- Coordinates of an untextured material, depth, another texture, a row buffer in
+  another format, the table of seven.
+- Without the option `Material::shader` changes nothing.
+
+## Generated images and models (`test/tools_test.cpp`)
+
+`test/data` holds a procedural image and a small glTF model with the headers
+generated from them in both vertex forms. The tests verify the generated textures
+against the source pixels, that the packed model renders like the float one, and the
+generated scene graph (names, hierarchy, transforms, generated normals, traversal,
+visitor skipping and animation, deep-tree cut-off).
+
+## Skeletal animation (`test/rig_test.cpp`, `test/tools_test.cpp`)
+
+`test/tools/make_test_rig.py` generates a small armature: four bones with rotation,
+skew and non-uniform scale; five slots defined out of draw order, two attachments,
+alpha, an additive slot, a diagonal bar with a transparent margin; an animation with
+a bezier curve, linear and held keys, offsets across the int16 wrap, attachment and
+alpha timelines and a draw order key; a `.dbani` at twice the size. It converts it
+five ways (atlas, one texture per image, RGB565 with a key color, with
+`--fit-rotate`, and with `--out-format auto`, where a sixth slot's image, translucent
+inside an opaque border, keeps its alpha while the others get the key), checks that
+its 5.5-format / atlas variant converts to the same header, and writes the tool's
+poses as the expected values. The tests check:
+
+- the poses against them (world transforms within 1e-3, attachments, alphas, draw
+  order, bounds), clamping, `frameAt()`, the signature check, the visitor, the
+  accessors;
+- `draw()` against the same `drawImage()` calls made by hand on two target formats;
+- the hulls: every attachment has one; drawn with them or with the whole rectangles
+  the picture is the same, on the ARGB4444 atlas and the keyed one;
+- the turned bar of the `--fit-rotate` conversion: a quarter of the texels, landing
+  where the original does (centroid within a quarter texel, same angle and about the
+  same area when drawn four times enlarged), the other parts pixel-identical;
+- the mixed formats: the ARGB4444 part draws what the ARGB4444 conversion draws and
+  the keyed parts what the keyed one draws, `draw()` toggling the key and restoring
+  the caller's;
+- the separate textures and the key color;
+- drawing in ranges and in bands against drawing at once, and the halves of a frame
+  drawn at the same time on two threads by two contexts from one `Instance` (as clip
+  rectangles and as targets of their own; checked with ThreadSanitizer);
+- the restored `Graphics2D` state, drawn pixels within `bounds(placement)`;
+- the atlas pixels against the source images (the trimmed bar included), with every
+  hull holding the opaque pixels and leaving out transparent ones.

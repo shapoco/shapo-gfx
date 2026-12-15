@@ -1,5 +1,6 @@
 # Options of ShapoGFX as an ESP-IDF component (idf.py menuconfig). Each symbol
-# is CONFIG_<macro> of a compile-time option of SPEC.md and is turned into
+# is CONFIG_<macro> of a compile-time option of
+# spec/01_configuration.md and is turned into
 # that macro by cmake/esp_idf.cmake. The defaults are the ones of the library
 # on an ESP32: keep them in sync with config.hpp, src/gfx2d/internal.hpp and
 # src/gfx3d/gfx3d.cpp.
@@ -116,7 +117,7 @@ menu "ShapoGFX"
 
         config SHAPOGFX2D_STACK_DEPTH
             int "Levels of the state stack"
-            range 1 256
+            range 1 1024
             default 16
 
         choice SHAPOGFX2D_FPU_SQRT_CHOICE
@@ -199,7 +200,7 @@ menu "ShapoGFX"
 
         config SHAPOGFX3D_PERSPECTIVE_STEP
             int "Level 2: pixels between exact texture coordinates"
-            range 1 256
+            range 2 256
             default 16
             help
                 A power of two.
