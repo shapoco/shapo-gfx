@@ -10,13 +10,13 @@ ShapoGFX は、小型ディスプレイを駆動するマイコン向けの、�
 ライブラリ自身はメモリを確保しません。描画先には利用者が用意したバッファを使い、
 作業用メモリは利用者から渡されたアリーナから取ります。
 
-- **ドキュメント (日本語):** https://shapoco.github.io/shapo-gfx/ref/
+- **ドキュメント:** https://shapoco.github.io/shapo-gfx/ref/
 - **ライブデモ:** [demo2d](https://shapoco.github.io/shapo-gfx/example/demo2d/),
   [demo3d](https://shapoco.github.io/shapo-gfx/example/demo3d/),
   [demorig](https://shapoco.github.io/shapo-gfx/example/demorig/),
   [grassland3d](https://shapoco.github.io/shapo-gfx/example/grassland3d/),
   [shader3d](https://shapoco.github.io/shapo-gfx/example/shader3d/)
-- **設計仕様 (英語):** [SPEC.md](SPEC.md)
+- **設計仕様:** [SPEC.md](SPEC.md)
 
 ## 特長
 

@@ -10,13 +10,13 @@ and a scanline 3D renderer that needs neither a frame buffer nor a Z buffer.
 The library never allocates memory; it draws into buffers you provide and
 takes its working memory from an arena you hand it.
 
-- **Documentation (Japanese):** https://shapoco.github.io/shapo-gfx/ref/
+- **Documentation:** https://shapoco.github.io/shapo-gfx/ref/
 - **Live demos:** [demo2d](https://shapoco.github.io/shapo-gfx/example/demo2d/),
   [demo3d](https://shapoco.github.io/shapo-gfx/example/demo3d/),
   [demorig](https://shapoco.github.io/shapo-gfx/example/demorig/),
   [grassland3d](https://shapoco.github.io/shapo-gfx/example/grassland3d/),
   [shader3d](https://shapoco.github.io/shapo-gfx/example/shader3d/)
-- **Design specification (English):** [SPEC.md](SPEC.md)
+- **Design specification:** [SPEC.md](SPEC.md)
 
 ## Highlights
 
