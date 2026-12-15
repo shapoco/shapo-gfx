@@ -1,7 +1,7 @@
 # ShapoGFX
 
 <p align="center">
-  <img src="docs/image/cover.gif" style="width: 100%; height: auto;">
+  <img src="docs/image/cover.gif" width="100%" height="auto">
 </p>
 
 [English](README.md) | 日本語
