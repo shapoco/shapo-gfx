@@ -1,22 +1,22 @@
-ベクトルと行列
+Vectors and Matrices
 ################################################################################
 
-ヘッダ: ``shapoco/gfx2d/math2d.hpp`` (2D)、``shapoco/gfx3d/math3d.hpp`` (3D)
+Headers: ``shapoco/gfx2d/math2d.hpp`` (2D), ``shapoco/gfx3d/math3d.hpp`` (3D)
 
-2D 型 (``shapoco::gfx2d``)
+2D Types (``shapoco::gfx2d``)
 ================================================================================
 
 .. csv-table::
-   :header: "型", "説明"
+   :header: "Type", "Description"
 
-   "``vec2f { float x, y; }``", "2D ベクトル。``+``, ``-``, ``*`` (スカラ)、``dot()``, ``lerp()``"
-   "``vec2i { int x, y; }``", "整数座標。``+``, ``-``, ``*`` (整数)、``==``, ``!=``"
-   "``colorf { float r, g, b, a; }``", "float 色 (3D API のマテリアルとライトで使用)。``+``, ``*`` (色・スカラ)、``lerp()``"
-   "``Rect { int x, y, width, height; }``", "半開区間の矩形。``right()``, ``bottom()``, ``isEmpty()``, ``contains(x, y)``, ``normalized()``, ``intersect(r)``, ``offset(dx, dy)``"
-   "``clamp01(float)``, ``clampf(v, lo, hi)``, ``clampInt(lo, hi, v)``", "クランプ。``clampf`` は NaN を ``lo`` にする"
-   "``lerp(a, b, t)``, ``smoothstep(e0, e1, x)``", "float の線形補間と、e0 で 0、e1 で 1 になる S 字の補間"
-   "``RectF { float x, y, width, height; }``", "``Rect`` の float 版 (連続座標)。``Rect`` から暗黙変換できる。``right()``, ``bottom()``, ``isEmpty()``, ``normalized()``, ``offset(dx, dy)``"
-   "``affine2f { float a, b, c, d, tx, ty; }``", "2D アフィン変換。下記"
+   "``vec2f { float x, y; }``", "2D vector. ``+``, ``-``, ``*`` (scalar), ``dot()``, ``lerp()``"
+   "``vec2i { int x, y; }``", "Integer coordinates. ``+``, ``-``, ``*`` (integer), ``==``, ``!=``"
+   "``colorf { float r, g, b, a; }``", "Float color (used for materials and lights in the 3D API). ``+``, ``*`` (color, scalar), ``lerp()``"
+   "``Rect { int x, y, width, height; }``", "Half-open rectangle. ``right()``, ``bottom()``, ``isEmpty()``, ``contains(x, y)``, ``normalized()``, ``intersect(r)``, ``offset(dx, dy)``"
+   "``clamp01(float)``, ``clampf(v, lo, hi)``, ``clampInt(lo, hi, v)``", "Clamping. ``clampf`` turns NaN into ``lo``"
+   "``lerp(a, b, t)``, ``smoothstep(e0, e1, x)``", "Linear interpolation of floats, and S-shaped interpolation that is 0 at e0 and 1 at e1"
+   "``RectF { float x, y, width, height; }``", "Float version of ``Rect`` (continuous coordinates). Implicitly convertible from ``Rect``. ``right()``, ``bottom()``, ``isEmpty()``, ``normalized()``, ``offset(dx, dy)``"
+   "``affine2f { float a, b, c, d, tx, ty; }``", "2D affine transform. See below"
 
 affine2f
 --------------------------------------------------------------------------------
@@ -29,14 +29,14 @@ affine2f
      static affine2f translation(float x, float y);
      static affine2f scaling(float sx, float sy);
      static affine2f scaling(float s);
-     static affine2f rotation(float angle);                  // 原点まわり
-     static affine2f rotation(float angle, float cx, float cy);  // (cx, cy) まわり
+     static affine2f rotation(float angle);                  // around the origin
+     static affine2f rotation(float angle, float cx, float cy);  // around (cx, cy)
      static affine2f shearing(float kx, float ky);           // x' = x + kx y, y' = ky x + y
-     // 画像の点 (pivotX, pivotY) を (x, y) へ。(sx, sy) 倍して、その点のまわりに angle 回す
+     // Maps image point (pivotX, pivotY) to (x, y), scaled by (sx, sy) and rotated by angle around that point
      static affine2f placement(float x, float y, float angle, float sx = 1,
                                float sy = 1, float pivotX = 0, float pivotY = 0);
 
-     // 右から掛ける (後に書いたものが先に効く。canvas のコンテキストと同じ)
+     // Multiply on the right (the one written later takes effect first, same as a canvas context)
      affine2f &translate(float x, float y);
      affine2f &scale(float sx, float sy);
      affine2f &scale(float s);
@@ -45,44 +45,44 @@ affine2f
      affine2f &multiply(const affine2f &m);
 
      vec2f apply(float x, float y) const;  vec2f apply(const vec2f &) const;
-     vec2f applyLinear(const vec2f &) const;  // 平行移動なし (方向ベクトル用)
+     vec2f applyLinear(const vec2f &) const;  // without translation (for direction vectors)
      float determinant() const;
-     bool invert(affine2f &out) const;       // 逆変換。特異なら false
+     bool invert(affine2f &out) const;       // inverse transform; false if singular
    };
-   affine2f operator*(const affine2f &m, const affine2f &n);  // n の後に m
+   affine2f operator*(const affine2f &m, const affine2f &n);  // m after n
    vec2f operator*(const affine2f &m, const vec2f &p);
 
-座標は連続値で、ピクセル (x, y) は ``[x, x + 1) x [y, y + 1)`` を覆います (``translation(10, 20)`` で画像の左上角が
-ピクセル (10, 20) の左上角に来る)。角度はラジアンで、y 軸が下向きなので正の角度は画面上で時計回りです。
+Coordinates are continuous, and pixel (x, y) covers ``[x, x + 1) x [y, y + 1)`` (with ``translation(10, 20)``, the top-left corner of the image
+lands on the top-left corner of pixel (10, 20)). Angles are in radians, and since the y axis points down, positive angles are clockwise on screen.
 
 .. code-block:: cpp
 
-   // 画像を (x, y) を中心に、中心のまわりに回転・拡大して置く
+   // Place an image centered at (x, y), rotated and scaled around its center
    g2::affine2f m = g2::affine2f::translation(x, y);
    m.rotate(angle).scale(2.0f).translate(-w * 0.5f, -h * 0.5f);
-   // 同じもの
+   // The same thing
    g2::affine2f m2 = g2::affine2f::placement(x, y, angle, 2, 2, w * 0.5f, h * 0.5f);
 
-ハッシュとノイズ (``noise.hpp``)
+Hashing and Noise (``noise.hpp``)
 ================================================================================
 
-ヘッダ: ``shapoco/gfx2d/noise.hpp`` (任意。ほかのヘッダからは include されません)
+Header: ``shapoco/gfx2d/noise.hpp`` (optional; not included by any other header)
 
-手続き的なテクスチャや地形、パーティクルのための関数です (``shapoco::gfx2d``)。どの環境でも毎回同じ値を返します。
+Functions for procedural textures, terrain, and particles (``shapoco::gfx2d``). They return the same values every time on every platform.
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``hash32(x)``, ``hash32(x, y, seed)``", "よく混ざった 32 bit 値"
-   "``hash01(x)``, ``hash01(x, y, seed)``", "同じものを 0 以上 1 未満の float で"
-   "``valueNoise(x, y, seed = 0)``", "バリューノイズ (0..1)"
-   "``fbm(x, y, octaves, seed = 0)``", "バリューノイズのフラクタル和 (-1..1)"
-   "``Rng``", "小さな乱数生成器 (xorshift32)。``next()``, ``uniform()``, ``range(lo, hi)``, ``below(n)``"
+   "``hash32(x)``, ``hash32(x, y, seed)``", "Well-mixed 32-bit value"
+   "``hash01(x)``, ``hash01(x, y, seed)``", "The same as a float in [0, 1)"
+   "``valueNoise(x, y, seed = 0)``", "Value noise (0..1)"
+   "``fbm(x, y, octaves, seed = 0)``", "Fractal sum of value noise (-1..1)"
+   "``Rng``", "Small random number generator (xorshift32). ``next()``, ``uniform()``, ``range(lo, hi)``, ``below(n)``"
 
-3D 型 (``shapoco::gfx3d``)
+3D Types (``shapoco::gfx3d``)
 ================================================================================
 
-``vec2f``, ``colorf``, ``clamp01``, ``clampf``, ``lerp``, ``smoothstep`` は ``gfx2d`` のものが再公開されています。
+``vec2f``, ``colorf``, ``clamp01``, ``clampf``, ``lerp``, and ``smoothstep`` are re-exported from ``gfx2d``.
 
 vec3f
 --------------------------------------------------------------------------------
@@ -91,8 +91,8 @@ vec3f
 
    struct vec3f { float x, y, z; };
 
-``+``, ``-``, 単項 ``-``, ``*`` (スカラ), ``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``,
-``reflect(in, n)`` (進行方向 ``in`` を単位法線 ``n`` の鏡で反射した向き)
+``+``, ``-``, unary ``-``, ``*`` (scalar), ``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``,
+``reflect(in, n)`` (the direction of travel ``in`` reflected by a mirror with unit normal ``n``)
 
 mat4f
 --------------------------------------------------------------------------------
@@ -100,37 +100,37 @@ mat4f
 .. code-block:: cpp
 
    struct mat4f {
-     float m[16];   // 列優先: m[col * 4 + row] (OpenGL 互換)
+     float m[16];   // column-major: m[col * 4 + row] (OpenGL compatible)
    };
 
-.. csv-table:: 生成関数 (static)
-   :header: "関数", "説明"
+.. csv-table:: Factory functions (static)
+   :header: "Function", "Description"
 
-   "``identity()``", "単位行列"
-   "``translation(x, y, z)``", "平行移動"
-   "``rotation(angle, axis)``", "軸回転 (ラジアン、軸は正規化不要)"
-   "``scaling(x, y, z)``", "スケール"
-   "``perspective(fovY, aspect, zNear, zFar)``", "透視投影"
-   "``orthographic(l, r, b, t, zNear, zFar)``", "正射影"
-   "``lookAt(eye, target, up)``", "視点行列"
-   "``fromQuaternion(x, y, z, w)``", "単位四元数からの回転行列"
+   "``identity()``", "Identity matrix"
+   "``translation(x, y, z)``", "Translation"
+   "``rotation(angle, axis)``", "Rotation around an axis (radians; the axis need not be normalized)"
+   "``scaling(x, y, z)``", "Scaling"
+   "``perspective(fovY, aspect, zNear, zFar)``", "Perspective projection"
+   "``orthographic(l, r, b, t, zNear, zFar)``", "Orthographic projection"
+   "``lookAt(eye, target, up)``", "View matrix"
+   "``fromQuaternion(x, y, z, w)``", "Rotation matrix from a unit quaternion"
 
-.. csv-table:: 演算
-   :header: "関数", "説明"
+.. csv-table:: Operations
+   :header: "Function", "Description"
 
-   "``operator*(const mat4f &)``", "行列の積"
-   "``transformPoint(v)``", "点の変換 (w = 1、除算なし)"
-   "``transformPoint4(v, wOut)``", "点の変換。w も返す"
-   "``transformDir(v)``", "方向ベクトルの変換 (平行移動を無視)"
+   "``operator*(const mat4f &)``", "Matrix product"
+   "``transformPoint(v)``", "Transforms a point (w = 1, no division)"
+   "``transformPoint4(v, wOut)``", "Transforms a point and also returns w"
+   "``transformDir(v)``", "Transforms a direction vector (ignores translation)"
 
-投影と環境マップ
+Projection and Environment Maps
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``bool projectToScreen(viewProj, p, w, h, out)``", "点 ``p`` の画面上の位置 (ピクセル)。3D の上に 2D のラベルなどを置くときに使う。カメラの後ろなら false"
-   "``vec2f envMapUV(d)``", "単位方向ベクトルに対応する環境マップのテクスチャ座標"
-   "``vec3f envMapDir(u, v)``", "その逆。マップを作るときに各テクセルの方向を得る"
+   "``bool projectToScreen(viewProj, p, w, h, out)``", "Screen position (in pixels) of point ``p``. Used to place 2D labels etc. over 3D. false if behind the camera"
+   "``vec2f envMapUV(d)``", "Environment map texture coordinates corresponding to a unit direction vector"
+   "``vec3f envMapDir(u, v)``", "The inverse. Gives the direction of each texel when building a map"
 
-``mat4f`` は集成体なので ``{{1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  tx, ty, tz, 1}}`` のように列優先で直接初期化できます。
+``mat4f`` is an aggregate, so it can be initialized directly in column-major order, like ``{{1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  tx, ty, tz, 1}}``.

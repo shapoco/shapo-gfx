@@ -4,7 +4,7 @@
 project = "ShapoGFX"
 copyright = "2026, Shapoco"
 author = "Shapoco"
-language = "ja"
+language = "en"
 
 extensions = []
 

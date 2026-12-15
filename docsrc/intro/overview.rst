@@ -1,113 +1,113 @@
-概要
+Overview
 ################################################################################
 
-ShapoGFX とは
+What is ShapoGFX
 ================================================================================
 
-ShapoGFX は組み込みシステム向けの 2D/3D グラフィックスライブラリです。
-RP2350 や ESP32 のような MCU から、SPI やパラレルバスで接続された小型の RGB565 / RGB444 ディスプレイに
-描画することを想定しています。
+ShapoGFX is a 2D/3D graphics library for embedded systems.
+It is designed for MCUs such as the RP2350 and ESP32 drawing to small RGB565 / RGB444 displays
+connected over SPI or a parallel bus.
 
-- **ピュア C++17**: 特定のプラットフォームや外部ライブラリに依存しません。
-  PC 上でもそのままビルドでき、WebAssembly でブラウザ上でも動作します。
-- **ライブラリ内で動的メモリ確保をしない**: 描画先バッファは利用者が用意し、
-  3D レンダラの作業メモリと 2D のステートスタックは利用者が渡すアリーナから切り出します。
-  モデルデータ (頂点配列、テクスチャ、フォント) は参照されるだけなので Flash 上の ``const`` データとして置けます。
-- **フレームバッファなしの 3D**: 3D レンダラはスキャンライン法で描画し、フレームバッファも Z バッファも持ちません。
-  画面の任意の矩形領域を描けるので、小さな転送バッファへ帯状に描いてディスプレイへ順次転送できます。
-- **2D と 3D の共通基盤**: ピクセルフォーマット、色、``Surface`` / ``Texture`` は 2D と 3D で共通です。
-  2D で描いた背景の上に 3D シーンを重ねる、3D の出力を 2D の画像として貼る、といった組み合わせが自然にできます。
+- **Pure C++17**: No dependency on any particular platform or external library.
+  It builds as-is on a PC and also runs in the browser via WebAssembly.
+- **No dynamic memory allocation inside the library**: The user provides the destination buffers,
+  and the 3D renderer's working memory and the 2D state stack are carved out of an arena the user passes in.
+  Model data (vertex arrays, textures, fonts) is only referenced, so it can live in flash as ``const`` data.
+- **3D without a frame buffer**: The 3D renderer draws with a scanline algorithm and has neither a frame buffer nor a Z buffer.
+  It can draw any rectangular region of the screen, so you can render in bands into a small transfer buffer and send them to the display one after another.
+- **Common foundation for 2D and 3D**: Pixel formats, colors, and ``Surface`` / ``Texture`` are shared by 2D and 3D.
+  Combinations such as overlaying a 3D scene on a background drawn in 2D, or pasting 3D output as a 2D image, come naturally.
 
-名前空間と構成
-================================================================================
-
-.. csv-table::
-   :header: "名前空間 / ディレクトリ", "内容"
-
-   "``shapoco::gfx2d``  (``include/shapoco/gfx2d/``)", "ピクセルフォーマット、色、Surface / Texture、Graphics2D 描画 API、フォント"
-   "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D レンダラ、基本形状、静的シーン (Mesh / Node / Scene)、ベクトル・行列"
-   "``src/gfx2d/``, ``src/gfx3d/``", "実装 (C++17 でコンパイルするソース)"
-   "``bin/``", "画像、glTF、DragonBones、SVG を C++ コードに変換する Python ツール (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)"
-   "``example/wasm/``, ``docs/example/``", "サンプル (demo2d, demo3d, demorig, grassland3d, shader3d) とブラウザ用ページ"
-   "``test/``", "自己検査テスト (CTest)"
-
-対応ピクセルフォーマット
+Namespaces and layout
 ================================================================================
 
 .. csv-table::
-   :header: "``PixelFormat``", "ビット/px", "メモリ上の配置", "用途"
+   :header: "Namespace / directory", "Contents"
 
-   "``GRAY1``", "1", "MSB ファースト、1 = 白", "マスク、モノクロ画像、フォント"
-   "``RGB444``", "12", "2 ピクセルを 3 バイトに詰める (``R1G1 B1R2 G2B2``、ディスプレイ転送順)", "12bit カラーディスプレイ"
-   "``ARGB4444``", "16", "ネイティブ ``uint16_t``、``0xARGB``、A = 15 で不透明", "α付きスプライト、合成用"
-   "``RGB565_SWAPPED``", "16", "CPU のバイト順に対してバイトスワップして格納 (リトルエンディアンの CPU では上位バイトが先になり、ディスプレイ転送順と一致)", "16bit カラーディスプレイ、フレームバッファ"
-   "``RGB565``", "16", "ネイティブ ``uint16_t`` (CPU のバイト順)", "16 ビット単位で転送するディスプレイ (RP2 の SPI 16 ビットモードや PIO、ESP32 の ``esp_lcd`` i80 など)"
+   "``shapoco::gfx2d``  (``include/shapoco/gfx2d/``)", "Pixel formats, colors, Surface / Texture, the Graphics2D drawing API, fonts"
+   "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D renderer, basic shapes, static scenes (Mesh / Node / Scene), vectors and matrices"
+   "``src/gfx2d/``, ``src/gfx3d/``", "Implementation (sources compiled as C++17)"
+   "``bin/``", "Python tools that convert images, glTF, DragonBones and SVG into C++ code (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)"
+   "``example/wasm/``, ``docs/example/``", "Samples (demo2d, demo3d, demorig, grassland3d, shader3d) and their browser pages"
+   "``test/``", "Self-checking tests (CTest)"
 
-``RGB565_SWAPPED`` はバイトスワップ済みで格納するので、SPI / パラレルのディスプレイコントローラへ
-8 ビット単位のまま変換なしで DMA 転送できます。
-16 ビット単位で MSB から送るインターフェースなら ``RGB565`` を使うと、ピクセルの読み書きのたびのバイトスワップが不要になります。
-
-- 2D API (``Graphics2D``) は 5 フォーマット全てを描画先・画像として扱えます。
-- 3D レンダラの **出力** は ``RGB565_SWAPPED``、``RGB565``、``RGB444``、**テクスチャ** は 5 フォーマット全てに対応します。
-- 不要なフォーマットはコンパイル時マクロ ``SHAPOGFX_FORMAT_*`` で無効化してコードサイズを削減できます
-  (:doc:`getting_started` を参照)。
-
-主要な制約
+Supported pixel formats
 ================================================================================
 
-利用前に知っておくべき制約を挙げます。
+.. csv-table::
+   :header: "``PixelFormat``", "Bits/px", "Memory layout", "Use"
 
-3D レンダラ
+   "``GRAY1``", "1", "MSB first, 1 = white", "Masks, monochrome images, fonts"
+   "``RGB444``", "12", "2 pixels packed into 3 bytes (``R1G1 B1R2 G2B2``, display transfer order)", "12-bit color displays"
+   "``ARGB4444``", "16", "Native ``uint16_t``, ``0xARGB``, A = 15 is opaque", "Sprites with alpha, compositing"
+   "``RGB565_SWAPPED``", "16", "Stored byte-swapped relative to the CPU byte order (on a little-endian CPU the high byte comes first, matching the display transfer order)", "16-bit color displays, frame buffers"
+   "``RGB565``", "16", "Native ``uint16_t`` (CPU byte order)", "Displays fed in 16-bit units (RP2 SPI 16-bit mode or PIO, ESP32 ``esp_lcd`` i80, etc.)"
+
+Because ``RGB565_SWAPPED`` is stored already byte-swapped, it can be DMA-transferred to an SPI / parallel display controller
+in 8-bit units without conversion.
+For interfaces that send 16-bit units MSB first, using ``RGB565`` removes the byte swap on every pixel read and write.
+
+- The 2D API (``Graphics2D``) handles all 5 formats both as destinations and as images.
+- The 3D renderer supports ``RGB565_SWAPPED``, ``RGB565`` and ``RGB444`` as **output**, and all 5 formats as **textures**.
+- Formats you don't need can be disabled with the compile-time macros ``SHAPOGFX_FORMAT_*`` to reduce code size
+  (see :doc:`getting_started`).
+
+Main limitations
+================================================================================
+
+These are the limitations you should know before using the library.
+
+3D renderer
 --------------------------------------------------------------------------------
 
-- テクスチャの幅と高さは **2 の冪** でなければなりません (座標のラップをビットマスクで行うため)。
-  2 の冪でないテクスチャは繰り返しがずれます。
-- 出力フォーマットは ``RGB565_SWAPPED``、``RGB565``、``RGB444`` のみです。他のフォーマットの ``Surface`` へ ``render()`` しても何も描かれません。
-- ニア平面をまたぐ、またはニア平面より手前にある三角形は **クリップされず破棄** されます。
-  カメラに極端に近いポリゴンは消えます。
-- 状態スタック (``pushState()``) の深さは 16 です。超過すると ``pushState()`` は false を返し、
-  ``putNode()`` はその部分木を飛ばします。
-- 三角形バッファの容量はアリーナのサイズで決まります (プリミティブごとに必要な属性だけを持つ
-  可変長のレコードで保持されるので、個数ではなくバイト数の予算です)。線分プールは既定でアリーナから
-  決まりますが ``Config::spanCapacity`` で指定できます。あふれた分はそのフレームでは描かれません
-  (``getStats()`` で使用量、ピーク、破棄数を確認できます)。
-- 1 プリミティブの頂点数は 65535 以下、添字は ``uint16_t`` です。
-- 頂点色 (``Vertex::color``) の α は無視されます。半透明はマテリアル単位です。
-- 線の太さは 1 px 固定です。点は ``setPointSize()`` で 1〜64 px の正方形になります。線と点にはライティングとテクスチャが適用されません。
-- ピクセル処理は固定小数点で、色は切り捨てで量子化されます (float 実装との差は概ね 1 LSB 以内)。
-- テクスチャ座標の透視補正は既定で「垂直方向のみ」です。水平方向に奥行きが変わる大きな面
-  (横に伸びる壁など) では線分内部にアフィン歪みが残ります。完全補正はコンパイルオプションで選べます。
+- Texture width and height must be **powers of two** (coordinates are wrapped with a bit mask).
+  Textures whose sizes are not powers of two repeat incorrectly.
+- The only output formats are ``RGB565_SWAPPED``, ``RGB565`` and ``RGB444``. ``render()`` to a ``Surface`` of any other format draws nothing.
+- Triangles that cross the near plane or lie in front of it are **discarded, not clipped**.
+  Polygons extremely close to the camera disappear.
+- The state stack (``pushState()``) is 16 deep. Beyond that, ``pushState()`` returns false and
+  ``putNode()`` skips that subtree.
+- The triangle buffer's capacity is determined by the arena size (primitives are held as variable-length records
+  carrying only the attributes each needs, so the budget is in bytes, not a count). The span pool is sized from the arena
+  by default but can be set with ``Config::spanCapacity``. Anything that overflows is not drawn in that frame
+  (check usage, peak and the number discarded with ``getStats()``).
+- A primitive has at most 65535 vertices; indices are ``uint16_t``.
+- The alpha of vertex colors (``Vertex::color``) is ignored. Translucency is per material.
+- Lines are fixed at 1 px wide. Points are squares of 1 to 64 px set with ``setPointSize()``. Lighting and textures are not applied to lines and points.
+- Pixel processing is fixed-point, and colors are quantized by truncation (generally within 1 LSB of a float implementation).
+- Perspective correction of texture coordinates is "vertical only" by default. Large surfaces whose depth changes horizontally
+  (such as walls extending sideways) keep affine distortion within a span. Full correction can be selected with a compile option.
 
 2D API
 --------------------------------------------------------------------------------
 
-- ``fillPolygon()`` は 1 スキャンラインあたり最大 32 個の交点までを扱います。
-- 変換行列はアフィン変換のみです。アンチエイリアスは既定で OFF で、``setAntialias(true)`` にすると
-  ベクタ描画、面の塗りつぶし、線と輪郭、変換行列のかかった画像 (バイリニア) と文字が対象になります
-  (:doc:`../gfx2d/vg`)。OFF では拡大・回転した図形や画像は最近傍で描かれます。
-- ``Graphics2D`` は ``Surface`` 構造体のコピーを保持します。ピクセルバッファの寿命は利用者が管理します。
-- 色は ARGB8888 で受け取り、描画呼び出しごとに描画先フォーマットへ変換します。
-  ブレンドモードと不透明度はステートで指定します (既定は α < 255 でブレンド)。
+- ``fillPolygon()`` handles at most 32 intersections per scanline.
+- Transform matrices are affine only. Antialiasing is OFF by default; with ``setAntialias(true)`` it applies to
+  vector drawing, area fills, lines and outlines, transformed images (bilinear) and text
+  (:doc:`../gfx2d/vg`). When OFF, scaled or rotated shapes and images are drawn with nearest-neighbor sampling.
+- ``Graphics2D`` holds a copy of the ``Surface`` struct. The user manages the lifetime of the pixel buffer.
+- Colors are taken as ARGB8888 and converted to the destination format on each draw call.
+  The blend mode and opacity are set in the state (by default, blending occurs when alpha < 255).
 
-共通
+Common
 --------------------------------------------------------------------------------
 
-- スレッドセーフではありません。``Graphics2D`` / ``Graphics3D`` はスレッドごとに 1 つ使います。
-- ``SHAPOGFX_FORMAT_*`` などのマクロは、ヘッダを含む全ての翻訳単位で同じ値にする必要があります
-  (コンパイラのグローバル定義で与えるのが確実です)。
-- ライブラリ本体はヒープを使いません。唯一の例外は任意ヘッダ ``surface_alloc.hpp`` の ``OwnedSurface`` です。
+- Not thread-safe. Use one ``Graphics2D`` / ``Graphics3D`` per thread.
+- Macros such as ``SHAPOGFX_FORMAT_*`` must have the same value in every translation unit that includes the headers
+  (giving them as global compiler definitions is the safest way).
+- The library itself does not use the heap. The only exception is ``OwnedSurface`` in the optional header ``surface_alloc.hpp``.
 
-性能の目安
+Performance guide
 ================================================================================
 
-480x320 のデモシーン (トーラス、キューブ 4 個、風車モデル。半透明・テクスチャ・環境マップ込み) の 1 フレーム:
+One frame of the 480x320 demo scene (a torus, 4 cubes and a windmill model, including translucency, textures and an environment map):
 
-- WebAssembly、デスクトップ PC (Node.js、シングルスレッド): 1 ms 未満
-- RP2350 @ 312 MHz、シングルコア: ``render()`` 約 55 ms (15〜18 fps)。
-  ピクセル処理の固定小数点化前、透視補正レベル 0 での測定値です。
+- WebAssembly on a desktop PC (Node.js, single thread): under 1 ms
+- RP2350 @ 312 MHz, single core: ``render()`` about 55 ms (15 to 18 fps).
+  Measured before pixel processing was converted to fixed-point, with perspective correction level 0.
 
-ライセンス
+License
 ================================================================================
 
-MIT ライセンスです。同梱の Adafruit ``gfxfont.h`` は BSD ライセンスで、表記は
-`LICENSE <https://github.com/shapoco/shapo-gfx/blob/main/LICENSE>`__ に含まれています。
+MIT License. The bundled Adafruit ``gfxfont.h`` is under the BSD license; its notice is included in
+`LICENSE <https://github.com/shapoco/shapo-gfx/blob/main/LICENSE>`__.

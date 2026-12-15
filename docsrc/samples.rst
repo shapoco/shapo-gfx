@@ -1,191 +1,191 @@
-サンプル
+Samples
 ################################################################################
 
-ブラウザで動くデモ
+Demos running in the browser
 ================================================================================
 
-- `demo2d <../example/demo2d/>`__: ``Graphics2D`` の主な機能 (背景パターン、多角形の星、α と加算合成のスプライト、
-  GRAY1 アイコン、RGB444 オフスクリーンの転送とカラーキー、拡大・鏡像・回転した画像と、一緒に回転する枠と文字、
-  図形、円グラフ、クリップ、複数のフォントと変換行列による拡大)。``shapoco::gfx2d`` だけを使います。
-- `demo3d <../example/demo3d/>`__: テクスチャ付きの床、環境マップのトーラス (``putTorus``)、不透明・半透明・加算合成のキューブ、
-  glTF から生成した頂点カラーの風車 (``putScene`` と ``NodeVisitor``)。``Graphics2D`` で描いた背景の上に、
-  背景クリアを無効にして 3D を重ねています。マウスドラッグ / 矢印キーで回転、ホイール / PageUp・PageDown でズームします。
+- `demo2d <../example/demo2d/>`__: The main features of ``Graphics2D`` (background patterns, polygon stars, alpha and additive sprites,
+  GRAY1 icons, RGB444 off-screen transfer with color key, scaled, mirrored and rotated images with a frame and text rotating along,
+  shapes, pie charts, clipping, and multiple fonts scaled by the transform matrix). Uses only ``shapoco::gfx2d``.
+- `demo3d <../example/demo3d/>`__: A textured floor, an environment-mapped torus (``putTorus``), opaque, translucent and additive cubes,
+  and a vertex-colored windmill generated from glTF (``putScene`` and ``NodeVisitor``). The 3D is overlaid on a background drawn with ``Graphics2D``,
+  with background clearing disabled. Drag the mouse / arrow keys to rotate, wheel / PageUp and PageDown to zoom.
 
-- `demorig <../example/demorig/>`__: DragonBones のキャラクタ (``dbones2cpp`` で変換) を ``rig::Instance`` で動かします。
-  キャラクタの背後では、アニメーション付き SVG (``assets/2d/pop_star.svg``、``svg2cpp`` で変換) の
-  2 つのインスタンスが 1 秒ごとに交互に、ランダムな位置・大きさ・角度で弾けます。左下の (AA) ボタンで
-  アンチエイリアス (ピクチャと面の塗りつぶし) を切り替えられます。
-  24 fps のアニメーションを毎フレーム補間し、上下に揺れるキャラクタの周りを加算合成の矩形のリングが回ります。
-  リングの奥半分、キャラクタの左腕より奥 (``draw(g, 0, k)``)、リングの手前半分、キャラクタの残り (``draw(g, k, n)``)
-  の順に描くので、左腕だけがリングの手前に出ます。背景では、demo2d と同じ線と塗りつぶしのカラフルな星が
-  回転しながら斜めに降ります。右端の (+) / (-) ボタンで 2 倍ずつズームイン / ズームアウト (1/4 〜 16 倍、滑らかに変化)、
-  それ以外の部分をドラッグ (タッチパネルならスワイプ) するとスクロールします。左上にフレームレートと倍率を表示します。
-  マウスカーソル (またはタッチしている指) の下にあるキャラクタのパーツはピンク色に光ります。毎フレーム、ポインタの位置を
-  アーマチュア座標に戻し、描画順の最後のスロットから順に各スロットの画像の座標に変換して (``armatureToAttachment()``)
-  不透明なピクセルに当たった最初のスロット (つまり最前面のパーツ) を求め、そのスロットだけカスタム描画を有効にして
-  (``setCustomPaint()``)、``rig::SlotPainter`` が画像の代わりに ``drawSilhouette()`` でシルエットを描きます。
-  URL に ``?screen=WxH`` を付けると画面サイズを変えられます (例: `320x240 <../example/demorig/?screen=320x240>`__、
-  既定は 480x320)。
-- `grassland3d <../example/grassland3d/>`__: 夏空の下の草原。M5Stack CoreP4X (480x480) 向けに作ったデモで、
-  世界は全て手続き的に生成します (``world.cpp``: 丘・花畑・雲の濃さはバリューノイズ、木と岩はシード付きの配置)。
-  地形 (``terrain.cpp``) はカメラを中心にした 4 重のリング (セル 0.5 / 2 / 8 / 32 m、各リングはグリッドにスナップ) で、
-  高さ・法線・砂の割合をリングごとにキャッシュし、スナップ位置が動いたときだけ作り直します。
-  草 (``grass.cpp``): 全てのリングを 1 つのスパンシェーダーが毛皮のように塗ります。ピクセルの視線を草の上端
-  (メッシュの上、最大約 0.3 m) からメッシュまで層ごとに下ろし (草の画面上の高さに応じて 2〜20 層)、葉の高さマップに
-  当たったところの高さと葉ごとの色味で、明るさともやの段階ごとに用意した色の表を引きます。高さマップ (1 m 四方、128x128、
-  ミップマップ付き) は起動時に葉を 1 本ずつ描いて作り、草の絵のテクスチャはありません。
-  色味は深緑・明るい緑・黄緑の間で、3 つの大きさ (2 / 8 / 47 m) のノイズでムラを付け、湖の水面から高さ 4 m 以内は
-  水際に近いほど黄緑に寄せます (``patchOf()``)。
-  左隣と 1 行上の結果の少し上から探し始め、2 ピクセルで 1 回の探索を共有するので、参照は 1 ピクセルあたり約 1.5 回です。
-  頂点色は色ではなく、シェーダーに渡す値 (明るさ = 斜面の向きと雲の影、視線が地面に当たる急さ、砂の割合) です。
-  それ以外 (位置、草丈、色のムラ、タイルの繰り返しを隠すための歪み、視線をずらして葉を傾ける風) は 32 ピクセルごと
-  (カメラの近くでは 64 ピクセルごと) に計算します。フレーム時間が目標を超えると層の数を減らします。
-  雲の影の輪郭の鋭さは ``world.hpp`` の ``SHADOW_BEGIN`` と ``SHADOW_FULL`` で決まります。
-  湖 (``water.cpp``): 水位 (``World::waterLevel()``、草原の標高の範囲の下から 1 割) より低い窪地は水面です。
-  地形メッシュは水面の平面で切ります (水面下のセルは省き、岸が横切る三角形は CPU で平面にクリップ。交点はリングの
-  格子頂点の後ろに置く)。こうすると水面の板はメッシュ自身の汀線で地面と接し、レンダラが水面下に潜る地面と板を
-  並べ替える必要がなくなります (レンダラは重なるスパンの区間ごとに手前・奥を決めるので、切らないと遠くの岸が
-  スパン単位でギザギザになります)。水面はカメラを中心にした扇状の板 (後ろの扇形は省く) で、
-  水中に立つもの (岩) はスパンごとに板と並べ替えられて沈みます。色はスパンシェーダー
-  (:doc:`gfx3d/shader`。このサンプルは ``SHAPOGFX3D_SHADER=1`` でビルドし、必須です) が
-  塗ります。水面の傾きは波長 0.2〜20 m のサイン波 16 本の和で、それぞれ別の向きに、その波長の深水波の速さで進むので、
-  同じ模様は繰り返しません (各行はその解像度に合う 8 本を使います)。カメラがロールしないので、行に沿って水面上の点は
-  等間隔に動き、どの波の位相も列の 1 次式になります。傾きは 8 画素ごとに計算して間は直線で補間し、長い 3 本が
-  ほかの波の位相をずらし、風のムラが強さを変えます。色は、水面が映す仰角 (行の仰角 + 傾き) で引く表です:
-  空 (``Sky::rowColor``) と水自身の色をフレネル風の割合で混ぜ、もやの段階ごとに 1 本用意しておきます。
-  その上に、水の向こうの丘と木の写り込み (8 列ごとに「像がどの行まで届くか」をメッシュの高さから求めた輪郭。
-  手前と奥の陸 2 つまで。雲・岩・キューブは映りません)、太陽のきらめき (傾きが太陽を映す傾きに近いところ)、
-  浅瀬の砂 (起動時に作る 256 x 256、4 m 間隔の水深の表から) を重ねます。``water.hpp`` の
-  ``GRASSLAND3D_WATER_DETAIL`` を 1 にするときらめき、0 にすると写り込みも省けます
-  (キューブの環境マップの湖は envmap.cpp が別に計算します)。
-  水際は砂地です: 水面から約 0.2 m の高さまでは砂 (波打ち際は濡れた色)、約 0.5 m までで草に変わり、幅は岸に沿って
-  揺らぎます (``World::sandiness``、``world.hpp`` の ``SAND_FULL`` と ``SAND_END``)。草のシェーダーは、
-  砂の割合に応じた高さまでを砂にするので、背の高い葉ほど水際近くまで残ります。外側のリングでは砂の終わる高さで三角形をもう一度切ります。
-  木は水中には生えず、花は砂の出ない高さ (水面から 1 m 以上) にだけ生えます。完全に水没する岩は省き、蝶とカメラは水面より上に留まり (ディレクタの地面は
-  水面下では水面になり、湖のショットは岸からの視点を優先)、水面に映った太陽が水の上に見えるときはそこに
-  レンズフレアが出ます (``Water::sunImage``)。
-  木と岩 (``flora.cpp``) は起動時にメッシュを描いたテクスチャのビルボードで、近いものだけメッシュそのものになります
-  (レンダラの照明の上に、頂点シェーダーが雲の影ともやを物体ごとに 1 つの値で重ねます)。
-  木のビルボードは 1 枚の四角形ではなく、絵の中で色の付いた範囲を測って幹の細い帯と樹冠の広い帯の 2 枚にし、
-  透明な部分の走査を減らしています。木の半分は低木で、樹冠の上半分だけが地面に出ている形です
-  (遠くでは木の絵の樹冠の中心が地面に来るように立てたカード 1 枚)。
-  木の大きさは最大が最小の 3 倍 (4〜12 m) です。木は盆地や谷、湖のほとりなど周囲より低い場所に緩く集まり、
-  丘の上には稀にしか生えません (32 m 格子の各セルで、周囲 60 m と 120 m の地面のうち自分より高い割合を
-  ``World::lowness`` で求め、その割合のロジスティック曲線を確率として木を残します)
-  (広葉樹は幹の根元から 3 本の根 (幹と同じ色の三角錐) が地面に向かって伸び、幹は樹冠の下で 4 本の枝に分かれ、樹冠 (``crown.cpp``) は葉の玉 42 個の集まりです。
-  視線を玉ごとに 4 枚の殻 (外側ほど葉がまばらで、一番内側は閉じている) と交差させ、葉の形の表を引いて当たりを決め、
-  玉と樹冠全体の法線で照らします。毎フレーム全画素で計算すると重いので、近い木 (最大 10 本) の樹冠は画面上の大きさに応じて
-  64〜256 画素四方の「明るさの絵」にしておき、見る角度が約 1 ピクセル分ずれたら、もう 1 枚の絵に 1 フレームあたり 4096 画素ずつ
-  描き直して入れ替えます。絵は描いたときの目の方を向けて 3D 空間に立て、スパンシェーダーが色・もや・雲の影を
-  付けて貼ります。穴のない中央部は不透明な板に分けて、裏に隠れるものを描かないようにしています。
-  遠くの木の絵も同じ樹冠で描きます。
-  岩は 320 三角形の球を 13 枚の平面で削ってノイズで荒らしたもの (3 種類) で、頂点色に苔とくぼみの陰を、起動時に作る
-  128x128 の石のテクスチャにひびと地衣類を入れてあります。地面に近い部分は、頂点シェーダーが周囲の草または砂の色
-  (``Grass::averageColor``) に寄せるので、地面から生えているように馴染みます。遠くの岩の絵も同じ塗り方です)。ビルボードの足元は、ハイトフィールドではなく地形メッシュが
-  描く地面 (``Terrain::heightAt`` はメッシュの三角形に沿う) に置くので、遠くの粗いリングが斜面を横切る場所でも
-  浮きません。花は 48 m 以内の 1 m セルに最大 1 つずつ (どこにでもあり、密度マップの濃い場所ではより多く)、
-  4 m ブロック単位 (密度と視野判定はブロックごと、近い順) に訪れ、思い思いの向きに最大 20° 傾き
-  (LOD の切り替わりが目立たないように)、風に揺れます。
-  画面上の大きさで 3 段階の LOD があります: 約 18 ピクセル以上はポリゴン (6 角形の花びら 5 枚、
-  付け根が白で先端に向かって色づき、椀状に曲がる。茎はカメラを向いた細い三角形。計 21 三角形)、
-  4 ピクセル以上はそのポリゴンを横やや上から描いた絵のビルボード (頂点色で着色、カード距離の 60% までは線分の茎付き)、
-  それより遠くは点 (2 ピクセル、さらに遠くは 1 ピクセル) です。
-  空 (``sky.cpp``) のグラデーションは一番奥に置いた板で、スパンシェーダーが 1 行ごとの色で塗ります
-  (画面全体を覆うので背景クリアはしません)。
-  雲は α 付きテクスチャの板、太陽はグローとレンズフレアで、フレアの強さは太陽方向の雲の濃さで変わり、
-  キューブの面に映った太陽の像の位置にも小さなフレアが出ます (面は平面鏡なので、太陽の方向を面で鏡映した
-  向きに目から視線を飛ばし、面の平面と交わる点が像。像が面の内側にあり、目との間に他の立方体がない間だけ出て
-  (像までの線分と他の 7 個の立方体のスラブ判定)、面から外れた瞬間に消えます。
-  キューブが太陽を隠している間は太陽のフレアは出ません)。白い蝶 (``butterflies.cpp``) は
-  羽根 (輪郭を扇状に張ったもので、遠くでは 6 角形、カメラから 6 m 以内では 10 角形) を羽ばたかせながら
-  加算合成の 1 ピクセルの鱗粉 (``POINTS``) を落とします。一辺 88 m の鏡面キューブ 8 個 (``cubes.cpp``) が
-  200 m 上空でゆっくり回っていて (1 個ずつ順に 4 分の 1 回転)、起動時にブロックの中心から見た周囲の世界を
-  レンダラの ``ENV_MAP`` 用の 512x512 の環境マップ (``envmap.cpp``) にレイトレースします。テクセルごとに 1 本のレイを飛ばし、
-  水平線より上は空のグラデーション、太陽のにじみと円盤、雲を、下は地形 (``World::heightAt`` に沿ってレイを進め、
-  斜面の陰影・花・雲の影を付けて距離でもやに溶かし、水面と先に交わるところは湖の色)、木の樹冠と岩は楕円体として
-  テクセルの円錐を覆う割合で混ぜます (テクセルより小さいものも色が残ります)。雲は空に浮かぶビルボードと同じ絵から取ります。
-  デバイスでは数秒かかるので、その間は画面に進み具合のゲージを表示します (``Demo::setProgress`` と ``Demo::drawGauge``)。
-  環境マップの座標は頂点間で線形補間されるため、画面を覆うほど
-  近い面では補間の誤差が見えてしまいます (マップの中で地平線は曲線なので、面を横切る座標の直線が空→地面→空と
-  通ることがある)。そこでカメラに向いた面は近いほど細かく最大 6x6 の格子に分割して投入し、裏向きの面は投入しません。ディレクタ (``director.cpp``) は 20 秒ごとにカットを切り替えます
-  (キューブ・木・岩・花・蝶・風景を画面の中央から外して構図を取り、パン・ドリー・ズーム・ティルト・
-  オービット・上昇のいずれかで動かし、白にフェードアウト / フェードイン。木・低木・岩の内部になる視点は選ばず、
-  そのすぐ隣も避け、移動するカットは終点がそれらに入らないところまで短くします)。タップまたはクリックですぐに
-  フェードアウトに入ります (カメラの動きは白くなるまで続き、飛びません)。右上に薄くフレームレートを表示します。
-  ``?screen=WxH`` で画面サイズを変えられます (例: `480x480 <../example/grassland3d/?screen=480x480>`__、既定は 480x320)。
-- `shader3d <../example/shader3d/>`__: カスタムシェーダー (:doc:`gfx3d/shader`) の見本。市松模様の前で回る立方体・球・トーラスを、
-  シェーダーなし (灰色)、水面、氷、岩、金属、草、爬虫類の鱗、溶岩、トゥーン、木目のどれかで描きます。上のボタンでモデル、
-  下のボタンでシェーダーを選びます。モデルをドラッグすると回転し (離して 3 秒後に自動回転を再開)、
-  矢印をドラッグすると平行光の向きが変わります (光源は画面の手前側の半球に限ります)。
-  画像のテクスチャは使いません。``SHAPOGFX3D_SHADER=1`` が必須です。仕組みは次のとおりです (``shaders.cpp``)。
+- `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
+  Behind the character, two instances of an animated SVG (``assets/2d/pop_star.svg``, converted with ``svg2cpp``)
+  alternately pop every second at a random position, size and angle. The (AA) button at the bottom left
+  toggles antialiasing (pictures and area fills).
+  The 24 fps animation is interpolated every frame, and a ring of additive rectangles circles the character as it bobs up and down.
+  Drawing in the order: back half of the ring, character up to behind the left arm (``draw(g, 0, k)``), front half of the ring, rest of the character (``draw(g, k, n)``),
+  brings only the left arm in front of the ring. In the background, the same colorful line and filled stars as demo2d
+  fall diagonally while rotating. The (+) / (-) buttons at the right edge zoom in / out by factors of 2 (1/4 to 16x, changing smoothly),
+  and dragging anywhere else (swiping on a touch panel) scrolls. The frame rate and zoom factor are shown at the top left.
+  The part of the character under the mouse cursor (or touching finger) glows pink. Every frame, the pointer position is
+  mapped back to armature coordinates and converted, starting from the last slot in draw order, into each slot's image coordinates (``armatureToAttachment()``)
+  to find the first slot that hits an opaque pixel (i.e. the frontmost part); custom painting is enabled only for that slot
+  (``setCustomPaint()``), and ``rig::SlotPainter`` draws a silhouette with ``drawSilhouette()`` instead of the image.
+  Append ``?screen=WxH`` to the URL to change the screen size (e.g. `320x240 <../example/demorig/?screen=320x240>`__;
+  the default is 480x320).
+- `grassland3d <../example/grassland3d/>`__: A meadow under a summer sky. A demo made for the M5Stack CoreP4X (480x480);
+  the whole world is generated procedurally (``world.cpp``: hills, flower fields and cloud density from value noise, trees and rocks from seeded placement).
+  The terrain (``terrain.cpp``) is 4 nested rings centered on the camera (cells 0.5 / 2 / 8 / 32 m, each ring snapped to its grid);
+  heights, normals and sand fractions are cached per ring and rebuilt only when the snap position moves.
+  Grass (``grass.cpp``): a single span shader paints all rings like fur. The pixel's line of sight is lowered layer by layer from the top of the grass
+  (above the mesh, up to about 0.3 m) down to the mesh (2 to 20 layers depending on the grass's on-screen height), and where it hits the blade height map,
+  the height there and the per-blade tint look up a color table prepared for each brightness and haze step. The height map (1 m square, 128x128,
+  mipmapped) is made at startup by drawing blades one by one; there is no texture with a picture of grass.
+  The tint varies between dark green, bright green and yellow-green, mottled with noise at 3 scales (2 / 8 / 47 m), and within 4 m in height of the lake surface
+  it shifts toward yellow-green the closer it is to the water (``patchOf()``).
+  The search starts slightly above the results of the left neighbor and the row above, and 2 pixels share one search, so there are about 1.5 lookups per pixel.
+  The vertex colors are not colors but values passed to the shader (brightness = slope orientation and cloud shadow, steepness at which the line of sight hits the ground, sand fraction).
+  Everything else (position, grass height, color mottling, distortion to hide tile repetition, wind that tilts blades by shifting the line of sight) is computed every 32 pixels
+  (every 64 pixels near the camera). When the frame time exceeds the target, the number of layers is reduced.
+  The sharpness of cloud shadow edges is set by ``SHADOW_BEGIN`` and ``SHADOW_FULL`` in ``world.hpp``.
+  Lakes (``water.cpp``): hollows below the water level (``World::waterLevel()``, 10% up from the bottom of the meadow's elevation range) are water.
+  The terrain mesh is cut by the water plane (cells below the water are omitted, and triangles crossed by the shore are clipped to the plane on the CPU, with the intersection points placed
+  after the ring's grid vertices). This way the water sheet meets the ground at the mesh's own waterline, and the renderer does not need to sort the ground dipping below the water against the sheet
+  (the renderer decides front and back per interval of overlapping spans, so without the cut, distant shores become jagged
+  span by span). The water surface is a fan-shaped sheet centered on the camera (the fan behind is omitted), and
+  objects standing in the water (rocks) are sorted against the sheet per span and sink. The color is painted by a span shader
+  (:doc:`gfx3d/shader`; this sample is built with ``SHAPOGFX3D_SHADER=1``, which is required).
+  The water slope is the sum of 16 sine waves with wavelengths of 0.2 to 20 m, each traveling in its own direction at the deep-water wave speed for its wavelength, so
+  the same pattern never repeats (each row uses the 8 that suit its resolution). Since the camera does not roll, points on the water move
+  evenly along a row, and the phase of every wave is a linear function of the column. The slope is computed every 8 pixels and linearly interpolated in between; the 3 long waves
+  shift the phases of the others, and wind unevenness varies the strength. The color comes from a table indexed by the elevation the water reflects (row elevation + slope):
+  the sky (``Sky::rowColor``) and the water's own color mixed in a Fresnel-like ratio, with one table prepared per haze step.
+  On top of that come reflections of hills and trees across the water (an outline computed every 8 columns from the mesh heights as "down to which row the image reaches";
+  up to 2 layers of land, near and far; clouds, rocks and cubes are not reflected), sun glitter (where the slope is close to the slope that reflects the sun),
+  and sand in the shallows (from a 256 x 256 table of water depth at 4 m spacing, made at startup) are layered. Setting
+  ``GRASSLAND3D_WATER_DETAIL`` in ``water.hpp`` to 1 omits the glitter, and 0 omits the reflections too
+  (the lake in the cubes' environment map is computed separately by envmap.cpp).
+  The water's edge is sand: up to about 0.2 m above the water it is sand (wet-colored at the waterline), turning into grass by about 0.5 m, and the width
+  varies along the shore (``World::sandiness``, ``SAND_FULL`` and ``SAND_END`` in ``world.hpp``). The grass shader
+  makes sand up to a height that depends on the sand fraction, so taller blades remain closer to the water. On the outer rings, triangles are cut again at the height where the sand ends.
+  Trees do not grow in water, and flowers grow only at heights where no sand appears (1 m or more above the water). Rocks that are completely submerged are omitted, butterflies and the camera stay above the water (the director's ground
+  becomes the water surface below the water, and lake shots prefer viewpoints from the shore), and when the sun reflected in the water is visible above the water, a
+  lens flare appears there (``Water::sunImage``).
+  Trees and rocks (``flora.cpp``) are billboards with textures into which the meshes are drawn at startup; only nearby ones become the meshes themselves
+  (on top of the renderer's lighting, a vertex shader applies cloud shadow and haze as a single value per object).
+  A tree billboard is not a single quad: the colored extent in the picture is measured to split it into two strips, a narrow one for the trunk and a wide one for the crown,
+  reducing scanning of transparent areas. Half of the trees are shrubs, shaped as just the upper half of a crown showing above the ground
+  (in the distance, a single card stood up so that the center of the tree picture's crown is at the ground).
+  The largest tree is 3 times the size of the smallest (4 to 12 m). Trees loosely gather in places lower than their surroundings, such as basins, valleys and lakesides,
+  and only rarely grow on hilltops (for each cell of a 32 m grid, ``World::lowness`` computes the fraction of ground within 60 m and 120 m that is higher than the cell,
+  and a logistic curve of that fraction is used as the probability of keeping a tree).
+  From the base of a broadleaf tree's trunk, 3 roots (triangular pyramids the same color as the trunk) extend toward the ground, the trunk splits into 4 branches below the crown, and the crown (``crown.cpp``) is a cluster of 42 leaf balls.
+  The line of sight is intersected with 4 shells per ball (sparser leaves toward the outside, the innermost closed), a leaf-shape table is looked up to decide hits,
+  and the result is lit with the normals of the ball and of the whole crown. Computing every pixel every frame is heavy, so the crowns of nearby trees (up to 10) are kept as "brightness pictures" of
+  64 to 256 pixels square depending on their on-screen size; when the viewing angle shifts by about 1 pixel, the other picture is redrawn 4096 pixels per frame
+  and then swapped in. The picture is stood up in 3D space facing the eye at the time it was drawn, and a span shader applies color, haze and cloud shadow
+  as it pastes it. The hole-free central part is split off into an opaque sheet so that whatever is hidden behind it is not drawn.
+  Distant tree pictures are drawn with the same crown.
+  Rocks are 320-triangle spheres carved with 13 planes and roughened with noise (3 kinds), with moss and shading of hollows in the vertex colors, and cracks and lichen in a
+  128x128 stone texture made at startup. Parts near the ground are pulled by a vertex shader toward the surrounding grass or sand color
+  (``Grass::averageColor``), so they blend in as if growing out of the ground. Distant rock pictures are painted the same way). Billboards stand on the ground drawn by the terrain mesh,
+  not the height field (``Terrain::heightAt`` follows the mesh triangles), so they don't float even where a coarse distant ring crosses
+  a slope. Flowers are at most one per 1 m cell within 48 m (everywhere, more where the density map is dense),
+  visited in 4 m blocks (density and visibility tests per block, nearest first), each tilted up to 20° in its own direction
+  (so LOD switches are less noticeable), and sway in the wind.
+  There are 3 LOD levels by on-screen size: about 18 pixels or more is polygons (5 hexagonal petals,
+  white at the base and colored toward the tip, bent into a cup; the stem is a thin triangle facing the camera; 21 triangles in total),
+  4 pixels or more is a billboard of a picture of those polygons drawn from the side, slightly above (tinted by vertex color, with a line-segment stem up to 60% of the card distance),
+  and anything farther is a point (2 pixels, or 1 pixel even farther).
+  The sky (``sky.cpp``) gradient is a sheet placed at the very back, painted by a span shader with a color per row
+  (it covers the whole screen, so there is no background clear).
+  Clouds are sheets with alpha textures, and the sun is a glow and lens flare; the flare strength varies with the cloud density toward the sun,
+  and small flares also appear at the position of the sun's image reflected on cube faces (a face is a flat mirror, so a ray is cast from the eye in the direction of the sun
+  mirrored by the face, and the point where it meets the face's plane is the image. It appears only while the image is inside the face and no other cube is between it and the eye
+  (slab tests of the segment to the image against the other 7 cubes), and disappears the moment it leaves the face.
+  While a cube hides the sun, the sun's flare does not appear). White butterflies (``butterflies.cpp``) flap
+  their wings (outlines spanned as fans: hexagons in the distance, decagons within 6 m of the camera) while dropping
+  additive 1-pixel scales (``POINTS``). Eight mirror cubes 88 m on a side (``cubes.cpp``)
+  turn slowly 200 m up in the sky (one at a time, a quarter turn each), and at startup the surrounding world as seen from the center of the block is
+  ray-traced into a 512x512 environment map (``envmap.cpp``) for the renderer's ``ENV_MAP``. One ray is cast per texel;
+  above the horizon it gets the sky gradient, the sun's bloom and disc, and clouds; below, the terrain (the ray marches along ``World::heightAt``,
+  with slope shading, flowers and cloud shadows, fading into haze with distance, and the lake color where it meets the water first); tree crowns and rocks are treated as ellipsoids
+  and mixed in by the fraction of the texel's cone they cover (so things smaller than a texel still leave their color). Clouds are taken from the same pictures as the billboards floating in the sky.
+  This takes several seconds on the device, so a progress gauge is shown on screen meanwhile (``Demo::setProgress`` and ``Demo::drawGauge``).
+  Because environment map coordinates are linearly interpolated between vertices, on faces close enough to
+  cover the screen the interpolation error becomes visible (the horizon is a curve in the map, so a straight line of coordinates across a face can go
+  sky → ground → sky). So faces toward the camera are subdivided into a grid that is finer the closer they are, up to 6x6, before being submitted, and back faces are not submitted. The director (``director.cpp``) switches cuts every 20 seconds
+  (it frames cubes, trees, rocks, flowers, butterflies or scenery off the center of the screen, moves with one of pan, dolly, zoom, tilt,
+  orbit or rise, and fades out / in through white. It doesn't pick viewpoints inside trees, shrubs or rocks,
+  avoids spots right next to them, and shortens moving cuts so that their end point stays out of them). A tap or click immediately
+  starts the fade-out (the camera keeps moving until the screen is white, without jumping). The frame rate is shown faintly at the top right.
+  ``?screen=WxH`` changes the screen size (e.g. `480x480 <../example/grassland3d/?screen=480x480>`__; the default is 480x320).
+- `shader3d <../example/shader3d/>`__: A showcase of custom shaders (:doc:`gfx3d/shader`). A cube, sphere or torus spinning in front of a checkerboard is drawn
+  with no shader (gray), water, ice, rock, metal, grass, reptile scales, lava, toon or wood grain. The top buttons choose the model and
+  the bottom buttons the shader. Dragging the model rotates it (auto-rotation resumes 3 seconds after release), and
+  dragging the arrow changes the direction of the parallel light (the light is limited to the hemisphere on the viewer's side of the screen).
+  No image textures are used. ``SHAPOGFX3D_SHADER=1`` is required. It works as follows (``shaders.cpp``).
 
-  - 頂点シェーダーは法線を頂点色に入れてスパンシェーダーに渡します。スパンシェーダーは画面上の位置と深度から
-    モデル上の点を求めます (``eachPixel()``)。4 または 8 ピクセルごとに正確に計算し、間は線形補間します。
-  - 岩・溶岩・木目などの模様は、その点の 3 次元ノイズ (``Field``、16x16x16 の乱数表) から作るので、UV も継ぎ目もありません。
-    ノイズの傾きで法線を傾けて凹凸を付けます。ゆるやかに変わるノイズは 4 ピクセルごとに計算して補間します。
-  - 氷は、背景の市松模様が計算で求まることを利用し、屈折した視線の先の色を直接求めます。描画済みの画素は読まないので、
-    帯単位の描画でも使えます。
-  - 草は、葉の高さだけ膨らませたメッシュの面から視線を進め、葉の高さマップに当たったところを描きます。当たらなければ
-    何も描かないので、輪郭にも葉が出ます (このため ``BlendMode::ALPHA`` です)。
-  - 爬虫類の鱗は、半枚ずつずらした列に並べ、上に重なる鱗から順に調べます。色は鱗の中心のノイズで決めるので、
-    1 枚の中で模様が途切れません。
-  - トゥーンの輪郭線は、頂点シェーダーで少し膨らませ、裏返して黒く塗ったもう 1 つのモデルです。
+  - The vertex shader puts the normal into the vertex color and passes it to the span shader. The span shader finds the point on the model
+    from the screen position and depth (``eachPixel()``). It computes exactly every 4 or 8 pixels and linearly interpolates in between.
+  - Patterns such as rock, lava and wood grain are made from 3D noise at that point (``Field``, a 16x16x16 table of random numbers), so there are no UVs and no seams.
+    The normal is tilted by the noise gradient to add bumps. Slowly varying noise is computed every 4 pixels and interpolated.
+  - Ice takes advantage of the fact that the background checkerboard can be computed, and directly computes the color at the end of the refracted line of sight. It does not read already drawn pixels, so
+    it also works with band-by-band drawing.
+  - Grass advances the line of sight from the surface of the mesh inflated by the blade height and draws where it hits the blade height map. If it doesn't hit,
+    nothing is drawn, so blades appear on the silhouette too (hence ``BlendMode::ALPHA``).
+  - Reptile scales are arranged in rows offset by half a scale and are examined starting from the scales that overlap on top. Colors are decided by noise at the scale's center, so
+    the pattern is not broken within a scale.
+  - The toon outline is a second copy of the model, slightly inflated in the vertex shader, turned inside out and painted black.
 
-  ボタンの絵は、起動時に同じレンダラとシェーダーで描きます。既定の画面は 360x480 で、``?screen=WxH`` で変えられます
-  (縦長のみ。例: `240x320 <../example/shader3d/?screen=240x320>`__)。
+  The button pictures are drawn at startup with the same renderer and shaders. The default screen is 360x480; change it with ``?screen=WxH``
+  (portrait only; e.g. `240x320 <../example/shader3d/?screen=240x320>`__).
 
-shader3d 以外は 480x320 (demorig と grassland3d は指定したサイズ) の RGB565_SWAPPED バッファに描画し、``docs/example/viewer.js`` が RGB565_SWAPPED をキャンバスに展開しています。
+All except shader3d draw into a 480x320 (for demorig and grassland3d, the specified size) RGB565_SWAPPED buffer, and ``docs/example/viewer.js`` expands RGB565_SWAPPED onto the canvas.
 
-ソース
+Sources
 ================================================================================
 
 .. csv-table::
-   :header: "パス", "内容"
+   :header: "Path", "Contents"
 
-   "``example/wasm/demo2d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
-   "``example/wasm/demo3d/``", "同上"
-   "``example/common/demo2d/``", "demo2d のシーン (``scene.cpp``)。480x320 と 320x240 (コンパクト) の 2 つのレイアウトを持ち、帯単位で描画可能"
-   "``example/common/demo3d/``", "demo3d のシーンと 2D の背景 (``scene.cpp``)、タッチ端末向けのカメラ操作・ボタン・FPS 表示 (``demo3d.cpp``)。``model/`` に風車の生成スクリプト、``.glb``、生成ヘッダ"
-   "``example/wasm/demorig/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
-   "``example/common/demorig/``", "demorig のシーン (``scene.cpp``) とビュー・ボタン・FPS 表示 (``demorig.cpp``)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有。``model/rgb_chan.hpp`` と ``model/pop_star.hpp`` は ``make -C example/wasm/demorig model`` で ``assets/2d/`` から生成"
-   "``example/wasm/grassland3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
-   "``example/common/grassland3d/``", "grassland3d のシーン (``grassland3d.cpp`` と、地形・草・花木岩・空・蝶・キューブ・ディレクタの各ファイル)。ShapoGFX だけに依存し、WASM 版と M5Stack 版で共有"
-   "``example/wasm/shader3d/``", "``main.cpp`` (WASM エクスポートとネイティブ ``main()``)、``Makefile``、``CMakeLists.txt``"
-   "``example/common/shader3d/``", "shader3d の画面と操作 (``shader3d.cpp``)、シェーダー (``shaders.cpp``)、モデルのメッシュと数式 (``models.cpp``)。ShapoGFX だけに依存"
-   "``example/cyd/shader3d/``", "Cheap Yellow Display 版 shader3d の ESP-IDF プロジェクト (下記)。デモとボードのコンポーネントは ``example/cyd/components/``"
-   "``example/m5cores3/demorig/`` ほか", "M5Stack 版 demorig の ESP-IDF プロジェクト (下記)"
-   "``example/m5corep4x/grassland3d/``", "M5Stack CoreP4X 版 grassland3d の ESP-IDF プロジェクト (下記)"
-   "``example/m5cores3/grassland3d/``", "M5Stack CoreS3 版 grassland3d の ESP-IDF プロジェクト (下記)"
-   "``example/m5common/``", "M5Stack 版の共通コンポーネント (ShapoGFX、demorig / grassland3d の共通コード、M5Unified を使うフロントエンド)"
-   "``example/rp2350-touch-lcd-2/``", "Waveshare RP2350-Touch-LCD-2 版の demo2d / demo3d / demorig (Pico SDK のプロジェクト、下記)"
-   "``example/rp2common/``", "RP2350 版の共通部分 (ボード定義、クロック設定、パネル・タッチのドライバ、2 コアのフレームループ)"
-   "``docs/example/``", "``viewer.js`` (共通ビューア)、``style.css``、各デモの ``index.html`` と ``.wasm``"
+   "``example/wasm/demo2d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
+   "``example/wasm/demo3d/``", "Same as above"
+   "``example/common/demo2d/``", "The demo2d scene (``scene.cpp``). Has 2 layouts, 480x320 and 320x240 (compact), and can be drawn in bands"
+   "``example/common/demo3d/``", "The demo3d scene and 2D background (``scene.cpp``), and camera control, buttons and FPS display for touch devices (``demo3d.cpp``). ``model/`` holds the windmill generation script, the ``.glb`` and the generated header"
+   "``example/wasm/demorig/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
+   "``example/common/demorig/``", "The demorig scene (``scene.cpp``) and view, buttons and FPS display (``demorig.cpp``). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions. ``model/rgb_chan.hpp`` and ``model/pop_star.hpp`` are generated from ``assets/2d/`` with ``make -C example/wasm/demorig model``"
+   "``example/wasm/grassland3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
+   "``example/common/grassland3d/``", "The grassland3d scene (``grassland3d.cpp`` and files for the terrain, grass, flowers/trees/rocks, sky, butterflies, cubes and director). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions"
+   "``example/wasm/shader3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
+   "``example/common/shader3d/``", "The shader3d screen and controls (``shader3d.cpp``), shaders (``shaders.cpp``), and model meshes and formulas (``models.cpp``). Depends only on ShapoGFX"
+   "``example/cyd/shader3d/``", "ESP-IDF project for the Cheap Yellow Display version of shader3d (below). Demo and board components are in ``example/cyd/components/``"
+   "``example/m5cores3/demorig/`` etc.", "ESP-IDF projects for the M5Stack versions of demorig (below)"
+   "``example/m5corep4x/grassland3d/``", "ESP-IDF project for the M5Stack CoreP4X version of grassland3d (below)"
+   "``example/m5cores3/grassland3d/``", "ESP-IDF project for the M5Stack CoreS3 version of grassland3d (below)"
+   "``example/m5common/``", "Common components for the M5Stack versions (ShapoGFX, the common code of demorig / grassland3d, and front ends using M5Unified)"
+   "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
+   "``example/rp2common/``", "Common parts of the RP2350 versions (board definitions, clock setup, panel and touch drivers, dual-core frame loop)"
+   "``docs/example/``", "``viewer.js`` (common viewer), ``style.css``, and each demo's ``index.html`` and ``.wasm``"
 
-ネイティブ版は 1 フレームを PPM ファイルに書き出します (ブラウザなしで動作確認するため)。
+The native versions write one frame to a PPM file (to check behavior without a browser).
 
 .. code-block:: sh
 
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-   ./build/example/wasm/demo3d/demo3d frame.ppm 1.5    # 第 2 引数は経過秒
-   # demo2d: 経過秒、画面サイズ (320x240 以下はコンパクトなレイアウト)、バンド数
+   ./build/example/wasm/demo3d/demo3d frame.ppm 1.5    # the 2nd argument is elapsed seconds
+   # demo2d: elapsed seconds, screen size (320x240 or smaller uses the compact layout), number of bands
    ./build/example/wasm/demo2d/demo2d frame.ppm 1.5 320x240 4
-   # demorig: 経過秒、画面サイズ、倍率、画面中央に来るシーン上の点、バンド数、アンチエイリアス (1)、
-   # ポインタの画面座標 (その下のパーツが光る)
+   # demorig: elapsed seconds, screen size, zoom, scene point at the screen center, number of bands, antialiasing (1),
+   # pointer screen coordinates (the part under it glows)
    ./build/example/wasm/demorig/demorig frame.ppm 1.5 320x240 16 160 120 5 1 200 100
-   # grassland3d: 経過秒、画面サイズ、フレーム数、フレーム間隔 (秒)、環境マップの書き出し先 (省略可)。
-   # 複数フレームは frame-000.ppm, frame-001.ppm, ... に。書き出し先にはキューブの環境マップ (envmap.ppm) が書かれる
+   # grassland3d: elapsed seconds, screen size, number of frames, frame interval (s), environment map output directory (optional).
+   # Multiple frames go to frame-000.ppm, frame-001.ppm, ...; the cubes' environment map (envmap.ppm) is written to the output directory
    ./build/example/wasm/grassland3d/grassland3d frame.ppm 3 480x480 6 10 envmap_dir
-   # 環境変数 GRASSLAND3D_SUBJECT=n で全ショットを 1 つの被写体に、GRASSLAND3D_CAMERA=x,y,z,yaw,pitch
-   # (m、度) でカメラをそこに固定、GRASSLAND3D_TWO_ARENAS=1 で 2 面 (前のフレームを描きながら次を組み立てる) 形式にする
-   # (0 キューブ、1 木、2 岩、3 花、4 蝶、5 風景、6 湖)
+   # Environment variables: GRASSLAND3D_SUBJECT=n makes every shot use one subject, GRASSLAND3D_CAMERA=x,y,z,yaw,pitch
+   # (m, degrees) fixes the camera there, GRASSLAND3D_TWO_ARENAS=1 uses the two-scene form (assembling the next frame while drawing the previous one)
+   # (0 cubes, 1 trees, 2 rocks, 3 flowers, 4 butterflies, 5 scenery, 6 lake)
    GRASSLAND3D_SUBJECT=6 ./build/example/wasm/grassland3d/grassland3d lake.ppm 24 480x480 6 20
-   # shader3d: モデル (0 立方体、1 球、2 トーラス)、シェーダー (0〜9、ボタンの順)、経過秒、画面サイズ、バンド数、光源の方向 x,y,z
+   # shader3d: model (0 cube, 1 sphere, 2 torus), shader (0 to 9, in button order), elapsed seconds, screen size, number of bands, light direction x,y,z
    ./build/example/wasm/shader3d/shader3d frame.ppm 1 5 2 240x320 4 0.6,0.2,0.7
 
-WASM のビルド
+Building for WASM
 ================================================================================
 
-`Emscripten <https://emscripten.org/>`__ が必要です。
+`Emscripten <https://emscripten.org/>`__ is required.
 
 .. code-block:: sh
 
@@ -194,150 +194,150 @@ WASM のビルド
    (cd example/wasm/demorig && make)  # docs/example/demorig/demorig.wasm
    (cd example/wasm/grassland3d && make)  # docs/example/grassland3d/grassland3d.wasm
    (cd example/wasm/shader3d && make)  # docs/example/shader3d/shader3d.wasm
-   ./launch_web_server.sh             # docs/ を http://localhost:52880/ で配信
+   ./launch_web_server.sh             # serve docs/ at http://localhost:52880/
 
-``fetch()`` を使うため ``file://`` では動きません。WASM バイナリはリポジトリにコミットされており、
-``docs/`` を GitHub Pages でそのまま公開できます。
+It uses ``fetch()``, so it does not work from ``file://``. The WASM binaries are committed to the repository, so
+``docs/`` can be published on GitHub Pages as it is.
 
-Cheap Yellow Display 版 shader3d
+shader3d on the Cheap Yellow Display
 ================================================================================
 
-shader3d は Cheap Yellow Display (ESP32-2432S028R、240x320、抵抗膜式タッチ) でも動きます。ESP-IDF 5.5 の
-プロジェクトで、外部コンポーネントは使いません。
+shader3d also runs on the Cheap Yellow Display (ESP32-2432S028R, 240x320, resistive touch). It is an ESP-IDF 5.5
+project and uses no external components.
 
 .. code-block:: sh
 
    cd example/cyd/shader3d
-   ./build.sh          # ビルド (ESP-IDF は IDF_PATH、既定 ~/esp/esp-idf)
-   ./run.sh [PORT]     # ビルドして書き込み
-   ./monitor.sh [PORT] # シリアルログ (2 秒ごとのフレームレートと処理時間)
+   ./build.sh          # build (ESP-IDF from IDF_PATH, default ~/esp/esp-idf)
+   ./run.sh [PORT]     # build and flash
+   ./monitor.sh [PORT] # serial log (frame rate and processing times every 2 seconds)
 
-画面の向き、タッチの座標、色の並びは個体で違うため、初回起動時に画面の指示に従って校正します。結果は NVS に保存します。
-画面に触れたままリセットすると校正をやり直せます。
+Screen orientation, touch coordinates and color order differ between units, so calibrate by following the on-screen instructions at the first boot. The result is saved in NVS.
+Resetting while touching the screen redoes the calibration.
 
-フレームレートは球で 18 (草) 〜 42 (シェーダーなし)、最も重いトーラスの草で 13 fps 程度です。
-モデルのある 174 行だけを毎フレーム描いて転送し、ボタンは選択が変わったときだけ描き直します。
-32 行のストリップを 4 行ずつ 2 つのコアで分担して描き、その間に前のストリップを SPI DMA で送ります。
+The frame rate is 18 (grass) to 42 (no shader) fps with the sphere, and about 13 fps for grass on the heaviest model, the torus.
+Only the 174 rows containing the model are drawn and transferred every frame, and the buttons are redrawn only when the selection changes.
+Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
 
-M5Stack 版 demorig
+demorig on M5Stack
 ================================================================================
 
-demorig は M5Stack CoreS3 と Tab5 でも動きます。ESP-IDF 5.5 のプロジェクトで、画面の初期化とタッチパネルに
-M5Unified / M5GFX を使います (依存コンポーネントは初回ビルド時にダウンロードされます)。
-ShapoGFX はリポジトリ自身をコンポーネントとして取り込みます (:doc:`intro/getting_started` の「ESP-IDF で使う」参照)。
+demorig also runs on the M5Stack CoreS3 and Tab5. These are ESP-IDF 5.5 projects that use
+M5Unified / M5GFX for screen initialization and the touch panel (dependent components are downloaded on the first build).
+ShapoGFX is included by using the repository itself as a component (see "Using with ESP-IDF" in :doc:`intro/getting_started`).
 
 .. csv-table::
-   :header: "機種", "プロジェクト", "画面", "操作"
+   :header: "Model", "Project", "Screen", "Controls"
 
-   "M5Stack CoreS3", "``example/m5cores3/demorig/``", "320x240 (SPI 40 MHz)", "ボタンとスワイプ"
-   "M5Stack Tab5", "``example/m5tab5/demorig/``", "640x360 に描画し PPA で 2 倍に拡大して 1280x720 へ", "ボタンとスワイプ"
+   "M5Stack CoreS3", "``example/m5cores3/demorig/``", "320x240 (SPI 40 MHz)", "Buttons and swipes"
+   "M5Stack Tab5", "``example/m5tab5/demorig/``", "Drawn at 640x360 and scaled 2x by the PPA to 1280x720", "Buttons and swipes"
 
 .. code-block:: sh
 
    cd example/m5cores3/demorig
-   ./build.sh          # ビルド (ESP-IDF は IDF_PATH、既定 ~/esp/esp-idf)
-   ./run.sh [PORT]     # ビルドして書き込み
-   ./monitor.sh [PORT] # シリアルログ
+   ./build.sh          # build (ESP-IDF from IDF_PATH, default ~/esp/esp-idf)
+   ./run.sh [PORT]     # build and flash
+   ./monitor.sh [PORT] # serial log
 
-フレームは 60 行のストリップ単位で描画します。1 つのストリップの上半分をコア 0、
-下半分をコア 1 が同時に描き、描き終えたストリップを SPI DMA (Tab5 は PPA) で送る間に次のストリップを
-もう一方のバッファに描きます。シリアルログには 2 秒ごとにフレームレート、倍率、1 フレームあたりの時間
-(シーンの更新、コア 0 / コア 1 の描画、コア 1 の待ち、パネル転送の待ち) が出ます。
-``idf.py -DM5DEMORIG_DUAL_CORE=0 build`` でビルドすると、コア 0 だけで描画します (比較用、元に戻すには ``-DM5DEMORIG_DUAL_CORE=1``)。
-M5Stack 版はアトラスではなく画像ごとのテクスチャ (``model/rgb_chan_sep.hpp``、``--atlas-width 0``) を使います。
-パーツはフラッシュからキャッシュ経由で読まれ、行に余白のないぶんフレームあたりのキャッシュラインが 3 分の 1 減るためです
-(rgb_chan で 64 バイト 5133 ラインに対して 3464)。``scene.cpp`` は ``DEMORIG_MODEL_HEADER`` が定義されていればそのヘッダを使います。
+Frames are drawn in 60-row strips. Core 0 draws the upper half of a strip and core 1
+the lower half simultaneously, and while a finished strip is sent by SPI DMA (PPA on the Tab5), the next strip is drawn
+into the other buffer. Every 2 seconds the serial log shows the frame rate, zoom factor and per-frame times
+(scene update, core 0 / core 1 drawing, core 1 waiting, panel transfer waiting).
+Building with ``idf.py -DM5DEMORIG_DUAL_CORE=0 build`` draws on core 0 only (for comparison; ``-DM5DEMORIG_DUAL_CORE=1`` restores it).
+The M5Stack versions use per-image textures (``model/rgb_chan_sep.hpp``, ``--atlas-width 0``) instead of an atlas.
+The parts are read from flash through the cache, and without padding in the rows the cache lines per frame drop by a third
+(3464 versus 5133 64-byte lines for rgb_chan). ``scene.cpp`` uses the header given by ``DEMORIG_MODEL_HEADER`` if it is defined.
 
-CoreS3 は SPI 40 MHz で全画面を送るのに約 31 ms かかるので、フレームレートの上限は約 32 fps です。
-実測は等倍で CoreS3 24 fps、Tab5 42 fps です (2026-09-27、``--scale 0.4 --fit-rotate`` を 2 倍解像度の
-アセットに適用し、M5Stack 版は ``--atlas-width 0``)。経緯: ``--hull`` の前は CoreS3 23 fps / Tab5 26 fps、
-アトラスのモデルでは Tab5 が 30 fps。``--out-format auto`` (tie と bracelet 以外をキーカラー) では
-CoreS3 27 fps / Tab5 56 fps になりましたが、縁の画質が落ちすぎるので demorig では採用していません。
-Tab5 の伸びが大きいのは、パーツ全体が L2 キャッシュ (256 KB) に収まるかどうかで決まっているためです。
-オプションの効き方は :doc:`../tools/dbones2cpp` の「性能のためのオプションの選び方」を参照してください。キャラクタを拡大すると、重なったパーツの描画面積が増えるため描画が重くなります
-(320x240、x86-64 の実行命令数で、等倍の約 380 万に対して 2 倍以上では約 840 万)。
+The CoreS3 takes about 31 ms to send the full screen at SPI 40 MHz, so the frame rate is capped at about 32 fps.
+Measured at 1x: CoreS3 24 fps, Tab5 42 fps (2026-09-27, ``--scale 0.4 --fit-rotate`` applied to the double-resolution
+assets, and ``--atlas-width 0`` for the M5Stack versions). History: before ``--hull``, CoreS3 23 fps / Tab5 26 fps;
+with the atlas model, Tab5 30 fps. ``--out-format auto`` (key color for everything except tie and bracelet) gave
+CoreS3 27 fps / Tab5 56 fps, but degrades edge quality too much, so demorig does not use it.
+The Tab5's large gain is determined by whether all the parts fit in the L2 cache (256 KB).
+For how the options work, see "Choosing Options for Performance" in :doc:`../tools/dbones2cpp`. Zooming in on the character makes drawing heavier because the drawn area of overlapping parts grows
+(320x240, x86-64 instructions executed: about 3.8 million at 1x versus about 8.4 million at 2x or more).
 
-M5Stack CoreP4X 版 grassland3d
+grassland3d on M5Stack CoreP4X
 ================================================================================
 
-grassland3d は M5Stack CoreP4X (ESP32-P4 400 MHz、480x480 の MIPI-DSI パネル、タッチ) で動きます。
-demorig と同じく ESP-IDF 5.5 のプロジェクトで、``example/m5common/components/`` の ``grassland3d`` (シーン) と
-``m5grassland3d`` (M5Unified を使うフロントエンド。Tab5 版の PPA 出力を回転 0 と中央寄せに一般化したもの) を使い、
-M5GFX / M5Unified は 0.3.1 に固定しています。
+grassland3d runs on the M5Stack CoreP4X (ESP32-P4 400 MHz, 480x480 MIPI-DSI panel, touch).
+Like demorig it is an ESP-IDF 5.5 project; it uses ``grassland3d`` (the scene) and
+``m5grassland3d`` (a front end using M5Unified; the Tab5 version's PPA output generalized to rotation 0 and centering) from ``example/m5common/components/``,
+with M5GFX / M5Unified pinned to 0.3.1.
 
 .. code-block:: sh
 
    cd example/m5corep4x/grassland3d
-   ./build.sh          # ビルド
-   ./run.sh [PORT]     # ビルドして書き込み
-   ./monitor.sh [PORT] # シリアルログ
+   ./build.sh          # build
+   ./run.sh [PORT]     # build and flash
+   ./monitor.sh [PORT] # serial log
 
-シーンの更新と描画はパイプライン化しています。シーンを 2 面持ち (レンダラのアリーナが 2 つ)、
-コア 1 が表示中のフレームを描く間にコア 0 が次のフレームを組み立ててソートし、終わると描画に合流します。
-フレームは 40 行のストリップ単位で、空いているコアが順に取り (アトミックなカウンタ)、各コアは自分の 2 つのバッファ (内部 RAM)
-のうち一方に描きながら、もう一方を PPA で DSI のフレームバッファへ転送します (コアごとに PPA のクライアントを持つので、互いの転送を待ちません)。
-レンダーコンテキストはコアごとに 1 つです。タッチの反映は、パイプライン化しない場合より 1 フレーム遅れます。
-デモのプール (2 MB) とアリーナ (512 KB x 2) は PSRAM にあります (256 KB の L2 キャッシュのおかげで内部 RAM と速度が変わりません)。
-コードはフラッシュ (QIO 80 MHz) と PSRAM (XIP) から実行します。草の密度は 1/20 秒のフレーム時間を目標に増減します。
-シリアルログには 2 秒ごとにフレームレート、更新と各コアの描画時間 (描いたストリップ数つき)、三角形・草・線分の数、更新の段階ごとの時間が出ます。
-実測 (2026-12-12) は更新 13〜25 ms、コア 1 の描画 18〜35 ms (12 本中 8〜10 本)、コア 0 は更新後に 2〜4 本 (4〜11 ms) で、
-多くのカットで 36〜49 fps、木や岩がメッシュで描かれるほど近いカットやキューブが画面を覆うカットで 29〜30 fps です
-(パイプライン化前は 26〜38 fps と 21〜22 fps でした)。
+Scene update and drawing are pipelined. There are two scenes (two renderer arenas);
+while core 1 draws the frame being displayed, core 0 assembles and sorts the next frame, then joins the drawing when done.
+Frames are drawn in 40-row strips taken in turn by whichever core is free (an atomic counter); each core draws into one of its own 2 buffers (internal RAM)
+while transferring the other to the DSI frame buffer with the PPA (each core has its own PPA client, so they don't wait for each other's transfers).
+There is one render context per core. Touch input takes effect one frame later than without pipelining.
+The demo's pool (2 MB) and arenas (512 KB x 2) are in PSRAM (thanks to the 256 KB L2 cache, the speed is the same as internal RAM).
+Code runs from flash (QIO 80 MHz) and PSRAM (XIP). The grass density is adjusted to target a frame time of 1/20 second.
+Every 2 seconds the serial log shows the frame rate, the update and per-core drawing times (with the number of strips drawn), the numbers of triangles, grass and line segments, and the time of each update stage.
+Measured (2026-12-12): update 13 to 25 ms, core 1 drawing 18 to 35 ms (8 to 10 of 12 strips), core 0 2 to 4 strips (4 to 11 ms) after the update;
+36 to 49 fps in most cuts, and 29 to 30 fps in cuts close enough that trees and rocks are drawn as meshes or where a cube covers the screen
+(before pipelining: 26 to 38 fps and 21 to 22 fps).
 
-M5Stack CoreS3 版 grassland3d
+grassland3d on M5Stack CoreS3
 ================================================================================
 
-M5Stack CoreS3 (ESP32-S3 240 MHz、320x240 の SPI パネル、タッチ) でも、CoreP4X 版と同じコンポーネントで動きます。
-プロジェクトは ``example/m5cores3/grassland3d/`` で、使い方は CoreP4X 版と同じです。
-どちらも ``build_release.sh`` で、アドレス 0x0 に書き込む配布用のイメージを ``build_release/`` に作れます。
+It also runs on the M5Stack CoreS3 (ESP32-S3 240 MHz, 320x240 SPI panel, touch) with the same components as the CoreP4X version.
+The project is ``example/m5cores3/grassland3d/``, used the same way as the CoreP4X version.
+For both, ``build_release.sh`` creates a release image to be written at address 0x0 in ``build_release/``.
 
-PSRAM が遅いので、三角形を置くアリーナ (96 KB x 2) と、草のシェーダーおよび 3D 描画のコードを内部 RAM に置きます。
-地形のメッシュは三角形を 4 分の 1 に減らしています (``GRASSLAND3D_TERRAIN_CELLS=8``)。細かい三角形は草の行を短いスパンに分断し、
-スパンごとの準備が描画時間の大半を占めてしまうためです。
-フレームは 16 行のストリップ単位で、SPI DMA (40 MHz) で送ります。
-実測 (2026-12-14) は 20〜32 fps で、草や木が画面を占めるカットでは 20〜26 fps です。起動時の環境マップの計算に約 7 秒かかります。
+PSRAM is slow, so the arenas holding triangles (96 KB x 2) and the code for the grass shader and 3D drawing are placed in internal RAM.
+The terrain mesh has a quarter of the triangles (``GRASSLAND3D_TERRAIN_CELLS=8``). Small triangles break grass rows into short spans,
+and per-span setup would take up most of the drawing time.
+Frames are drawn in 16-row strips and sent by SPI DMA (40 MHz).
+Measured (2026-12-14): 20 to 32 fps, and 20 to 26 fps in cuts where grass or trees fill the screen. Computing the environment map at startup takes about 7 seconds.
 
-RP2350 版 (Waveshare RP2350-Touch-LCD-2)
+RP2350 version (Waveshare RP2350-Touch-LCD-2)
 ================================================================================
 
-demo2d、demo3d、demorig は `Waveshare RP2350-Touch-LCD-2 <https://www.waveshare.com/wiki/RP2350-Touch-LCD-2>`__
-(カメラ付きの -C も同じ) でも動きます。Pico SDK のプロジェクトで、2 インチ 240x320 のパネル (ST7789T3、SPI) を
-横に倒して 320x240 で使い、demo3d と demorig はタッチパネル (CST816D) で操作します。
+demo2d, demo3d and demorig also run on the `Waveshare RP2350-Touch-LCD-2 <https://www.waveshare.com/wiki/RP2350-Touch-LCD-2>`__
+(the -C with a camera as well). They are Pico SDK projects that use the 2-inch 240x320 panel (ST7789T3, SPI)
+turned sideways at 320x240; demo3d and demorig are controlled with the touch panel (CST816D).
 
 .. csv-table::
-   :header: "デモ", "プロジェクト", "操作"
+   :header: "Demo", "Project", "Controls"
 
-   "demo2d", "``example/rp2350-touch-lcd-2/demo2d/``", "なし (320x240 用のレイアウト、左下に FPS)"
-   "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "ドラッグでカメラを回転、(+) / (-) で距離"
-   "demorig", "``example/rp2350-touch-lcd-2/demorig/``", "ボタンとスワイプ (M5Stack 版と同じ)"
+   "demo2d", "``example/rp2350-touch-lcd-2/demo2d/``", "None (320x240 layout, FPS at the bottom left)"
+   "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "Drag to rotate the camera, (+) / (-) for distance"
+   "demorig", "``example/rp2350-touch-lcd-2/demorig/``", "Buttons and swipes (same as the M5Stack version)"
 
 .. code-block:: sh
 
    cd example/rp2350-touch-lcd-2
-   ./build.sh               # 3 つともビルド (<demo>/build/<demo>.uf2)
-   ./flash.sh demorig       # picotool で書き込み (.uf2 を RP2350 ドライブにコピーしても可)
+   ./build.sh               # build all 3 (<demo>/build/<demo>.uf2)
+   ./flash.sh demorig       # flash with picotool (copying the .uf2 to the RP2350 drive also works)
 
-Pico SDK は ``PICO_SDK_PATH`` (既定 ``~/pico/pico-sdk``) を使います。CPU は ARM (Cortex-M33) で、
-250 MHz (1.20 V) にオーバークロックし、パネルの SPI を 62.5 MHz で駆動します。フラッシュのクロックは
-クロックを上げる前に clk_sys / 3 (83 MHz) に設定します。SDK はシステムクロックの変更時に clk_peri を 48 MHz の
-USB PLL に切り替えるため、clk_peri を clk_sys / 2 (125 MHz) に設定し直しています。
-HardFault やハングでリブートした場合、次の起動時にその内容 (PC、各コアの位置) をシリアルに出します。フレームの描画は M5Stack 版と同じく 60 行のストリップ単位で、
-上半分をコア 0、下半分をコア 1 が同時に描き、前のストリップを DMA で送る間に次のストリップを描きます。
-demo3d はコアごとにレンダーコンテキストを使い (``Config::renderContexts = 2``)、3D 描画のコード全体を RAM に置きます
-(フラッシュから XIP キャッシュ経由で実行するとシーンの構築に 12.3 ms かかり 31 fps、RAM では 5.4 ms で 41 fps)。
-USB のシリアルには起動時にクロック設定、その後 2 秒ごとにフレームレートと各処理の時間が出ます。
-オプション (補間器パスの無効化、1 コア描画、画面の 180 度回転、demorig のアトラス版モデルなど) は
-``example/rp2350-touch-lcd-2/README.md`` を参照してください。
-1 フレームの転送に 19.7 ms かかるため、フレームレートの上限は約 50 fps です。
+The Pico SDK is taken from ``PICO_SDK_PATH`` (default ``~/pico/pico-sdk``). The CPU runs in ARM (Cortex-M33) mode,
+overclocked to 250 MHz (1.20 V), driving the panel SPI at 62.5 MHz. The flash clock is set to
+clk_sys / 3 (83 MHz) before raising the clock. Since the SDK switches clk_peri to the 48 MHz
+USB PLL when the system clock changes, clk_peri is set back to clk_sys / 2 (125 MHz).
+After a reboot caused by a HardFault or hang, its details (PC, position of each core) are printed to serial at the next boot. As in the M5Stack versions, frames are drawn in 60-row strips,
+with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
+demo3d uses a render context per core (``Config::renderContexts = 2``) and places all 3D drawing code in RAM
+(executing from flash through the XIP cache takes 12.3 ms to build the scene for 31 fps; from RAM it takes 5.4 ms for 41 fps).
+The USB serial shows the clock setup at boot, then the frame rate and the time of each stage every 2 seconds.
+For options (disabling the interpolator path, single-core drawing, rotating the screen 180 degrees, the atlas model for demorig, etc.) see
+``example/rp2350-touch-lcd-2/README.md``.
+Transferring one frame takes 19.7 ms, so the frame rate is capped at about 50 fps.
 
-新しいデモを作る
+Making a new demo
 ================================================================================
 
-``example/wasm/`` の既存デモをコピーし、``Makefile`` の ``demo3d`` を新しい名前に置き換えます。
-エクスポート関数は ``<name>_init``, ``<name>_frame(t[, yaw, pitch, dist])``, ``<name>_get_fb``,
-``<name>_get_width``, ``<name>_get_height`` の 5 つで、``docs/example/<name>/index.html`` から
-``startDemoViewer({wasm, prefix, camera})`` を呼ぶだけです。
-``startDemoViewer`` に ``screenQuery: true`` を渡すと URL の ``?screen=WxH`` を ``<name>_set_screen(w, h)`` に、
-``pointer: true`` を渡すとマウス / タッチを ``<name>_pointer_down(x, y)``, ``<name>_pointer_move(x, y)``,
-``<name>_pointer_up()`` に渡します (demorig が使っています)。モジュールが ``<name>_pointer_hover(x, y)`` と
-``<name>_pointer_leave()`` もエクスポートしていれば、ボタンを押していないマウスの移動とキャンバスからの退出も渡します。
+Copy an existing demo in ``example/wasm/`` and replace ``demo3d`` in the ``Makefile`` with the new name.
+There are 5 exported functions, ``<name>_init``, ``<name>_frame(t[, yaw, pitch, dist])``, ``<name>_get_fb``,
+``<name>_get_width`` and ``<name>_get_height``, and ``docs/example/<name>/index.html`` just calls
+``startDemoViewer({wasm, prefix, camera})``.
+Passing ``screenQuery: true`` to ``startDemoViewer`` forwards the URL's ``?screen=WxH`` to ``<name>_set_screen(w, h)``, and
+``pointer: true`` forwards mouse / touch input to ``<name>_pointer_down(x, y)``, ``<name>_pointer_move(x, y)`` and
+``<name>_pointer_up()`` (used by demorig). If the module also exports ``<name>_pointer_hover(x, y)`` and
+``<name>_pointer_leave()``, mouse movement without a button pressed and leaving the canvas are forwarded too.

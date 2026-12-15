@@ -1,7 +1,7 @@
-ピクセルフォーマットと色
+Pixel Formats and Colors
 ################################################################################
 
-ヘッダ: ``shapoco/gfx2d/pixel.hpp`` (``shapoco/gfx2d/gfx2d.hpp`` に含まれます)
+Header: ``shapoco/gfx2d/pixel.hpp`` (included by ``shapoco/gfx2d/gfx2d.hpp``)
 
 PixelFormat
 ================================================================================
@@ -11,24 +11,24 @@ PixelFormat
    enum class PixelFormat : uint8_t { GRAY1, RGB444, ARGB4444, RGB565_SWAPPED, RGB565 };
 
 .. csv-table::
-   :header: "値", "ビット/px", "メモリ上の配置", "ネイティブピクセル (レジスタ上の表現)"
+   :header: "Value", "Bits/px", "Memory layout", "Native pixel (in-register representation)"
 
-   "``GRAY1``", "1", "バイト内 MSB ファースト、1 = 白", "0 または 1"
-   "``RGB444``", "12", "2 ピクセルを 3 バイトに: ``R1G1``, ``B1R2``, ``G2B2``", "``0x0RGB``"
-   "``ARGB4444``", "16", "ネイティブ ``uint16_t``", "``0xARGB``、A = 15 で不透明"
-   "``RGB565_SWAPPED``", "16", "``uint16_t`` を CPU のバイト順に対してバイトスワップして格納。リトルエンディアンの CPU では byte0 = ``RRRRRGGG``, byte1 = ``GGGBBBBB``", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
-   "``RGB565``", "16", "ネイティブ ``uint16_t`` (CPU のバイト順)", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
+   "``GRAY1``", "1", "MSB first within a byte, 1 = white", "0 or 1"
+   "``RGB444``", "12", "2 pixels in 3 bytes: ``R1G1``, ``B1R2``, ``G2B2``", "``0x0RGB``"
+   "``ARGB4444``", "16", "Native ``uint16_t``", "``0xARGB``, A = 15 is opaque"
+   "``RGB565_SWAPPED``", "16", "``uint16_t`` stored byte-swapped relative to the CPU byte order. On a little-endian CPU, byte0 = ``RRRRRGGG``, byte1 = ``GGGBBBBB``", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
+   "``RGB565``", "16", "Native ``uint16_t`` (CPU byte order)", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
 
-各行はバイト境界から始まり、行の間隔は ``stride`` バイトです。
-``minStride(format, width)`` は幅 ``width`` を収める最小の stride を返します。
+Each row starts at a byte boundary, and rows are ``stride`` bytes apart.
+``minStride(format, width)`` returns the minimum stride that holds ``width`` pixels.
 
-「ネイティブピクセル」とは、後述のカーソルや変換関数がレジスタ上で扱う 1 ピクセルの値です。
-``RGB565_SWAPPED`` はメモリ上ではバイトスワップされていますが、レジスタ上では通常の 5/6/5 ビット並びです。
-2 つの 16 ビット形式の名前は固定のバイト順ではなく CPU との関係を表します (``RGB565`` は CPU の順のまま、
-``RGB565_SWAPPED`` はアクセスのたびに 2 バイトを入れ替える)。対象の CPU (ARM、Xtensa、RISC-V、x86、WebAssembly) は
-すべてリトルエンディアンなので、``RGB565_SWAPPED`` はメモリ上で上位バイトが先になり、8 ビットバスのディスプレイ転送順と一致します。
-``RGB565`` (既定で無効。``SHAPOGFX_FORMAT_RGB565=1`` で有効) は同じピクセルを CPU のバイト順のまま持つので、読み書きのたびのバイトスワップが要りません
-(バイト反転命令のない Xtensa (ESP32-S3) や RISC-V (ESP32-P4) で特に効きます)。
+A "native pixel" is the value of one pixel as handled in registers by the cursors and conversion functions described below.
+``RGB565_SWAPPED`` is byte-swapped in memory, but in registers it has the ordinary 5/6/5 bit layout.
+The names of the two 16-bit formats describe their relation to the CPU, not a fixed byte order (``RGB565`` keeps the CPU order,
+``RGB565_SWAPPED`` swaps the two bytes on every access). All target CPUs (ARM, Xtensa, RISC-V, x86, WebAssembly) are
+little-endian, so ``RGB565_SWAPPED`` has the high byte first in memory, which matches the transfer order of 8-bit bus displays.
+``RGB565`` (disabled by default; enabled with ``SHAPOGFX_FORMAT_RGB565=1``) holds the same pixels in CPU byte order, so no byte swap is needed on each read or write
+(especially effective on Xtensa (ESP32-S3) and RISC-V (ESP32-P4), which lack a byte-reverse instruction).
 
 BlendMode
 --------------------------------------------------------------------------------
@@ -38,21 +38,21 @@ BlendMode
    enum class BlendMode : uint8_t { NONE, ALPHA, ADD };
 
 .. csv-table::
-   :header: "値", "説明"
+   :header: "Value", "Description"
 
-   "``NONE``", "上書き"
-   "``ALPHA``", "αブレンド"
-   "``ADD``", "加算合成 (飽和)"
+   "``NONE``", "Overwrite"
+   "``ALPHA``", "Alpha blending"
+   "``ADD``", "Additive blending (saturating)"
 
-補助関数
+Helper functions
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``int bitsPerPixel(PixelFormat)``", "1 ピクセルのビット数"
-   "``uint32_t minStride(PixelFormat, int width)``", "最小の行ピッチ (バイト)"
-   "``bool isFormatEnabled(PixelFormat)``", "コンパイル時に有効化されているか"
+   "``int bitsPerPixel(PixelFormat)``", "Number of bits per pixel"
+   "``uint32_t minStride(PixelFormat, int width)``", "Minimum row pitch (bytes)"
+   "``bool isFormatEnabled(PixelFormat)``", "Whether the format is enabled at compile time"
 
 Color (ARGB8888)
 ================================================================================
@@ -61,82 +61,82 @@ Color (ARGB8888)
 
    using Color = uint32_t;  // 0xAARRGGBB
 
-2D API が受け取る唯一の色型です。α = 255 で不透明、0 で完全透明です。
-描画呼び出しごとに描画先のフォーマットへ変換されるので、フォーマットを意識せずに同じコードが使えます。
+The only color type the 2D API accepts. Alpha = 255 is opaque, 0 is fully transparent.
+It is converted to the destination format on each draw call, so the same code works regardless of the format.
 
-.. csv-table:: 定数 (``Colors`` 名前空間)
-   :header: "値", "色"
+.. csv-table:: Constants (``Colors`` namespace)
+   :header: "Value", "Color"
 
-   "``Colors::TRANSPARENT``", "完全透明 (0x00000000)"
-   "``Colors::BLACK`` / ``WHITE`` / ``GRAY`` / ``SILVER``", "黒 / 白 / 灰 / 銀"
-   "``Colors::RED`` / ``GREEN`` / ``BLUE``", "赤 / 緑 / 青"
-   "``Colors::YELLOW`` / ``CYAN`` / ``MAGENTA``", "黄 / シアン / マゼンタ"
+   "``Colors::TRANSPARENT``", "Fully transparent (0x00000000)"
+   "``Colors::BLACK`` / ``WHITE`` / ``GRAY`` / ``SILVER``", "Black / white / gray / silver"
+   "``Colors::RED`` / ``GREEN`` / ``BLUE``", "Red / green / blue"
+   "``Colors::YELLOW`` / ``CYAN`` / ``MAGENTA``", "Yellow / cyan / magenta"
 
-.. csv-table:: 生成と分解
-   :header: "関数", "説明"
+.. csv-table:: Construction and decomposition
+   :header: "Function", "Description"
 
-   "``Color makeColor(int r, int g, int b, int a = 255)``", "0..255 の成分から作る (範囲外はクランプ)"
-   "``Color makeColorF(float r, float g, float b, float a = 1)``", "0..1 の float から作る"
-   "``Color makeColorF(const colorf &)``", "``colorf`` (3D API の float 色) から作る"
-   "``Color makeColorHsv(int h, int s, int v, int a = 255)``", "HSV から作る。h は度 (任意の値を 0..359 に折り返す)、s, v は 0..255"
-   "``Color colorWithAlpha(Color, int a)``", "α だけ置き換える"
-   "``Color lerpColor(Color a, Color b, int t)``", "補間。t は 0..256 (256 で b)"
-   "``int colorA/R/G/B(Color)``", "成分の取り出し"
-   "``uint32_t colorAlpha64(Color)``", "α を 0..64 に変換 (ブレンド用)"
+   "``Color makeColor(int r, int g, int b, int a = 255)``", "From 0..255 components (out-of-range values are clamped)"
+   "``Color makeColorF(float r, float g, float b, float a = 1)``", "From 0..1 floats"
+   "``Color makeColorF(const colorf &)``", "From a ``colorf`` (the float color of the 3D API)"
+   "``Color makeColorHsv(int h, int s, int v, int a = 255)``", "From HSV. h is in degrees (any value wraps into 0..359), s and v are 0..255"
+   "``Color colorWithAlpha(Color, int a)``", "Replaces only the alpha"
+   "``Color lerpColor(Color a, Color b, int t)``", "Interpolation. t is 0..256 (256 gives b)"
+   "``int colorA/R/G/B(Color)``", "Extracts a component"
+   "``uint32_t colorAlpha64(Color)``", "Converts alpha to 0..64 (for blending)"
 
-フォーマット別の変換
+Per-format conversion
 ================================================================================
 
-各フォーマットのネイティブピクセルとの相互変換、および α ブレンド・加算合成の関数です。
-全て ``inline`` で、ピクセル単位のループ内で使うことを想定しています。
+Functions for converting to and from each format's native pixels, and for alpha and additive blending.
+All are ``inline`` and intended for use inside per-pixel loops.
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``uint32_t colorToNative(PixelFormat, Color)`` / ``Color nativeToColor(PixelFormat, uint32_t)``", "任意フォーマットとの相互変換"
+   "``uint32_t colorToNative(PixelFormat, Color)`` / ``Color nativeToColor(PixelFormat, uint32_t)``", "Conversion to and from any format"
    "``makeRgb565(r5, g6, b5)``, ``colorToRgb565``, ``rgb565ToColor``", "RGB565 (5/6/5)"
-   "``packRgb565(float r, g, b)`` / ``packRgb565(colorf)``", "float から RGB565 へ (四捨五入)"
-   "``packRgb565Swapped(...)``", "同上、ただし RGB565_SWAPPED のメモリ順 (バイトスワップ済み) で返す"
-   "``blendAlphaRgb565(dst, src, alpha64)``", "α ブレンド (α は 0..64)"
-   "``addSaturateRgb565(dst, r5, g6, b5)`` / ``addSaturateRgb565(dst, src)``", "飽和加算"
+   "``packRgb565(float r, g, b)`` / ``packRgb565(colorf)``", "float to RGB565 (rounded to nearest)"
+   "``packRgb565Swapped(...)``", "Same as above, but returned in RGB565_SWAPPED memory order (byte-swapped)"
+   "``blendAlphaRgb565(dst, src, alpha64)``", "Alpha blending (alpha is 0..64)"
+   "``addSaturateRgb565(dst, r5, g6, b5)`` / ``addSaturateRgb565(dst, src)``", "Saturating addition"
    "``makeRgb444``, ``colorToRgb444``, ``rgb444ToColor``, ``rgb565ToRgb444``, ``rgb444ToRgb565``, ``blendAlphaRgb444``, ``addSaturateRgb444``", "RGB444"
-   "``makeArgb4444``, ``colorToArgb4444``, ``argb4444ToColor``, ``blendAlphaArgb4444``, ``addSaturateArgb4444``", "ARGB4444。ブレンド結果の α は両者の合成 (union) になる"
-   "``colorToGray1``, ``rgb565ToGray1``, ``gray1ToColor``", "GRAY1 (輝度で 2 値化)"
-   "``bswap16(uint16_t)``", "バイトスワップ"
-   "``fill16(uint16_t *dst, int n, uint16_t v)``", "16bit 値の高速フィル (可能な限り 32bit 書き込み)"
+   "``makeArgb4444``, ``colorToArgb4444``, ``argb4444ToColor``, ``blendAlphaArgb4444``, ``addSaturateArgb4444``", "ARGB4444. The alpha of a blend result is the union of both"
+   "``colorToGray1``, ``rgb565ToGray1``, ``gray1ToColor``", "GRAY1 (thresholded by luminance)"
+   "``bswap16(uint16_t)``", "Byte swap"
+   "``fill16(uint16_t *dst, int n, uint16_t v)``", "Fast fill of 16-bit values (uses 32-bit writes where possible)"
    "``log2Floor(int)``", "floor(log2(v))"
 
-ピクセルカーソル
+Pixel cursors
 ================================================================================
 
-1 行のピクセルへ順次アクセスするための小さな構造体です。フォーマットごとに
-``CursorGray1``, ``CursorRgb444``, ``CursorArgb4444``, ``CursorRgb565Swapped``, ``CursorRgb565`` があり、いずれも同じインターフェイスを持ちます。
-2D・3D 両方のラスタライザの部品で、アプリケーションからも利用できます。
+Small structs for sequential access to the pixels of one row. There is one per format,
+``CursorGray1``, ``CursorRgb444``, ``CursorArgb4444``, ``CursorRgb565Swapped`` and ``CursorRgb565``, all with the same interface.
+They are building blocks of both the 2D and 3D rasterizers, and applications can use them too.
 
 .. code-block:: cpp
 
    struct CursorRgb565Swapped {
-     void init(void *line, int x);   // 行の先頭 line のピクセル x に位置付ける
-     uint32_t read() const;          // 現在のピクセル (ネイティブ表現)
-     void write(uint32_t native);    // 現在のピクセルに書く
-     void next();                    // 1 ピクセル進む
-     void skip(int n);               // n ピクセル進む
-     void fill(int n, uint32_t v);   // n ピクセルを v で埋めて進む
+     void init(void *line, int x);   // position at pixel x of the row starting at line
+     uint32_t read() const;          // current pixel (native representation)
+     void write(uint32_t native);    // write the current pixel
+     void next();                    // advance by 1 pixel
+     void skip(int n);               // advance by n pixels
+     void fill(int n, uint32_t v);   // fill n pixels with v and advance
    };
 
-``RGB444`` のカーソルは奇数 x のニブル境界、``GRAY1`` のカーソルはビット位置を内部で管理します。
+The ``RGB444`` cursor tracks the nibble boundary at odd x internally, and the ``GRAY1`` cursor tracks the bit position.
 
-テンプレート補助
+Template helpers
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "名前", "説明"
+   :header: "Name", "Description"
 
-   "``FormatTraits<F>``", "``Cursor`` 型、``fromColor()``, ``toColor()``, ``fromRgb565()`` を提供する"
-   "``blendNative<F>(dst, src, alpha64)``", "ネイティブピクセル同士の α ブレンド"
-   "``addNative<F>(dst, src)``", "ネイティブピクセル同士の飽和加算"
+   "``FormatTraits<F>``", "Provides the ``Cursor`` type, ``fromColor()``, ``toColor()`` and ``fromRgb565()``"
+   "``blendNative<F>(dst, src, alpha64)``", "Alpha blending between native pixels"
+   "``addNative<F>(dst, src)``", "Saturating addition between native pixels"
 
-例: 手書きのループで市松模様を書く
+Example: drawing a checkerboard with a hand-written loop
 --------------------------------------------------------------------------------
 
 .. code-block:: cpp
@@ -147,7 +147,7 @@ Color (ARGB8888)
      cur.init(pixels + y * 64, 0);
      for (int x = 0; x < 64; x++) {
        bool c = ((x >> 3) ^ (y >> 3)) & 1;
-       cur.write(g2::makeRgb565(c ? 31 : 8, c ? 63 : 16, c ? 31 : 8));  // ネイティブ 5/6/5
+       cur.write(g2::makeRgb565(c ? 31 : 8, c ? 63 : 16, c ? 31 : 8));  // native 5/6/5
        cur.next();
      }
    }

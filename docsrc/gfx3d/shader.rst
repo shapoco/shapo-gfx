@@ -1,22 +1,22 @@
-カスタムシェーダー
+Custom Shaders
 ################################################################################
 
-頂点の処理とスパン (横 1 行の連続したピクセル) の塗りつぶしを、マテリアル単位でアプリケーションの関数に
-置き換えられます。ヘッダは ``shapoco/gfx3d/shader.hpp`` です。
+Vertex processing and span filling (a run of consecutive pixels on one row) can be replaced per material with application functions.
+The header is ``shapoco/gfx3d/shader.hpp``.
 
-既定では無効です。ライブラリを ``SHAPOGFX3D_SHADER=1`` (ESP-IDF では ``CONFIG_SHAPOGFX3D_SHADER=y``) で
-ビルドしてください。無効のライブラリでもシェーダー付きのシーンはコンパイルでき、標準の描き方になります。
+Disabled by default. Build the library with ``SHAPOGFX3D_SHADER=1`` (``CONFIG_SHAPOGFX3D_SHADER=y`` on ESP-IDF).
+Even with it disabled, scenes with shaders compile and are drawn the standard way.
 
-ブラウザで動くサンプル `shader3d <../../example/shader3d/>`__ で、水面・氷・岩・金属・草・爬虫類の鱗・溶岩・トゥーン・木目の
-シェーダーを試せます。モデルと光の向きはドラッグで動かせます。ソースは
+The in-browser sample `shader3d <../../example/shader3d/>`__ lets you try water, ice, rock, metal, grass, reptile scales, lava, toon and wood grain
+shaders. The model and the light direction can be moved by dragging. The source is
 `example/common/shader3d/shaders.cpp <https://github.com/shapoco/shapo-gfx/blob/main/example/common/shader3d/shaders.cpp>`__
-です (解説は :doc:`../samples`)。
+(explained in :doc:`../samples`).
 
 .. code-block:: cpp
 
    #include "shapoco/gfx3d/shader.hpp"
 
-   // 画面の行ごとに色を変える
+   // change the color per screen row
    static void stripes(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
      if (a.screenY & 4) a.setColor(g2::RED);
      ctx.drawStandard(a);
@@ -30,18 +30,18 @@ Shader
 ================================================================================
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``VertexShader vertex``", "頂点シェーダー。nullptr なら標準の頂点処理"
-   "``SpanShader span``", "スパンシェーダー。nullptr なら標準の塗りつぶし"
-   "``void *user``", "両方のシェーダーに渡る任意のポインタ"
-   "``uint32_t flags``", "``ShaderFlags`` の組み合わせ"
+   "``VertexShader vertex``", "Vertex shader. If nullptr, standard vertex processing"
+   "``SpanShader span``", "Span shader. If nullptr, standard filling"
+   "``void *user``", "Arbitrary pointer passed to both shaders"
+   "``uint32_t flags``", "Combination of ``ShaderFlags``"
 
-マテリアルと同じく ``endRender()`` まで有効である必要があります。対象は三角形だけで、点と線は標準の描き方になります。
-スパンシェーダーを持つ ``Shader`` は 1 シーンに 7 個 (``SPAN_SHADER_MAX``) まで使えます。それを超えた分は標準の
-塗りつぶしになり、``Stats::shadersDropped`` に数えます。
+Like materials, it must stay valid until ``endRender()``. Only triangles are affected; points and lines are drawn the standard way.
+Up to 7 (``SPAN_SHADER_MAX``) ``Shader`` objects with a span shader can be used per scene. Any beyond that get the standard
+filling and are counted in ``Stats::shadersDropped``.
 
-頂点シェーダー
+Vertex Shaders
 ================================================================================
 
 .. code-block:: cpp
@@ -49,85 +49,85 @@ Shader
    void vertexShader(const g3::VertexShaderContext &ctx, const g3::Vertex &in,
                      uint16_t index, g3::VertexOut &out);
 
-``putPrimitive()`` の中で、頂点ごとに 1 回呼ばれます (頂点キャッシュが効きます)。
+Called once per vertex inside ``putPrimitive()`` (the vertex cache applies).
 
 .. csv-table::
-   :header: "``VertexOut``", "初期値", "説明"
+   :header: "``VertexOut``", "Initial value", "Description"
 
-   "``position``", "頂点の座標", "モデル空間。変換と投影はライブラリが行う"
-   "``viewOffset``", "0", "ビュー空間で足すオフセット。ビルボードの展開用"
-   "``color``", "白", "0〜1。そのまま格納され、ライト・頂点色・不透明度は適用されない"
-   "``uv``", "頂点の UV", "``Vertex::uv`` と同じ単位。``ENV_MAP`` でも頂点の UV が入っている"
+   "``position``", "Vertex position", "Model space. Transformation and projection are done by the library"
+   "``viewOffset``", "0", "Offset added in view space. For expanding billboards"
+   "``color``", "White", "0 to 1. Stored as is; lights, vertex color and opacity are not applied"
+   "``uv``", "Vertex UV", "Same units as ``Vertex::uv``. Holds the vertex UV even with ``ENV_MAP``"
 
-ライティングは自動では行いません。標準と同じ色は ``ctx.shade(in)``、環境マップの UV は ``ctx.environmentUV(in)`` で
-得られます。ほかに ``modelView`` (現在の行列)、``material``、``user``、``viewPosition()``、``viewNormal()``、
-ライトの値が使えます。
+Lighting is not applied automatically. The standard color is available from ``ctx.shade(in)``, and the environment map UV from ``ctx.environmentUV(in)``.
+``modelView`` (the current matrix), ``material``, ``user``, ``viewPosition()``, ``viewNormal()`` and
+the light values are also available.
 
-インタフェースは ``SHAPOGFX3D_FIXED_POINT=1`` でも float です。頂点シェーダー付きのマテリアルの頂点だけを変換するので、
-FPU のないコアではその分遅くなります。
+The interface is float even with ``SHAPOGFX3D_FIXED_POINT=1``. Only vertices of materials with a vertex shader are converted,
+so those are slower on cores without an FPU.
 
-スパンシェーダー
+Span Shaders
 ================================================================================
 
 .. code-block:: cpp
 
    void spanShader(const g3::SpanShaderContext &ctx, g3::SpanArgs &args);
 
-``render()`` の中で、実際に見えるスパンごとに呼ばれます。``args`` はシェーダー専用のコピーなので書き換えて構いません。
+Called inside ``render()`` for each actually visible span. ``args`` is a copy dedicated to the shader, so it may be modified.
 
 .. csv-table::
-   :header: "``SpanArgs``", "説明"
+   :header: "``SpanArgs``", "Description"
 
-   "``row``, ``format``", "描画先の行の先頭 (ピクセル 0) と形式"
-   "``x``, ``n``", "行の中の最初のピクセルとピクセル数"
-   "``screenX``, ``screenY``", "最初のピクセルの画面上の位置"
-   "``r, g, b``, ``dr, dg, db``", "頂点色 (0〜255 の 16.16) と 1 ピクセルあたりの増分"
-   "``u, v``, ``du, dv``", "テクスチャ座標 (テクセル単位の 16.16) と増分。スパンの両端で正確、間は線形"
-   "``z``, ``dz``", "NDC 深度 (8.24、小さいほど手前) と増分。``NO_DEPTH`` のレイヤでは 0"
-   "``texture``, ``log2w``, ``log2h``", "テクスチャとそのサイズの対数。なければ nullptr"
-   "``blend``, ``alpha64``", "ブレンドモードと不透明度 (0〜64)"
-   "``ctx``", "レンダコンテキストの番号"
+   "``row``, ``format``", "Start of the destination row (pixel 0) and its format"
+   "``x``, ``n``", "First pixel within the row and the number of pixels"
+   "``screenX``, ``screenY``", "Screen position of the first pixel"
+   "``r, g, b``, ``dr, dg, db``", "Vertex color (16.16, 0 to 255) and increment per pixel"
+   "``u, v``, ``du, dv``", "Texture coordinates (16.16 in texels) and increments. Exact at both ends of the span, linear in between"
+   "``z``, ``dz``", "NDC depth (8.24, smaller is closer) and increment. 0 in ``NO_DEPTH`` layers"
+   "``texture``, ``log2w``, ``log2h``", "Texture and the log2 of its size. nullptr if none"
+   "``blend``, ``alpha64``", "Blend mode and opacity (0 to 64)"
+   "``ctx``", "Render context number"
    "``user``", "``Shader::user``"
 
-``ctx.drawStandard(args)`` は、``args`` の内容で標準の塗りつぶしを行います。何度呼んでもよく、次のような使い方ができます。
+``ctx.drawStandard(args)`` does the standard filling with the contents of ``args``. It may be called any number of times, allowing uses such as:
 
-- ``setColor()`` / ``setTexture()``、``blend``、``alpha64`` を書き換えて描く
-- ``first(k)`` と ``advance(k)`` でスパンを分けて描く
-- 重ね描きする (下の例)
-- ``row`` / ``x`` / ``format`` を自前の行バッファに向けて描き、加工してから書き出す
+- Modifying ``setColor()`` / ``setTexture()``, ``blend`` and ``alpha64`` before drawing
+- Splitting the span with ``first(k)`` and ``advance(k)`` and drawing the parts
+- Drawing over it (example below)
+- Pointing ``row`` / ``x`` / ``format`` at your own row buffer, drawing, processing and then writing it out
 
-範囲のクリップは行わないので、``x`` と ``n`` は行の中に収めてください。
+No range clipping is done, so keep ``x`` and ``n`` within the row.
 
 .. code-block:: cpp
 
-   // 標準の絵の上に、距離に応じた霧を重ねる
+   // overlay distance-based fog on the standard image
    static void fog(const g3::SpanShaderContext &ctx, g3::SpanArgs &a) {
      ctx.drawStandard(a);
      a.setTexture(nullptr);
      a.setColor(FOG_COLOR);
      a.blend = g3::BlendMode::ALPHA;
-     a.alpha64 = fogAt(a.z);  // 0〜64
+     a.alpha64 = fogAt(a.z);  // 0 to 64
      ctx.drawStandard(a);
    }
 
-ピクセル単位で書くときは ``texelAt()``、``readPixel()``、``writePixel()`` がどの形式でも使えます。ピクセルごとに形式を
-判定するので、速さが必要なら ``(uint16_t *)args.row + args.x`` や ``gfx2d`` のカーソルを直接使ってください。
+For per-pixel writing, ``texelAt()``, ``readPixel()`` and ``writePixel()`` work with any format. They check the format for each pixel,
+so if you need speed, use ``(uint16_t *)args.row + args.x`` or ``gfx2d`` cursors directly.
 
-注意点
+Notes
 --------------------------------------------------------------------------------
 
-- 不透明なマテリアル (``BlendMode::NONE`` で、テクスチャが ARGB4444 でないもの) は背後を描かないので、
-  **全ピクセルを書く必要があります**。ピクセルを抜いたり背後と混ぜたりするなら ``ALPHA`` か ``ADD`` にします。
-- コンテキストを分けて 2 コアで描画すると、シェーダーも同時に動きます。作業領域は ``args.ctx`` で分けてください。
-- テクスチャ付きの ``u, v`` には、三角形ごとに異なるテクスチャサイズの整数倍のずれがあります。
-- 透視補正レベル 2 でも、シェーダー付きのスパンはレベル 1 と同じ補正になります。
-- RP2040 / RP2350 では interpolator を使えますが、``drawStandard()`` が ``interp0`` / ``interp1`` を上書きします。
-  シェーダーは RAM に置いてください (``__not_in_flash_func``)。
+- Opaque materials (``BlendMode::NONE`` with a texture that is not ARGB4444) do not draw what is behind them,
+  so **every pixel must be written**. To skip pixels or blend with what is behind, use ``ALPHA`` or ``ADD``.
+- When rendering on 2 cores with separate contexts, shaders also run concurrently. Separate work areas by ``args.ctx``.
+- For textured spans, ``u, v`` have a per-triangle offset of an integer multiple of the texture size.
+- Even at perspective correction level 2, spans with a shader get the same correction as level 1.
+- On RP2040 / RP2350 the interpolators can be used, but ``drawStandard()`` overwrites ``interp0`` / ``interp1``.
+  Place shaders in RAM (``__not_in_flash_func``).
 
-頂点シェーダーからスパンシェーダーへ値を渡す
+Passing Values from Vertex Shaders to Span Shaders
 ================================================================================
 
-色 (8 bit x 3、線形補間) と UV (16.16 x 2、透視補正付き) は、任意の値の受け渡しに使えます。
-``ShaderFlags::UV`` を付けると、テクスチャのないマテリアルでも UV が補間されます。このとき UV の 1.0 は
-``SpanArgs`` では 65536 で、範囲は ±30000、繰り返しの処理はされません。
-三角形のレコードはテクスチャ付きと同じ大きさになります。
+Colors (8 bit x 3, linearly interpolated) and UVs (16.16 x 2, perspective-corrected) can be used to pass arbitrary values.
+With ``ShaderFlags::UV``, UVs are interpolated even for materials without a texture. In that case UV 1.0 is
+65536 in ``SpanArgs``, the range is ±30000, and no wrapping is done.
+Triangle records become the same size as textured ones.

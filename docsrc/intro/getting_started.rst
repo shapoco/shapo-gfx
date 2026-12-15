@@ -1,75 +1,75 @@
-導入
+Getting started
 ################################################################################
 
-必要なもの
+Requirements
 ================================================================================
 
-- **C++17 対応コンパイラ** (GCC、Clang、Emscripten で確認)。
-  ライブラリのソースだけでなく、ヘッダをインクルードする利用側のコードも C++17 でコンパイルしてください。
-- ビルドに CMake 3.13 以降を使う場合は CMake。使わなくても構いません。
-- ツール (``bin/``) とドキュメント生成には Python 3 と ``requirements.txt`` の依存パッケージ。
+- **A C++17 compiler** (tested with GCC, Clang and Emscripten).
+  Compile not only the library sources but also your code that includes the headers as C++17.
+- CMake 3.13 or later, if you build with CMake. CMake is not required.
+- Python 3 and the packages in ``requirements.txt`` for the tools (``bin/``) and for generating the documentation.
 
-インストール
+Installation
 ================================================================================
 
-リポジトリを一度 clone し、環境変数 ``SHAPOGFX_PATH`` でその場所を指すのが標準的な使い方です。
-ビルドファイルからはパスを直接書かず、CMake と ESP-IDF では ``$ENV{SHAPOGFX_PATH}``、PlatformIO では
-``${sysenv.SHAPOGFX_PATH}`` としてこの変数を参照します。
+The standard setup is to clone the repository once and point the environment variable ``SHAPOGFX_PATH`` at it.
+Build files don't hard-code the path; they reference this variable as ``$ENV{SHAPOGFX_PATH}`` in CMake and ESP-IDF, and as
+``${sysenv.SHAPOGFX_PATH}`` in PlatformIO.
 
-1. ``${HOME}/sgfx/`` を作成し、そこに移動します。
+1. Create ``${HOME}/sgfx/`` and move into it.
 
    .. code-block:: sh
 
       mkdir -p ${HOME}/sgfx
       cd ${HOME}/sgfx
 
-2. リポジトリを clone します。
+2. Clone the repository.
 
    .. code-block:: sh
 
       git clone https://github.com/shapoco/shapo-gfx.git
 
-3. 環境変数 ``SHAPOGFX_PATH`` に ``${HOME}/sgfx/shapo-gfx`` を設定します。
-   新しいシェルでも有効にするには ``~/.bashrc`` (使っているシェルの設定ファイル) にも同じ行を追加してください。
+3. Set the environment variable ``SHAPOGFX_PATH`` to ``${HOME}/sgfx/shapo-gfx``.
+   To make it effective in new shells too, add the same line to ``~/.bashrc`` (the configuration file of your shell).
 
    .. code-block:: sh
 
       export SHAPOGFX_PATH=${HOME}/sgfx/shapo-gfx
       echo 'export SHAPOGFX_PATH=${HOME}/sgfx/shapo-gfx' >> ~/.bashrc
 
-CMake で使う
+Using with CMake
 ================================================================================
 
-自分のプロジェクトから ``add_subdirectory`` で取り込み、ターゲット ``shapoco::gfx`` にリンクします。
-Pico SDK のプロジェクトでも同じです。
+Add the library to your project with ``add_subdirectory`` and link to the target ``shapoco::gfx``.
+The same applies to Pico SDK projects.
 
 .. code-block:: cmake
 
    add_subdirectory($ENV{SHAPOGFX_PATH} shapo-gfx)
    target_link_libraries(your_target PRIVATE shapoco::gfx)
 
-ライブラリ単体でビルドしてサンプルとテストを実行するには次のようにします。
+To build the library on its own and run the samples and tests:
 
 .. code-block:: sh
 
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
    cmake --build build
-   ./build/example/wasm/demo2d/demo2d out2d.ppm   # 1 フレームを PPM に書き出す
+   ./build/example/wasm/demo2d/demo2d out2d.ppm   # write one frame to a PPM file
    ./build/example/wasm/demo3d/demo3d out3d.ppm
    ctest --test-dir build --output-on-failure
 
-.. csv-table:: CMake オプション
-   :header: "オプション", "既定値", "説明"
+.. csv-table:: CMake options
+   :header: "Option", "Default", "Description"
 
-   "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "空 (ライブラリ既定の 1)", "透視補正レベル 0 / 1 / 2 (:doc:`../gfx3d/concepts` 参照)"
-   "``SHAPOGFX_BUILD_EXAMPLES``", "トップレベル時 ON", "ネイティブ版サンプルをビルドする"
-   "``SHAPOGFX_BUILD_TESTS``", "トップレベル時 ON", "テストをビルドする"
+   "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "Empty (library default 1)", "Perspective correction level 0 / 1 / 2 (see :doc:`../gfx3d/concepts`)"
+   "``SHAPOGFX_BUILD_EXAMPLES``", "ON when top-level", "Build the native samples"
+   "``SHAPOGFX_BUILD_TESTS``", "ON when top-level", "Build the tests"
 
-ESP-IDF で使う
+Using with ESP-IDF
 ================================================================================
 
-リポジトリはそのまま ESP-IDF のコンポーネントになっています。コンポーネント名はディレクトリ名の ``shapo-gfx`` です。
-プロジェクトの ``CMakeLists.txt`` でコンポーネントのディレクトリに加えます。
+The repository is an ESP-IDF component as it is. The component name is the directory name, ``shapo-gfx``.
+Add it to the component directories in your project's ``CMakeLists.txt``.
 
 .. code-block:: cmake
 
@@ -78,36 +78,36 @@ ESP-IDF で使う
    include($ENV{IDF_PATH}/tools/cmake/project.cmake)
    project(your_project)
 
-ローカルに clone せずに使う場合は、代わりに ``main/idf_component.yml`` の依存関係に加えます。
-初回ビルド時に ``managed_components/shapo-gfx/`` へダウンロードされます。
+To use it without a local clone, add it to the dependencies in ``main/idf_component.yml`` instead.
+It is downloaded to ``managed_components/shapo-gfx/`` on the first build.
 
 .. code-block:: yaml
 
    dependencies:
      shapo-gfx:
        git: https://github.com/shapoco/shapo-gfx.git
-       version: v1.6.0    # タグ、ブランチまたはコミット
+       version: v1.6.0    # tag, branch or commit
 
-どちらの場合も、ShapoGFX を使うコンポーネントの ``REQUIRES`` に指定します。
+In either case, list it in ``REQUIRES`` of the components that use ShapoGFX.
 
 .. code-block:: cmake
 
    idf_component_register(SRCS "app_main.cpp" REQUIRES shapo-gfx)
 
-コンパイル時オプションは ``idf.py menuconfig`` の「ShapoGFX」で設定します。シンボル名はマクロ名に ``CONFIG_`` を
-付けたもので、``sdkconfig.defaults`` には次のように書きます。ピクセルフォーマットと ``SHAPOGFX_COORD_BITS`` は
-``REQUIRES`` したコンポーネントにも同じ値が渡るので、翻訳単位の間で食い違うことはありません。
+Compile-time options are set under "ShapoGFX" in ``idf.py menuconfig``. Symbol names are the macro names prefixed with
+``CONFIG_``; in ``sdkconfig.defaults`` write them as follows. The pixel formats and ``SHAPOGFX_COORD_BITS`` are
+passed with the same values to components that ``REQUIRES`` it, so they cannot disagree between translation units.
 
 .. code-block:: kconfig
 
    CONFIG_SHAPOGFX_FORMAT_GRAY1=n
    CONFIG_SHAPOGFX_FORMAT_RGB444=n
 
-``SHAPOGFX3D_DEPTH_BITS`` は ``CONFIG_SHAPOGFX3D_DEPTH_BITS_32`` / ``_16``、``SHAPOGFX2D_FPU_SQRT`` は
-``CONFIG_SHAPOGFX2D_FPU_SQRT_AUTO`` / ``_ON`` / ``_OFF``、``SHAPOGFX2D_FIXED_POINT`` は
-``CONFIG_SHAPOGFX2D_FIXED_POINT_AUTO`` / ``_ON`` / ``_OFF`` から選びます。
+``SHAPOGFX3D_DEPTH_BITS`` is chosen from ``CONFIG_SHAPOGFX3D_DEPTH_BITS_32`` / ``_16``, ``SHAPOGFX2D_FPU_SQRT`` from
+``CONFIG_SHAPOGFX2D_FPU_SQRT_AUTO`` / ``_ON`` / ``_OFF``, and ``SHAPOGFX2D_FIXED_POINT`` from
+``CONFIG_SHAPOGFX2D_FIXED_POINT_AUTO`` / ``_ON`` / ``_OFF``.
 
-clone したリポジトリを ``idf_component.yml`` から参照することもできます。
+You can also reference a cloned repository from ``idf_component.yml``.
 
 .. code-block:: yaml
 
@@ -117,14 +117,14 @@ clone したリポジトリを ``idf_component.yml`` から参照することも
 
 .. note::
 
-   ``EXTRA_COMPONENT_DIRS`` や ``idf_component.yml`` の ``path:`` で参照した場合、コンポーネント名は clone した
-   ディレクトリの名前になります。``idf_component.yml`` のキーと ``REQUIRES`` は必ずその名前 (標準の配置では
-   ``shapo-gfx``) にしてください。キーが違うと ``Failed to resolve component`` のエラーになります。
+   When referenced through ``EXTRA_COMPONENT_DIRS`` or ``path:`` in ``idf_component.yml``, the component name is the name
+   of the cloned directory. The key in ``idf_component.yml`` and ``REQUIRES`` must use that name (``shapo-gfx`` in the
+   standard layout). A different key results in a ``Failed to resolve component`` error.
 
-PlatformIO で使う
+Using with PlatformIO
 ================================================================================
 
-リポジトリのルートに ``library.json`` があるので、PlatformIO のライブラリとしてそのまま利用できます。
+There is a ``library.json`` at the repository root, so it can be used as a PlatformIO library as it is.
 
 .. code-block:: ini
 
@@ -133,21 +133,21 @@ PlatformIO で使う
    board = seeed_xiao_esp32s3
    framework = arduino
    lib_deps = symlink://${sysenv.SHAPOGFX_PATH}
-   ; ヘッダが C++17 を要求する。多くのコアは既定が gnu++11 のため上書きする
+   ; The headers require C++17. Many cores default to gnu++11, so override it
    build_unflags = -std=gnu++11
    build_flags = -std=gnu++17
 
-``lib_deps`` には GitHub の URL (``https://github.com/shapoco/shapo-gfx.git``、ブランチやタグは ``...git#v0.1.0``)
-や相対パス (``symlink://../shapo-gfx``) も指定できます。
+``lib_deps`` also accepts a GitHub URL (``https://github.com/shapoco/shapo-gfx.git``; for a branch or tag, ``...git#v0.1.0``)
+or a relative path (``symlink://../shapo-gfx``).
 
-``build_unflags`` / ``build_flags`` は **利用側のコード** のためのものです。
-ライブラリ自身のソースは ``library.json`` が ``-std=gnu++17`` を指定するので、これがなくてもビルドできますが、
-ヘッダをインクルードする側のコードは C++17 でコンパイルする必要があります
-(C++17 未満の場合は ``config.hpp`` が分かりやすいエラーメッセージを出します)。
-既定の規格はコアによって異なるため、``build_unflags`` には ``-std=gnu++11 -std=gnu++14`` のように
-複数列挙しても構いません (存在しないフラグは無視されます)。
+``build_unflags`` / ``build_flags`` are for **your code**.
+The library's own sources build without them because ``library.json`` specifies ``-std=gnu++17``, but
+code that includes the headers must be compiled as C++17
+(below C++17, ``config.hpp`` emits an easy-to-understand error message).
+Since the default standard differs between cores, you may list several in ``build_unflags``, such as
+``-std=gnu++11 -std=gnu++14`` (flags that are not present are ignored).
 
-ピクセルフォーマットの無効化などのコンパイル時オプションも ``build_flags`` に書きます。
+Compile-time options such as disabling pixel formats also go in ``build_flags``.
 
 .. code-block:: ini
 
@@ -156,71 +156,71 @@ PlatformIO で使う
        -D SHAPOGFX_FORMAT_GRAY1=0
        -D SHAPOGFX_FORMAT_RGB444=0
 
-CMake も PlatformIO も使わない
+Using without CMake or PlatformIO
 ================================================================================
 
-``include/`` をインクルードパスに加え、``src/gfx2d/*.cpp``、``src/gfx2d/font/*.cpp`` (同梱 LVGL フォント)、``src/gfx3d/*.cpp`` を C++17 でコンパイルします。
-コンパイル時オプションは全て単純なマクロです。
+Add ``include/`` to the include path and compile ``src/gfx2d/*.cpp``, ``src/gfx2d/font/*.cpp`` (bundled LVGL fonts) and ``src/gfx3d/*.cpp`` as C++17.
+All compile-time options are plain macros.
 
-コンパイル時オプション
+Compile-time options
 ================================================================================
 
 .. csv-table::
-   :header: "マクロ", "既定値", "効果"
+   :header: "Macro", "Default", "Effect"
 
-   "``SHAPOGFX_FORMAT_GRAY1`` / ``SHAPOGFX_FORMAT_RGB444`` / ``SHAPOGFX_FORMAT_ARGB4444`` / ``SHAPOGFX_FORMAT_RGB565_SWAPPED``", "1", "0 にするとそのピクセルフォーマットのコードを 2D・3D 両方から除去する。無効化したフォーマットの Surface / Texture は無視される"
-   "``SHAPOGFX_FORMAT_RGB565``", "0", "1 でネイティブバイト順の RGB565 を有効にする"
-   "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "1", "テクスチャ座標の透視補正レベル (``gfx3d.cpp`` のコンパイルにのみ影響)"
-   "``SHAPOGFX3D_PERSPECTIVE_STEP``", "16", "レベル 2 でテクスチャ座標を正確に求める間隔 (ピクセル、2 の冪。``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_GOURAUD_STEP``", "1 (RP2040 / RP2350 では 4)", "テクスチャ付き・グーロー補間の線分で、テクセルに乗じる頂点色を更新する間隔 (ピクセル、16 以下の 2 の冪)。4 にするとテクスチャ付きピクセルの処理が少し軽くなり、色は 4 ピクセル単位で一定になる (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX_COORD_BITS``", "11", "スクリーン座標と Surface の幅・高さのビット数 (1〜15)。``2^bits - 1`` ピクセルを超える Surface は 2D の描画先として拒否され、3D の ``init()`` は失敗する。全翻訳単位で同じ値にすること"
-   "``SHAPOGFX3D_RP2_INTERP``", "RP2 で 1、他は 0", "RP2040 / RP2350 (Pico SDK) で 16 ビットテクセルの参照とグーロー補間の色の歩進に SIO interpolator (``interp0`` / ``interp1``) を使う。RP2 と判定され (``PICO_RP2040`` / ``PICO_RP2350``)、``hardware/interp.h`` が見えるとき既定で有効。``hardware_interp`` のリンクが必要。0 で無効 (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX2D_RP2_INTERP``", "RP2 で 1、他は 0", "RP2040 / RP2350 (Pico SDK) で、回転・せん断した ``drawImage()`` のうちストライドが 2 の冪の 16 ビット画像のピクセル参照に SIO interpolator (``interp0``) を使う。判定は ``SHAPOGFX3D_RP2_INTERP`` と同じ。``hardware_interp`` のリンクが必要。0 で無効 (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_FPU_SQRT``", "FPU があれば 1、他は 0", "軸に平行な楕円の各行の幅を求める整数平方根を FPU の ``sqrtf()`` から始めて正確な床に補正する (結果は純整数の平方根と同じで、FPU のないコアはそちらを使う)。コンパイラの FPU 判定 (``__ARM_FP``、``__riscv_flen``、ESP32-S3 / P4、x86、AArch64、WebAssembly) で決まり、0 か 1 で上書きできる (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_FIXED_POINT``", "FPU があれば 0、他は 1", "1 で、変換付きの ``drawImage()`` / ``drawSilhouette()`` の画像ごとの準備 (逆行列、バウンディングボックス、多角形の境界) と ``rig::Instance`` の行列計算を float ではなく固定小数点で行う。float がライブラリ呼び出しになる FPU のないコア向け (Cortex-M3 でリグ主体の 1 フレームの命令数が約 0.7 倍)。FPU のあるコアでは float のほうが短い。判定は ``SHAPOGFX2D_FPU_SQRT`` と同じで、0 / 1 で上書きできる。テクセルの境界上のピクセルが隣の色になることがある (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_TRANSFORM``", "1", "0 で 2D の変換行列を除去する。``setTransform()`` などは何もせず、常に単位行列になる (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_BLEND``", "1", "0 で 2D のブレンドモード (``ALPHA`` 以外) と不透明度を除去する。``setBlend()`` は何もしない (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_COLOR_KEY``", "1", "0 で ``drawImage()`` のカラーキーを除去する。``setColorKey()`` は何もしない (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_STACK_DEPTH``", "16", "2D のステートスタックの段数 (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_RIG``", "1", "0 でボーンアニメーション (``rig.hpp``) を除去する。``rig::Instance::init()`` は false を返し、他は何もしない (``src/gfx2d`` のみ)"
-   "``SHAPOGFX2D_ANTIALIAS``", "1", "0 でベクタ描画 (``fillPath()`` など) と面の塗りつぶしのアンチエイリアスを除去する。``setAntialias()`` に関係なく多角形と同じ描き方になる (``src/gfx2d`` のみ)"
-   "``SHAPOGFX_ARCH_SPLIT_MUL64``", "Cortex-M0/M0+ と ESP8266 で 1、他は 0", "1 にすると 32x32→64 ビットの積をライブラリ呼び出しでなく 16x16 ビットの積 4 つで作る (乗算器が下位 32 ビットしか出さないコア向け。固定小数点の頂点段・セットアップ・透視補正除算)。結果は同じ"
-   "``SHAPOGFX_PIE``", "ESP32-S3 / ESP32-P4 で 1、他は 0", "1 にすると、RGB565 / RGB565_SWAPPED のターゲットの行処理をチップの 128 ビット SIMD (PIE、``src/common/pie.hpp``) で行う: 単色の塗り・ブレンド・加算、アルファ付き Color の書き込み (グラデーション、アンチエイリアスの縁、LVGL フォント)、ARGB4444 スプライト (等倍・拡大縮小・変換付き)、1 ビットマスク (文字、``drawBitmap()``)、3D の 16 ビットテクスチャのスパン (不透明またはテクセルのアルファでブレンド。スムーズシェーディングの色は 8 ピクセルごと、``SHAPOGFX3D_GOURAUD_STEP`` 8 相当)。結果は同じで、ピクセルあたりのサイクルは 1/3〜1/7。割り込みハンドラからの描画には使えない。Kconfig では ``CONFIG_SHAPOGFX_PIE``"
-   "``SHAPOGFX_ARCH_WORD_LOADS``", "ESP8266 で 1、他は 0", "1 にすると、拡大縮小・変換付きの ``drawImage()`` / ``drawSilhouette()`` の元画像の画素 (GRAY1 と 16 ビットのフォーマット) と、``drawBitmap()`` や文字のビットを、それを含む 4 バイト境界の 32 ビットワードで読む (定数データの 8 / 16 ビットのロードが遅いコア向け。ESP8266 は Flash 上のデータに対するそれを例外ハンドラでエミュレートする)。リトルエンディアンが前提。結果は同じ"
-   "``SHAPOGFX3D_DEPTH_BITS``", "32", "レコードの深度の精度 (32 または 16)。16 で深度付きレコードが 4 バイト小さくなる (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_TEXTURE``", "1", "0 でテクスチャ/環境マッピングを除去 (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_GOURAUD``", "1", "0 でフラットシェーディングになる (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_BLEND``", "1", "0 で半透明を除去し、全て不透明に描く (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 で線分 / 点のプリミティブを除去 (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_SHADER``", "0", "1 でカスタムシェーダー (:doc:`../gfx3d/shader`) を有効にする。0 では ``Material::shader`` を無視する (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_STACK_DEPTH``", "16", "行列スタックの段数 (``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_VCACHE_SIZE``", "64", "頂点キャッシュのエントリ数 (2 の冪。``gfx3d.cpp`` のみ)"
-   "``SHAPOGFX3D_LAYER_MAX``", "8", "1 シーンに持てるレイヤ数 (1〜128。``gfx3d.cpp`` のみ)"
+   "``SHAPOGFX_FORMAT_GRAY1`` / ``SHAPOGFX_FORMAT_RGB444`` / ``SHAPOGFX_FORMAT_ARGB4444`` / ``SHAPOGFX_FORMAT_RGB565_SWAPPED``", "1", "0 removes the code for that pixel format from both 2D and 3D. Surfaces / Textures in a disabled format are ignored"
+   "``SHAPOGFX_FORMAT_RGB565``", "0", "1 enables RGB565 in native byte order"
+   "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "1", "Perspective correction level for texture coordinates (affects only the compilation of ``gfx3d.cpp``)"
+   "``SHAPOGFX3D_PERSPECTIVE_STEP``", "16", "Interval at which level 2 computes texture coordinates exactly (pixels, power of two; ``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_GOURAUD_STEP``", "1 (4 on RP2040 / RP2350)", "Interval at which textured, Gouraud-interpolated spans update the vertex color multiplied into texels (pixels, power of two up to 16). 4 makes textured pixel processing slightly lighter, and the color becomes constant per 4 pixels (``gfx3d.cpp`` only)"
+   "``SHAPOGFX_COORD_BITS``", "11", "Number of bits for screen coordinates and Surface width and height (1 to 15). Surfaces larger than ``2^bits - 1`` pixels are rejected as 2D destinations, and 3D ``init()`` fails. Must be the same in all translation units"
+   "``SHAPOGFX3D_RP2_INTERP``", "1 on RP2, 0 otherwise", "On RP2040 / RP2350 (Pico SDK), uses the SIO interpolators (``interp0`` / ``interp1``) for 16-bit texel lookups and for stepping Gouraud-interpolated colors. Enabled by default when RP2 is detected (``PICO_RP2040`` / ``PICO_RP2350``) and ``hardware/interp.h`` is visible. Requires linking ``hardware_interp``. 0 disables it (``gfx3d.cpp`` only)"
+   "``SHAPOGFX2D_RP2_INTERP``", "1 on RP2, 0 otherwise", "On RP2040 / RP2350 (Pico SDK), uses the SIO interpolator (``interp0``) for pixel lookups in rotated or sheared ``drawImage()`` of 16-bit images whose stride is a power of two. Detection is the same as ``SHAPOGFX3D_RP2_INTERP``. Requires linking ``hardware_interp``. 0 disables it (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_FPU_SQRT``", "1 if there is an FPU, 0 otherwise", "The integer square root that gives the width of each row of an axis-aligned ellipse starts from the FPU's ``sqrtf()`` and is corrected to the exact floor (the result is the same as the pure integer square root, which cores without an FPU use). Determined by the compiler's FPU detection (``__ARM_FP``, ``__riscv_flen``, ESP32-S3 / P4, x86, AArch64, WebAssembly); can be overridden with 0 or 1 (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_FIXED_POINT``", "0 if there is an FPU, 1 otherwise", "1 performs the per-image setup of transformed ``drawImage()`` / ``drawSilhouette()`` (inverse matrix, bounding box, polygon boundary) and the matrix computations of ``rig::Instance`` in fixed-point instead of float. For cores without an FPU, where float becomes library calls (about 0.7x the instruction count for a rig-heavy frame on Cortex-M3). On cores with an FPU, float is shorter. Detection is the same as ``SHAPOGFX2D_FPU_SQRT``; can be overridden with 0 / 1. Pixels on texel boundaries may take the neighboring color (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_TRANSFORM``", "1", "0 removes the 2D transform matrix. ``setTransform()`` and the like do nothing, and the matrix is always identity (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_BLEND``", "1", "0 removes 2D blend modes (other than ``ALPHA``) and opacity. ``setBlend()`` does nothing (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_COLOR_KEY``", "1", "0 removes the color key of ``drawImage()``. ``setColorKey()`` does nothing (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_STACK_DEPTH``", "16", "Depth of the 2D state stack (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_RIG``", "1", "0 removes skeletal animation (``rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``src/gfx2d`` only)"
+   "``SHAPOGFX2D_ANTIALIAS``", "1", "0 removes antialiasing of vector drawing (``fillPath()`` etc.) and area fills. They are drawn the same way as polygons regardless of ``setAntialias()`` (``src/gfx2d`` only)"
+   "``SHAPOGFX_ARCH_SPLIT_MUL64``", "1 on Cortex-M0/M0+ and ESP8266, 0 otherwise", "1 builds 32x32→64-bit products from four 16x16-bit products instead of a library call (for cores whose multiplier yields only the low 32 bits; used in the fixed-point vertex stage, setup and perspective-correction division). The results are the same"
+   "``SHAPOGFX_PIE``", "1 on ESP32-S3 / ESP32-P4, 0 otherwise", "1 performs row processing for RGB565 / RGB565_SWAPPED targets with the chip's 128-bit SIMD (PIE, ``src/common/pie.hpp``): solid fill, blend and add, writes of Colors with alpha (gradients, antialiased edges, LVGL fonts), ARGB4444 sprites (unscaled, scaled and transformed), 1-bit masks (text, ``drawBitmap()``), and 3D 16-bit texture spans (opaque or blended by texel alpha; smooth-shaded color every 8 pixels, equivalent to ``SHAPOGFX3D_GOURAUD_STEP`` 8). The results are the same, at 1/3 to 1/7 the cycles per pixel. Cannot be used for drawing from interrupt handlers. ``CONFIG_SHAPOGFX_PIE`` in Kconfig"
+   "``SHAPOGFX_ARCH_WORD_LOADS``", "1 on ESP8266, 0 otherwise", "1 reads source-image pixels of scaled and transformed ``drawImage()`` / ``drawSilhouette()`` (GRAY1 and 16-bit formats) and the bits of ``drawBitmap()`` and text through the aligned 32-bit word containing them (for cores where 8 / 16-bit loads from constant data are slow; the ESP8266 emulates those for data in flash in an exception handler). Assumes little-endian. The results are the same"
+   "``SHAPOGFX3D_DEPTH_BITS``", "32", "Depth precision of records (32 or 16). 16 makes records with depth 4 bytes smaller (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_TEXTURE``", "1", "0 removes texture/environment mapping (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_GOURAUD``", "1", "0 gives flat shading (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_BLEND``", "1", "0 removes translucency and draws everything opaque (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 removes the line / point primitives (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_SHADER``", "0", "1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_STACK_DEPTH``", "16", "Depth of the matrix stack (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_VCACHE_SIZE``", "64", "Number of vertex cache entries (power of two; ``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_LAYER_MAX``", "8", "Number of layers a scene can have (1 to 128; ``gfx3d.cpp`` only)"
 
-``gfx3d.cpp`` / ``src/gfx2d`` のみに影響するマクロは公開型を変えないので、翻訳単位ごとに食い違っても壊れません。
-2D の機能を無効にした場合も、その関数は残り (何もしないだけ)、同じアプリケーションコードがそのままコンパイルできます。
-機能を無効にするとそのコードと作業メモリが減り、同じアリーナにより多くの形状を保持できます
-(:doc:`../gfx3d/concepts` の「省略できる機能」参照)。
+Macros that affect only ``gfx3d.cpp`` / ``src/gfx2d`` don't change public types, so nothing breaks if they differ between translation units.
+When a 2D feature is disabled, its functions remain (they just do nothing), so the same application code compiles unchanged.
+Disabling features reduces their code and working memory, letting the same arena hold more shapes
+(see "Optional Features" in :doc:`../gfx3d/concepts`).
 
-3D レンダラの出力フォーマット 1 つにつき、ピクセルループが約 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) 増えます。
-このため ``RGB565`` (ネイティブ順) は既定で無効です。``SHAPOGFX_FORMAT_RGB565=1`` で使う場合、``RGB565_SWAPPED`` を使わないなら ``SHAPOGFX_FORMAT_RGB565_SWAPPED=0`` にしてください。
+Each 3D renderer output format adds about 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) of pixel loops.
+For this reason ``RGB565`` (native order) is disabled by default. If you use it with ``SHAPOGFX_FORMAT_RGB565=1`` and don't use ``RGB565_SWAPPED``, set ``SHAPOGFX_FORMAT_RGB565_SWAPPED=0``.
 
-フォーマットのマクロと ``SHAPOGFX_COORD_BITS`` は、ヘッダを含む全ての翻訳単位で同じ値にしてください
-(CMake のオプションで指定した ``SHAPOGFX_COORD_BITS`` はライブラリの利用側にも伝わります)。
+The format macros and ``SHAPOGFX_COORD_BITS`` must have the same value in every translation unit that includes the headers
+(``SHAPOGFX_COORD_BITS`` given as a CMake option is propagated to the library's users as well).
 
-バージョン
+Version
 ================================================================================
 
-ライブラリのバージョンは ``include/shapoco/gfx2d/version.hpp`` で定義され、``config.hpp`` 経由で
-``gfx2d.hpp`` / ``gfx3d.hpp`` のどちらからも見えます。2D と 3D は同時にリリースされ、番号は一つです。
+The library version is defined in ``include/shapoco/gfx2d/version.hpp`` and is visible through ``config.hpp``
+from both ``gfx2d.hpp`` and ``gfx3d.hpp``. 2D and 3D are released together under a single number.
 
 .. csv-table::
-   :header: "名前", "内容"
+   :header: "Name", "Contents"
 
-   "``SHAPOGFX_VERSION_MAJOR`` / ``_MINOR`` / ``_PATCH``", "バージョンの各成分"
-   "``SHAPOGFX_VERSION_STRING``", "``major.minor.patch`` 形式の文字列リテラル (例: ``""1.0.0""``)"
-   "``SHAPOGFX_VERSION``", "``#if`` で比較するための単一の整数 ``0x00MMmmpp``。``SHAPOGFX_MAKE_VERSION(major, minor, patch)`` で同じ形式の値を作れる"
-   "``shapoco::gfx::VERSION_MAJOR`` / ``VERSION_MINOR`` / ``VERSION_PATCH`` / ``VERSION`` / ``VERSION_STRING``", "上記と同じ値の ``constexpr`` 定数"
+   "``SHAPOGFX_VERSION_MAJOR`` / ``_MINOR`` / ``_PATCH``", "Version components"
+   "``SHAPOGFX_VERSION_STRING``", "String literal in ``major.minor.patch`` form (e.g. ``""1.0.0""``)"
+   "``SHAPOGFX_VERSION``", "A single integer ``0x00MMmmpp`` for comparison in ``#if``. ``SHAPOGFX_MAKE_VERSION(major, minor, patch)`` builds a value in the same form"
+   "``shapoco::gfx::VERSION_MAJOR`` / ``VERSION_MINOR`` / ``VERSION_PATCH`` / ``VERSION`` / ``VERSION_STRING``", "``constexpr`` constants with the same values as above"
 
 .. code-block:: cpp
 
@@ -229,23 +229,23 @@ CMake も PlatformIO も使わない
    #endif
    printf("ShapoGFX %s\n", shapoco::gfx::VERSION_STRING);
 
-``library.json`` の ``version`` も同じ番号で、リリースごとに git で ``v<version>`` のタグを打ちます。
+The ``version`` in ``library.json`` has the same number, and each release is tagged ``v<version>`` in git.
 
-プラットフォーム別の設定
+Platform-specific settings
 ================================================================================
 
-ライブラリはアーキテクチャに依存しませんが、次の設定が各ターゲットに向いています
-(クロスコンパイルとホストでの検証によるもので、実機では未確認です)。
+The library is architecture-independent, but the following settings suit each target
+(based on cross-compilation and verification on the host; not confirmed on real hardware).
 
 .. csv-table::
-   :header: "ターゲット", "推奨"
+   :header: "Target", "Recommendation"
 
-   "RP2350 (Cortex-M33 + FPU)", "既定の float ビルド。``SHAPOGFX3D_RP2_INTERP`` と ``SHAPOGFX2D_RP2_INTERP`` は ``hardware_interp`` があれば既定で有効 (回転・拡大するスプライトは幅 16 / 32 / 64 などストライドが 2 の冪になるようにすると後者が効く)。``SHAPOGFX3D_HOT_ATTR`` と ``SHAPOGFX3D_HOT_INSTANTIATE=1`` でラスタライズ側を RAM に置き、``Config::renderContexts = 2`` で 2 コア描画。RISC-V (Hazard3) モードでは FPU がないので ``SHAPOGFX3D_FIXED_POINT=1``"
-   "RP2040 (Cortex-M0+、FPU なし)", "``SHAPOGFX3D_FIXED_POINT=1``、ラスタライズ側を RAM に、2 コア描画。XIP フラッシュ上のテクスチャはコードと 16 KB のキャッシュを奪い合うので、小さくよく使うテクスチャは RAM へコピーする。使わない 16 ビット出力フォーマットは無効化 (RAM 上のコードが約 20 KB 減る)。メモリや速度が足りなければ ``SHAPOGFX3D_DEPTH_BITS=16``、``SHAPOGFX3D_GOURAUD_STEP=4``"
-   "ESP32-S3 (Xtensa LX7 + FPU)", "float ビルド。アリーナは PSRAM ではなく内部 SRAM に置く。``RGB565`` に描いて ``esp_lcd`` 側でバイトスワップし、2 つのレンダリングコンテキストで 2 コア描画 (各コアに固定したタスクから)。``SHAPOGFX_PIE`` (既定で有効) が RGB565 系ターゲットの行処理を SIMD 化する"
-   "ESP32-P4 (RISC-V + FPU、2 コア)", "S3 と同様 (``SHAPOGFX_PIE`` も)。アリーナは内部メモリ (L2MEM) に。大きな 2D の転送や塗りはアプリ側で PPA / 2D-DMA に任せられる (3D レンダラでは使えない)"
+   "RP2350 (Cortex-M33 + FPU)", "Default float build. ``SHAPOGFX3D_RP2_INTERP`` and ``SHAPOGFX2D_RP2_INTERP`` are enabled by default when ``hardware_interp`` is available (the latter takes effect for rotating/scaling sprites whose stride is a power of two, e.g. 16 / 32 / 64 wide). Put the rasterization side in RAM with ``SHAPOGFX3D_HOT_ATTR`` and ``SHAPOGFX3D_HOT_INSTANTIATE=1``, and draw on 2 cores with ``Config::renderContexts = 2``. In RISC-V (Hazard3) mode there is no FPU, so use ``SHAPOGFX3D_FIXED_POINT=1``"
+   "RP2040 (Cortex-M0+, no FPU)", "``SHAPOGFX3D_FIXED_POINT=1``, rasterization side in RAM, 2-core drawing. Textures in XIP flash compete with code for the 16 KB cache, so copy small, frequently used textures to RAM. Disable unused 16-bit output formats (saves about 20 KB of code in RAM). If memory or speed is short, ``SHAPOGFX3D_DEPTH_BITS=16`` and ``SHAPOGFX3D_GOURAUD_STEP=4``"
+   "ESP32-S3 (Xtensa LX7 + FPU)", "Float build. Put the arena in internal SRAM, not PSRAM. Draw to ``RGB565`` and byte-swap on the ``esp_lcd`` side, and draw on 2 cores with 2 rendering contexts (from tasks pinned to each core). ``SHAPOGFX_PIE`` (enabled by default) vectorizes row processing for RGB565-family targets with SIMD"
+   "ESP32-P4 (RISC-V + FPU, 2 cores)", "Same as S3 (including ``SHAPOGFX_PIE``). Put the arena in internal memory (L2MEM). Large 2D transfers and fills can be offloaded to PPA / 2D-DMA by the application (not usable by the 3D renderer)"
 
-最小のサンプル: 2D
+Minimal sample: 2D
 ================================================================================
 
 .. code-block:: cpp
@@ -255,21 +255,21 @@ CMake も PlatformIO も使わない
 
    namespace g2 = shapoco::gfx2d;
 
-   static uint16_t fb[320 * 240];  // RGB565_SWAPPED のフレームバッファ
+   static uint16_t fb[320 * 240];  // RGB565_SWAPPED frame buffer
    static const g2::Surface screen = {g2::PixelFormat::RGB565_SWAPPED, 320, 240, 320 * 2, fb};
 
    void draw() {
      g2::Graphics2D g(screen);
      g.clear(g2::makeColor(20, 24, 40));
-     g.fillRoundRect(20, 20, 200, 100, 12, g2::makeColor(255, 255, 255, 40));  // 半透明
+     g.fillRoundRect(20, 20, 200, 100, 12, g2::makeColor(255, 255, 255, 40));  // translucent
      g.drawCircle(260, 120, 40, g2::Colors::CYAN);
      g.setFont(&g2::ShapoSansP_s12c09a01w02);
      g.setTextColor(g2::Colors::WHITE);
      g.drawString(32, 32, "Hello, ShapoGFX");
-     // ... fb をディスプレイへ転送 ...
+     // ... transfer fb to the display ...
    }
 
-最小のサンプル: 3D
+Minimal sample: 3D
 ================================================================================
 
 .. code-block:: cpp
@@ -279,8 +279,8 @@ CMake も PlatformIO も使わない
    namespace g2 = shapoco::gfx2d;
    namespace g3 = shapoco::gfx3d;
 
-   static uint8_t arena[64 * 1024];   // 3D レンダラの作業メモリ
-   static uint16_t band[320 * 40];    // 40 ライン分の転送バッファ (RGB565_SWAPPED)
+   static uint8_t arena[64 * 1024];   // working memory of the 3D renderer
+   static uint16_t band[320 * 40];    // transfer buffer for 40 lines (RGB565_SWAPPED)
    static const g2::Surface bandSurface = {g2::PixelFormat::RGB565_SWAPPED, 320, 40, 320 * 2, band};
    static g3::Graphics3D g3d;
 
@@ -296,7 +296,7 @@ CMake も PlatformIO も使わない
 
    void drawFrame(float t) {
      g3d.beginScene();
-     g3d.lookAt({0, 2, 5}, {0, 0, 0});          // カメラ
+     g3d.lookAt({0, 2, 5}, {0, 0, 0});          // camera
      g3d.enableParallelLight({-0.5f, -1, -0.6f}, {1, 1, 1, 1});
      g3d.enableEnvironmentLight({0.2f, 0.2f, 0.3f, 1});
      g3d.pushState();
@@ -309,21 +309,21 @@ CMake も PlatformIO も使わない
 
      g3d.beginRender();
      for (int y = 0; y < 240; y += 40) {
-       g3d.render(0, y, 320, 40, bandSurface);  // 画面の領域 -> band の (0, 0)
-       // ... band をディスプレイの (0, y) へ転送 ...
+       g3d.render(0, y, 320, 40, bandSurface);  // screen region -> (0, 0) of band
+       // ... transfer band to (0, y) on the display ...
      }
      g3d.endRender();
    }
 
-3D シーンの構築 (``beginScene()`` 〜 ``endScene()``) では頂点処理まで行い、``render()`` で領域ごとにラスタライズします。
-そのためフレームバッファを持たずに帯状の転送が可能です。詳しくは :doc:`../gfx3d/concepts` を参照してください。
+Building the 3D scene (``beginScene()`` to ``endScene()``) does everything up to vertex processing, and ``render()`` rasterizes region by region.
+This is what allows transfer in bands without a frame buffer. See :doc:`../gfx3d/concepts` for details.
 
-ツールとドキュメントの依存パッケージ
+Dependencies for the tools and documentation
 ================================================================================
 
 .. code-block:: sh
 
    python3 -m pip install -r requirements.txt
 
-``bin/requirements.txt`` (Pillow, numpy, pygltflib) と Sphinx 関連が入ります。
-``bin/`` のツールはインライン依存宣言 (PEP 723) を持つので ``uv run bin/img2cpp ...`` でも実行できます。
+This installs ``bin/requirements.txt`` (Pillow, numpy, pygltflib) and the Sphinx-related packages.
+The tools in ``bin/`` carry inline dependency declarations (PEP 723), so they can also be run with ``uv run bin/img2cpp ...``.

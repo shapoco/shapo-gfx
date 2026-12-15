@@ -1,186 +1,186 @@
-dbones2cpp: DragonBones のアーマチュアを C++ コードに変換する
+dbones2cpp: Converting DragonBones Armatures to C++ Code
 ################################################################################
 
-``bin/dbones2cpp`` は DragonBones 5.x のデータ (``*_ske.json`` と画像、追加の ``*.dbani``) を、
-:doc:`../gfx2d/rig` で動かせる ``static const`` データ一式のヘッダに変換します。
+``bin/dbones2cpp`` converts DragonBones 5.x data (``*_ske.json``, images, and additional ``*.dbani`` files) into a header
+containing a set of ``static const`` data that can be animated with :doc:`../gfx2d/rig`.
 
 .. code-block:: sh
 
    python3 -m pip install -r bin/requirements.txt      # Pillow, numpy
-   bin/dbones2cpp chara_ske.json chara.hpp             # 名前空間 chara
+   bin/dbones2cpp chara_ske.json chara.hpp             # namespace chara
    bin/dbones2cpp --scale 0.5 chara_ske.json walk.dbani chara.hpp
    bin/dbones2cpp --out-format rgb565_swapped --out-key '#FF00FF' chara_ske.json chara.hpp
 
-引数は入力の ``_ske.json``、追加のアニメーション (``.dbani`` など、0 個以上)、出力ヘッダの順です。
+The arguments are the input ``_ske.json``, additional animations (``.dbani`` etc., zero or more), and the output header, in that order.
 
-オプション
+Options
 ================================================================================
 
 .. csv-table::
-   :header: "オプション", "既定値", "説明"
+   :header: "Option", "Default", "Description"
 
-   "``--namespace NS``", "入力名から", "生成物の名前空間 (``chara_ske.json`` → ``chara``)"
-   "``--armature NAME``", "先頭", "変換するアーマチュア"
-   "``--skin NAME``", "先頭", "変換するスキン (他のスキンは警告して無視)"
-   "``--scale S``", "1", "画像と全座標 (ボーン、display、キーの位置、境界) の縮尺。角度と倍率は変わらない"
-   "``--anim-scale auto|S``", "``auto``", "追加アニメーションの位置の縮尺。``auto`` はボーンの ``length`` の比の中央値 (1% 以内なら 1)。検出値を表示する"
-   "``--in-key COLOR``", "なし (α を使う)", "入力画像でこの色のピクセルを透明にしてから処理する"
-   "``--out-format F``", "``argb4444``", "``argb4444`` / ``rgb565_swapped`` / ``rgb565`` / ``auto``。``rgb565`` 系はキーカラーで透明を表す。``auto`` は画像ごとに選ぶ (下記)"
-   "``--auto-alpha PERCENT``", "5", "``auto`` で、縁以外の半透明ピクセルが可視ピクセルのこの割合を超える画像を ``argb4444`` に残す"
-   "``--out-key COLOR``", "``#FF00FF``", "キーカラー出力で透明部分を塗る色。``Armature::colorKey`` に入る"
-   "``--alpha-threshold N``", "128", "キーカラー出力で不透明とみなす α (0..255)"
-   "``--dither D``", "``none``", "画素変換のディザ (``none`` / ``diffusion`` / ``pattern``)"
-   "``--atlas-width auto|N|0``", "``auto``", "アトラスの幅 (64〜2048 の 2 の冪)。``auto`` は面積が最小の幅。``0`` は画像ごとに ``Texture`` を出す"
-   "``--texture-dir DIR``", "``<name>_texture/``", "フォルダ形式の画像の場所"
-   "``--fit-rotate``", "なし", "各画像を、不透明部分が矩形にいちばん収まる向きに回して余白を落とす (1 回の bicubic 再サンプリング)。面積の削減が ``--fit-min-gain`` 未満の画像は回さない"
-   "``--fit-min-gain PERCENT``", "3", "回転する価値があるとみなす面積の削減率"
-   "``--hull N``", "8", "不透明部分を囲む凸多角形の最大頂点数 (3〜16)。描画はこの内側だけを走査する。``0`` で出さない"
-   "``--preview FRAMES``", "なし", "``0,12,24.5`` のようにフレームを並べると、最初のアニメーションのその姿勢を ``<出力名>_preview_<frame>.png`` に描く"
-   "``--dump-pose FRAMES``", "なし", "全アニメーションの姿勢を ``<出力名>_pose.json`` に書く (テストの期待値)"
+   "``--namespace NS``", "From the input name", "Namespace of the generated code (``chara_ske.json`` → ``chara``)"
+   "``--armature NAME``", "First one", "Armature to convert"
+   "``--skin NAME``", "First one", "Skin to convert (other skins are ignored with a warning)"
+   "``--scale S``", "1", "Scale for the images and all coordinates (bones, displays, key positions, bounds). Angles and scale factors are unchanged"
+   "``--anim-scale auto|S``", "``auto``", "Scale for positions in the additional animations. ``auto`` uses the median ratio of the bones' ``length`` (1 if within 1%). The detected value is printed"
+   "``--in-key COLOR``", "None (uses α)", "Makes pixels of this color in the input images transparent before processing"
+   "``--out-format F``", "``argb4444``", "``argb4444`` / ``rgb565_swapped`` / ``rgb565`` / ``auto``. The ``rgb565`` formats represent transparency with a key color. ``auto`` chooses per image (see below)"
+   "``--auto-alpha PERCENT``", "5", "With ``auto``, images whose non-edge semi-transparent pixels exceed this percentage of the visible pixels are kept as ``argb4444``"
+   "``--out-key COLOR``", "``#FF00FF``", "Color used to fill transparent areas in key-color output. Stored in ``Armature::colorKey``"
+   "``--alpha-threshold N``", "128", "α considered opaque in key-color output (0..255)"
+   "``--dither D``", "``none``", "Dithering for the pixel conversion (``none`` / ``diffusion`` / ``pattern``)"
+   "``--atlas-width auto|N|0``", "``auto``", "Atlas width (a power of 2 from 64 to 2048). ``auto`` picks the width with the smallest area. ``0`` outputs a ``Texture`` per image"
+   "``--texture-dir DIR``", "``<name>_texture/``", "Location of images in folder form"
+   "``--fit-rotate``", "None", "Rotates each image to the orientation where its opaque part fits a rectangle best and drops the margin (one bicubic resampling). Images whose area reduction is below ``--fit-min-gain`` are not rotated"
+   "``--fit-min-gain PERCENT``", "3", "Area reduction rate considered worth rotating"
+   "``--hull N``", "8", "Maximum number of vertices of the convex polygon enclosing the opaque part (3 to 16). Drawing scans only its inside. ``0`` disables the output"
+   "``--preview FRAMES``", "None", "Given a list of frames like ``0,12,24.5``, draws the poses of the first animation at those frames to ``<output name>_preview_<frame>.png``"
+   "``--dump-pose FRAMES``", "None", "Writes the poses of all animations to ``<output name>_pose.json`` (expected values for tests)"
 
-``COLOR`` は ``#FF8000``、``F80``、``orange`` などの書式です。
+``COLOR`` is written as ``#FF8000``, ``F80``, ``orange``, etc.
 
-入力
+Input
 ================================================================================
 
-- **アニメーションの形式**: 5.0 (ボーンごとに全チャネルを持つ ``frame``) と 5.5 以降
-  (``translateFrame`` / ``rotateFrame`` / ``scaleFrame``、スロットの ``displayFrame`` / ``colorFrame``) の
-  両方を読みます。描画順の ``zOrder`` タイムラインも読みます。
-- **画像**: ``<name>_tex.json`` と ``<name>_tex.png`` (テクスチャアトラス、トリミング・回転したサブテクスチャ可) が
-  あればそれを、なければ ``<name>_texture/<display の path>.png`` を使います。
-- **ボーン** は親が前に来るよう並べ替え、**スロット** は ``z`` で並べます (これが基本の描画順)。
-- **カーブ**: ``curve`` (3 次ベジェ、区分ベジェ) と ``tweenEasing`` を 17 点の表にし、同じ表は共有します。
-  ``tweenEasing`` も ``curve`` もないキーは次のキーまで保持します (DragonBones と同じ)。
-- 全キーがバインドポーズと同じチャネルは省きます。
-- ``.dbani`` は同じアーマチュア (ボーン名とスロット名が同じ) のアニメーションとして取り込み、ske のアニメーションの
-  後ろに並べます (同名は置き換え)。位置の縮尺が違うファイルは ``--anim-scale auto`` が合わせます。
+- **Animation format**: Both 5.0 (``frame`` with all channels per bone) and 5.5 or later
+  (``translateFrame`` / ``rotateFrame`` / ``scaleFrame``, slot ``displayFrame`` / ``colorFrame``) are
+  read. The ``zOrder`` timeline for the drawing order is also read.
+- **Images**: ``<name>_tex.json`` and ``<name>_tex.png`` (a texture atlas; trimmed and rotated subtextures are allowed) are used
+  if present; otherwise ``<name>_texture/<display path>.png`` is used.
+- **Bones** are reordered so that parents come first, and **slots** are sorted by ``z`` (this is the base drawing order).
+- **Curves**: ``curve`` (cubic Bézier, piecewise Bézier) and ``tweenEasing`` are turned into 17-point tables, and identical tables are shared.
+  Keys with neither ``tweenEasing`` nor ``curve`` hold their value until the next key (same as DragonBones).
+- Channels whose keys are all equal to the bind pose are omitted.
+- ``.dbani`` files are imported as animations of the same armature (same bone and slot names) and placed after the ske's
+  animations (an animation with the same name is replaced). ``--anim-scale auto`` adjusts files with a different position scale.
 
-透過の扱い
+Transparency Handling
 ================================================================================
 
-入力と出力を別々に指定します。
+Input and output are specified separately.
 
-- 入力: 画像の α をそのまま使うか、``--in-key`` の色を透明にします。
-- 出力: ``argb4444`` (既定) は α を 4 ビットで持ちます。``rgb565_swapped`` / ``rgb565`` は α が
-  ``--alpha-threshold`` 未満のピクセルを ``--out-key`` の色で塗り、``Armature::colorKeyEnabled`` を立てます
-  (``Instance::draw()`` が描画中だけそのキーカラーを設定します)。不透明なピクセルが量子化でキーカラーと
-  一致したときは青の最下位ビットを反転して逃がします (件数を警告)。
+- Input: Either the image's α is used as is, or the ``--in-key`` color is made transparent.
+- Output: ``argb4444`` (default) keeps α in 4 bits. ``rgb565_swapped`` / ``rgb565`` fill pixels whose α is below
+  ``--alpha-threshold`` with the ``--out-key`` color and set ``Armature::colorKeyEnabled``
+  (``Instance::draw()`` sets that key color only while drawing). When an opaque pixel matches the key color after
+  quantization, the least significant bit of blue is flipped to avoid it (the count is reported as a warning).
 
-縮小は乗算済み α で行うので、透明部分の色がにじみません。
+Downscaling is done with premultiplied α, so colors of transparent areas do not bleed.
 
-``--out-format auto`` は画像ごとに形式を選びます。半透明のピクセル (4 ビット量子化後の α が 1〜14) のうち、
-透明なピクセルに隣接するものはアンチエイリアスの縁で、キーカラー化するとくっきりするだけです。隣接しないものは
-透けて見せるためのものなので、それが可視ピクセルの ``--auto-alpha`` (5%) を超える画像は ``argb4444`` のまま、
-残りは ``rgb565_swapped`` + キーカラーにします (rgb_chan では tie と bracelet の 8 枚が ``argb4444``、33 枚が
-キーカラー)。キーカラーの画像はブレンドでなくコピーで描かれるので速く (回転描画の 1 ピクセルが透明・不透明とも
-約 20 命令。ARGB4444 は 25 / 50 / 70)、そのぶん縁のアンチエイリアスがなくなります。
-形式が混ざるとアトラスは ``atlas`` (ARGB4444) と ``atlasKeyed`` の 2 枚になり、``--atlas-width 0`` なら
-テクスチャごとの形式になります。``Instance::draw()`` はキーカラーのテクスチャを描く間だけキーを設定します。
-``--preview`` はキーカラーの画像の縁を実機と同じように硬くして描きます。
+``--out-format auto`` chooses the format per image. Among semi-transparent pixels (α of 1 to 14 after 4-bit quantization),
+those adjacent to a transparent pixel are anti-aliased edges, which merely become sharp when converted to a key color. Those not adjacent
+are meant to be see-through, so images where they exceed ``--auto-alpha`` (5%) of the visible pixels stay ``argb4444``,
+and the rest become ``rgb565_swapped`` + key color (in rgb_chan, the 8 tie and bracelet images are ``argb4444`` and 33 are
+key-colored). Key-colored images are drawn by copying instead of blending, so they are faster (about 20 instructions per pixel
+in rotated drawing, both transparent and opaque; ARGB4444 is 25 / 50 / 70), at the cost of losing edge anti-aliasing.
+When formats are mixed, the atlas is split into two: ``atlas`` (ARGB4444) and ``atlasKeyed``; with ``--atlas-width 0``,
+each texture has its own format. ``Instance::draw()`` sets the key only while drawing key-colored textures.
+``--preview`` draws the edges of key-colored images hard, the same as on the device.
 
-アトラス
+Atlas
 ================================================================================
 
-縮尺後の画像を高さの順に棚詰めし (隙間なし)、幅は面積が最小になる 2 の冪を選びます。
-行ストライドが 2 の冪になるので、RP2040 / RP2350 では全パーツが ``SHAPOGFX2D_RP2_INTERP`` の描画パスに乗ります。
+The scaled images are shelf-packed in order of height (without gaps), and the power-of-2 width with the smallest area is chosen.
+Since the row stride is a power of 2, all parts go through the ``SHAPOGFX2D_RP2_INTERP`` drawing path on RP2040 / RP2350.
 
-余白の削減
+Margin Reduction
 ================================================================================
 
-回転・拡大した ``drawImage()`` は矩形の内側を 1 ピクセルずつ歩くので、透明な余白にも走査と α 判定のコストが
-かかります (x86-64 で透明 1 ピクセルあたり約 25 命令。不透明は約 50)。詰めるためにアトラスに入れる前の
-各画像に次の処理をします。
+Rotated or scaled ``drawImage()`` walks the inside of the rectangle pixel by pixel, so transparent margins also cost scanning and
+α tests (about 25 instructions per transparent pixel on x86-64; about 50 for opaque). To tighten them, the following processing is applied
+to each image before it goes into the atlas.
 
-1. **トリミング** (常に): 不透明なピクセル (``argb4444`` では α ≥ 9、キーカラー出力では ``--alpha-threshold`` 以上)
-   を囲む矩形で切り出し、ずれは ``Attachment::local`` に畳み込みます。
-2. **回転** (``--fit-rotate``): 不透明ピクセルの凸包の、面積最小の外接矩形を求め (回転キャリパー法)、
-   それが水平になる角度に画像を回して余白を落とします。縮小と回転を 1 回のアフィン変換 (bicubic、乗算済み α)
-   で元画像から再サンプリングし、bicubic のリンギングで縁から 1 ピクセルより外に出た薄いピクセルは消します。
-   回転は ``local`` に畳み込むので、ボーンやアニメーションのデータは変わらず、見た目の位置も変わりません。
-   面積の削減が ``--fit-min-gain`` に満たない画像はぼけるだけなので回しません。
-3. **凸包** (``--hull``): 残った画像の不透明ピクセルの凸包を、隣り合う辺の交点で辺を置き換える (増える面積が
-   最小のものから) 方法で ``N`` 頂点以下に単純化し、重心から外向きに整数に丸め、全ての不透明ピクセルを含むことを
-   確かめてから ``hull_<画像名>`` として出力します (矩形の 98% 以上を占めるものは出しません)。
-   ``Instance::draw()`` は ``drawImage()`` にこの多角形を渡し、その内側だけを走査します。
+1. **Trimming** (always): Crops to the rectangle enclosing the opaque pixels (α ≥ 9 for ``argb4444``, at or above ``--alpha-threshold`` for
+   key-color output), and folds the offset into ``Attachment::local``.
+2. **Rotation** (``--fit-rotate``): Finds the minimum-area bounding rectangle of the convex hull of the opaque pixels (rotating calipers),
+   and rotates the image to the angle that makes it horizontal, dropping the margin. Scaling and rotation are resampled from the original
+   image in a single affine transform (bicubic, premultiplied α), and faint pixels more than 1 pixel outside the edge due to bicubic
+   ringing are erased. The rotation is folded into ``local``, so the bone and animation data are unchanged and the visual position does not change either.
+   Images whose area reduction does not reach ``--fit-min-gain`` would only get blurrier, so they are not rotated.
+3. **Convex hull** (``--hull``): Simplifies the convex hull of the remaining image's opaque pixels to at most ``N`` vertices by replacing
+   edges with the intersection of their neighboring edges (starting from the one that adds the least area), rounds outward from the centroid
+   to integers, verifies that all opaque pixels are contained, and then outputs it as ``hull_<image name>`` (hulls covering 98% or more of
+   the rectangle are not output). ``Instance::draw()`` passes this polygon to ``drawImage()``, which scans only its inside.
 
-demorig の rgb_chan では、凸包で 320x240 のフレームが 5.5% (640x360 で 8.6%、2 倍ズームで 10%) 軽くなり、
-``--fit-rotate`` でアトラスが 338 KB から 296 KB に減ります。効果は画像の形によります。
-ヘッダ先頭のコメントに、削減後のピクセル数、回した画像の数、凸包の数と面積を書き出します。
+For demorig's rgb_chan, the convex hull makes a 320x240 frame 5.5% lighter (8.6% at 640x360, 10% at 2x zoom), and
+``--fit-rotate`` reduces the atlas from 338 KB to 296 KB. The effect depends on the shapes of the images.
+The comment at the top of the header lists the pixel count after reduction, the number of rotated images, and the number and area of the convex hulls.
 
-出力の構成
+Output Structure
 ================================================================================
 
 .. csv-table::
-   :header: "名前", "内容"
+   :header: "Name", "Contents"
 
-   "``atlasData``, ``atlas``", "アトラスのピクセル配列と ``Texture`` (``--atlas-width 0`` では ``tex_<画像名>``)"
-   "``attachments_<スロット名>``", "スロットのアタッチメント配列"
-   "``bones``, ``slots``, ``armature``", "ボーン、スロット、``rig::Armature``"
-   "``anim_<名前>``", "``rig::Animation``。キー配列 (``anim_<名前>_bone<i>_rotate`` など)、タイムライン、描画順、カーブ表がその前に並ぶ"
-   "``hull_<画像名>``", "``int16_t[]``。画像の不透明部分を囲む凸多角形の頂点 (x, y の組)。``Attachment::hull`` から参照"
-   "``animations[]``, ``ANIMATION_COUNT``", "全アニメーションへのポインタ配列とその数"
+   "``atlasData``, ``atlas``", "Atlas pixel array and ``Texture`` (``tex_<image name>`` with ``--atlas-width 0``)"
+   "``attachments_<slot name>``", "Attachment array of the slot"
+   "``bones``, ``slots``, ``armature``", "Bones, slots, ``rig::Armature``"
+   "``anim_<name>``", "``rig::Animation``. Key arrays (``anim_<name>_bone<i>_rotate`` etc.), timelines, drawing order, and curve tables precede it"
+   "``hull_<image name>``", "``int16_t[]``. Vertices (x, y pairs) of the convex polygon enclosing the image's opaque part. Referenced from ``Attachment::hull``"
+   "``animations[]``, ``ANIMATION_COUNT``", "Array of pointers to all animations and their count"
 
-識別子にできない名前は ``_`` に置き換え、重複には番号を付けます。先頭のコメントに入力ファイル、縮尺、出力形式、
-アトラスの大きさ、概算バイト数、警告の一覧が入ります。その後の ``static_assert`` は、このヘッダが初期化する
-メンバを持つ ``rig::FORMAT_VERSION`` を要求します (古いライブラリではコンパイル時に止まる)。将来の機能のために
-予約されたメンバ (``Bone::flags``、``Attachment::kind`` / ``ext``、``Slot`` の tint、``features``) は
-「使っていない」値で書き出します (:doc:`../gfx2d/rig` の「将来の拡張のための予約」)。
+Names that cannot be identifiers are replaced with ``_``, and duplicates are numbered. The comment at the top contains the input files, scale, output format,
+atlas size, approximate byte count, and a list of warnings. The ``static_assert`` that follows requires a ``rig::FORMAT_VERSION`` that has the
+members this header initializes (compilation stops with an older library). Members reserved for future features
+(``Bone::flags``, ``Attachment::kind`` / ``ext``, ``Slot`` tint, ``features``) are written with
+their "unused" values ("Reserved for Future Extensions" in :doc:`../gfx2d/rig`).
 
-対応していない機能
+Unsupported Features
 ================================================================================
 
-メッシュ・FFD、IK、入れ子のアーマチュア、イベント、スロットの RGB の色変換、追加の回転数
-(``clockwise`` / ``tweenRotate``)、回転や拡大を継承しないボーン、複数のスキンは警告して無視します。
-メッシュなど画像以外の display は、添字がずれないよう「描かないアタッチメント」として残します。
+Meshes/FFD, IK, nested armatures, events, slot RGB color transforms, additional rotation turns
+(``clockwise`` / ``tweenRotate``), bones that do not inherit rotation or scale, and multiple skins are ignored with a warning.
+Non-image displays such as meshes are kept as "attachments that draw nothing" so that indices do not shift.
 
-性能のためのオプションの選び方
+Choosing Options for Performance
 ================================================================================
 
-描画コストはほぼ「歩いたピクセル数 × ピクセルの種類ごとの単価」で決まり (x86-64 で透明 25、不透明 50、
-半透明 70 命令程度)、それに加えてパーツをフラッシュから読むキャッシュミスがかかります。
-数字は demorig の rgb_chan (縮尺 0.8、29 ボーン 41 スロット) の 320x240 のフレームでの実測です。
+Drawing cost is mostly determined by "number of pixels walked × unit cost per pixel type" (about 25 instructions for transparent, 50 for opaque,
+and 70 for semi-transparent on x86-64), plus cache misses when reading the parts from flash.
+The numbers are measured on a 320x240 frame of demorig's rgb_chan (scale 0.8, 29 bones, 41 slots).
 
-まず、\ **テクスチャがキャッシュに収まるかどうか**\ を見てください。パーツはフレームごとに 1 回ずつ読まれるので、
-全パーツの合計がフラッシュの手前のキャッシュより大きいと、毎フレーム全てをフラッシュから読み直すことになり、
-命令数の削減と同じくらい効きます。M5Stack Tab5 (ESP32-P4、L2 256 KB) では、アトラスの行が触れる 321 KB では
-30 fps、画像ごとのテクスチャで 216 KB になると 42 fps でした。CoreS3 (ESP32-S3、64 KB) にはどちらも収まらず
-変化なしです。合計を減らす手段は ``--scale`` (面積に比例)、``--fit-rotate`` (余白)、``--atlas-width 0``
-(行の余白) で、目安はヘッダ先頭のコメントの「pixels」× 2 バイトです。
+First, check **whether the textures fit in the cache**. Each part is read once per frame, so
+if the total of all parts is larger than the cache in front of flash, everything is re-read from flash every frame,
+which matters as much as reducing instruction counts. On M5Stack Tab5 (ESP32-P4, L2 256 KB), 321 KB touched by atlas rows gave
+30 fps, and 216 KB with per-image textures gave 42 fps. On CoreS3 (ESP32-S3, 64 KB), neither fits and
+there was no change. The ways to reduce the total are ``--scale`` (proportional to area), ``--fit-rotate`` (margins), and ``--atlas-width 0``
+(row margins); as a guide, use "pixels" in the comment at the top of the header × 2 bytes.
 
 .. csv-table::
-   :header: "オプション", "効くところ", "効きやすい状況", "代償"
+   :header: "Option", "Effect", "Where it helps", "Cost"
 
-   "``--hull`` (既定 8)", "透明なピクセルの走査を省く。フレーム −5.5% (640x360 で −9%、2 倍ズームで −10%)", "パーツの形が矩形から遠いほど (手足、髪、斜めのもの)。矩形のパーツには付かないので損はしない", "アタッチメント 1 つあたり 4 バイト × 頂点数と、パーツ 1 枚につき行ごとの積和が数十命令"
-   "``--fit-rotate``", "余白を落としてアトラスを縮める (338 KB → 296 KB)。時間は ``--hull`` があるとズーム時に 1% 程度", "細長いパーツが斜めに描かれている絵。フラッシュやキャッシュに収めたいとき", "回したパーツは 1 回再サンプリングされてわずかにぼける。元の解像度が低いと目立つので、アセットを表示の 2 倍で描いて ``--scale`` を半分にするとよい (demorig はそうしている)"
-   "``--atlas-width 0``", "行の余白がなくなり、フレームあたりのキャッシュラインが 3 分の 1 減る (64 バイト 5133 → 3464 ライン)。ヘッダも小さい (296 KB → 227 KB)", "パーツがフラッシュにあり、詰めた合計がキャッシュに収まるとき。M5Stack Tab5 (L2 256 KB) では 30 → 42 fps、CoreS3 (64 KB、どちらも収まらない) では変化なし", "RP2040 / RP2350 では ``SHAPOGFX2D_RP2_INTERP`` の経路 (ストライドが 2 の冪) から外れる"
-   "``--out-format auto``", "縁以外に半透明のないパーツをキーカラーにする。不透明なピクセルがブレンドでなくコピーになり、フレーム −30% (3.90M → 2.73M 命令、640x360 で −35%)。実機では CoreS3 24 → 27 fps、Tab5 42 → 56 fps", "速度が最優先で、縁のギザギザを許せるとき。半透明のパーツ (rgb_chan の tie や bracelet) は ARGB4444 のまま残る", "キーカラーになったパーツは縁のアンチエイリアスが消える (α が ``--alpha-threshold`` 未満は透明、以上は不透明)。demorig では画質のため採用していない"
-   "``--out-format rgb565_swapped``", "全パーツをキーカラーに。フレーム −33%", "半透明のパーツがない絵、速度が最優先のとき", "半透明のパーツが表現できない"
-   "``--scale``", "フラッシュとキャッシュの使用量 (面積に比例)。描画時間は画面上のピクセル数で決まるので、ほぼ変わらない", "キャラクタを画面に等倍で出す縮尺に合わせる。キャッシュに収めるために少し小さくするのも手", "ズームインしたときに粗くなる"
+   "``--hull`` (default 8)", "Skips scanning transparent pixels. Frame −5.5% (−9% at 640x360, −10% at 2x zoom)", "The farther the part shapes are from rectangles (limbs, hair, diagonal things). Not attached to rectangular parts, so there is no loss", "4 bytes × vertex count per attachment, and a few dozen multiply-adds per row per part"
+   "``--fit-rotate``", "Drops margins to shrink the atlas (338 KB → 296 KB). With ``--hull``, draw time when zoomed changes by only about 1%", "Art where elongated parts are drawn diagonally. When you want to fit into flash or cache", "Rotated parts are resampled once and get slightly blurry. This is noticeable at low source resolution, so draw the assets at 2x the display size and halve ``--scale`` (demorig does this)"
+   "``--atlas-width 0``", "Eliminates row margins, reducing cache lines per frame by a third (64-byte lines, 5133 → 3464). The header also gets smaller (296 KB → 227 KB)", "When the parts are in flash and the packed total fits in the cache. 30 → 42 fps on M5Stack Tab5 (L2 256 KB), no change on CoreS3 (64 KB, neither fits)", "On RP2040 / RP2350, leaves the ``SHAPOGFX2D_RP2_INTERP`` path (power-of-2 stride)"
+   "``--out-format auto``", "Turns parts without non-edge semi-transparency into key color. Opaque pixels are copied instead of blended, frame −30% (3.90M → 2.73M instructions, −35% at 640x360). On devices, CoreS3 24 → 27 fps, Tab5 42 → 56 fps", "When speed is the top priority and jagged edges are acceptable. Semi-transparent parts (tie and bracelet in rgb_chan) stay ARGB4444", "Key-colored parts lose edge anti-aliasing (α below ``--alpha-threshold`` is transparent, at or above is opaque). Not used in demorig for image quality"
+   "``--out-format rgb565_swapped``", "Key color for all parts. Frame −33%", "Art without semi-transparent parts, when speed is the top priority", "Semi-transparent parts cannot be represented"
+   "``--scale``", "Flash and cache usage (proportional to area). Drawing time is determined by the number of on-screen pixels, so it hardly changes", "Match the scale at which the character is shown 1:1 on screen. Making it slightly smaller to fit the cache is also an option", "Gets coarse when zoomed in"
 
-組み合わせの目安:
+Suggested combinations:
 
-- ESP32-S3 / ESP32-P4: ``--fit-rotate --atlas-width 0``。速さが画質に優先するなら ``--out-format auto`` も。
-- RP2040 / RP2350: アトラス (既定) のまま ``--fit-rotate``。interpolator の経路を保つ。
-- キャッシュのないマイコンや RAM に置ける小さなキャラクタ: 並べ方は速度に影響しない。
+- ESP32-S3 / ESP32-P4: ``--fit-rotate --atlas-width 0``. Also ``--out-format auto`` if speed takes priority over image quality.
+- RP2040 / RP2350: ``--fit-rotate`` with the atlas (default). Keeps the interpolator path.
+- MCUs without a cache, or small characters that can be placed in RAM: the arrangement does not affect speed.
 
-並べ方 (描画順に沿って並べる、縦に積むなど) は効きません。キャッシュは 64 バイト単位でしか読まず、
-1 フレームに全パーツを 1 回ずつ読むので、パーツ同士の位置関係より、行の端で余計に読むバイト数と合計が
-キャッシュに収まるかどうかで決まります。
+The arrangement (ordering by drawing order, stacking vertically, etc.) has no effect. The cache reads only in 64-byte units,
+and every part is read once per frame, so what matters is not the relative positions of the parts but the extra bytes read at row ends and whether the total
+fits in the cache.
 
-ワークフローの例
+Example Workflow
 ================================================================================
 
-demorig のキャラクタは次のコマンドで作られています (``make -C example/wasm/demorig model``)。
+The demorig character is built with the following commands (``make -C example/wasm/demorig model``).
 
 .. code-block:: sh
 
    bin/dbones2cpp --scale 0.4 --fit-rotate assets/2d/rgb_chan/rgb_chan_ske.json \
        assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan.hpp
    bin/dbones2cpp --scale 0.4 --fit-rotate --atlas-width 0 assets/2d/rgb_chan/rgb_chan_ske.json \
-       assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan_sep.hpp  # M5Stack 版
+       assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan_sep.hpp  # M5Stack version
 
-アセットは表示の 2 倍の解像度で描かれており、``--scale 0.4`` で 480x320 の画面の大きさになります。
-``--fit-rotate`` の再サンプリングが細かい元絵からになるので、回したパーツのぼけが目立ちません。
+The assets are drawn at 2x the display resolution, and ``--scale 0.4`` brings them to the size of a 480x320 screen.
+Since ``--fit-rotate`` resamples from the detailed source art, blurring of rotated parts is not noticeable.
 
-変換結果は ``--preview`` の PNG で確認できます。プレビューは変換後のデータ (量子化した角度・倍率・カーブ) から
-描くので、実機の姿勢と一致します。
+The conversion result can be checked with the ``--preview`` PNGs. The preview is drawn from the converted data (quantized angles, scale factors, and curves),
+so it matches the poses on the device.

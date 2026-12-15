@@ -1,96 +1,96 @@
-静的シーン (Mesh / Node / Scene)
+Static Scenes (Mesh / Node / Scene)
 ################################################################################
 
-概要
+Overview
 ================================================================================
 
-モデルを「頂点配列、マテリアル、テクスチャ、ノードツリー」の集合として **全て const データ** で表し、
-``putScene()`` で描くための仕組みです。glTF から ``bin/gltf2cpp`` で生成するのが主な用途ですが (:doc:`../tools/gltf2cpp`)、
-手書きすることもできます。
+A mechanism that represents a model as a set of "vertex arrays, materials, textures and a node tree", **all as const data**,
+and draws it with ``putScene()``. The main use is generating it from glTF with ``bin/gltf2cpp`` (:doc:`../tools/gltf2cpp`),
+but it can also be written by hand.
 
-- ヒープを使いません。全ての参照は静的記憶域のオブジェクトを指すので、寿命や所有権の問題が生じません。
-- ノードごとの変換はツリーに埋め込まれていますが、``NodeVisitor`` で描画時に差し替えたり、部分木を飛ばしたりできます。
+- No heap is used. All references point to objects with static storage duration, so there are no lifetime or ownership issues.
+- Per-node transforms are embedded in the tree, but ``NodeVisitor`` can replace them at draw time or skip subtrees.
 
-構造体
+Structures
 ================================================================================
 
 .. code-block:: cpp
 
    struct Mesh {
-     const Primitive *primitives;   // 各プリミティブは自身のマテリアルを持つ
+     const Primitive *primitives;   // each primitive has its own material
      uint16_t primitiveCount;
-     uint16_t flags;                // 予約。今は 0
+     uint16_t flags;                // reserved. 0 for now
    };
 
-   // 合成前の変換 (glTF の translation / rotation / scale; transform = T * R * S)
+   // transform before composition (glTF translation / rotation / scale; transform = T * R * S)
    struct NodeTRS {
      vec3f translation;
-     float rotation[4];             // 単位四元数 x, y, z, w
+     float rotation[4];             // unit quaternion x, y, z, w
      vec3f scale;
    };
 
    struct Node {
-     const char *name;              // nullptr でもよい
-     mat4f transform;               // 親からのローカル変換
-     const Mesh *mesh;              // nullptr でもよい
-     const Node *const *children;   // childCount == 0 なら nullptr でもよい
+     const char *name;              // may be nullptr
+     mat4f transform;               // local transform from the parent
+     const Mesh *mesh;              // may be nullptr
+     const Node *const *children;   // may be nullptr if childCount == 0
      uint16_t childCount;
-     uint16_t flags;                // 予約。今は 0
-     const NodeTRS *trs;            // 予約 (アニメーション用)。nullptr でもよい
+     uint16_t flags;                // reserved. 0 for now
+     const NodeTRS *trs;            // reserved (for animation). may be nullptr
    };
 
    struct Scene {
      const Node *const *roots;
      uint16_t rootCount;
-     uint16_t nodeCount;            // 予約: 全ノードの表 (glTF の添字順)。nullptr / 0 でもよい
+     uint16_t nodeCount;            // reserved: table of all nodes (glTF index order). may be nullptr / 0
      const Node *const *nodes;
    };
 
 .. code-block:: cpp
 
-   // 手書きの例: 2 つの子を持つルート
+   // hand-written example: a root with 2 children
    static const g3::Node wheelL = {"WheelL", g3::mat4f::translation(-1, 0, 0), &wheelMesh, nullptr, 0};
    static const g3::Node wheelR = {"WheelR", g3::mat4f::translation(1, 0, 0), &wheelMesh, nullptr, 0};
    static const g3::Node *const carChildren[] = {&wheelL, &wheelR};
    static const g3::Node car = {"Car", g3::mat4f::identity(), &bodyMesh, carChildren, 2};
    static const g3::Node *const roots[] = {&car};
-   static const g3::Scene scene = {roots, 1};   // 末尾の予約メンバは省略でき、0 / nullptr になる
+   static const g3::Scene scene = {roots, 1};   // trailing reserved members can be omitted and become 0 / nullptr
 
-将来の拡張のための予約
+Reserved for Future Extensions
 --------------------------------------------------------------------------------
 
-スキニング、キーフレームアニメーション、モーフターゲット、マテリアルの追加パラメータを後から足せるように、
-モデルの構造体には予約メンバがあります。生成ヘッダは位置指定で初期化するので、``MODEL_FORMAT_VERSION`` 1
-以降メンバは **末尾にしか追加しません**。追加前に生成したヘッダではそのメンバは 0 になり、追加されたメンバは
-すべて「0 = 使っていない」の意味です。gltf2cpp の出力は必要な世代を ``static_assert`` するので、古いライブラリ
-で新しい生成ヘッダを使うとコンパイル時に止まります。レンダラは予約メンバを読みません
-(世代 2 で追加した ``Material::shader`` は予約ではなく、:doc:`shader` で使います)。
+The model structures have reserved members so that skinning, keyframe animation, morph targets and additional material parameters
+can be added later. Generated headers use positional initialization, so since ``MODEL_FORMAT_VERSION`` 1
+members are **only ever appended at the end**. In headers generated before a member was added, that member is 0, and every added member
+means "0 = unused". gltf2cpp output does a ``static_assert`` on the required generation, so using a new generated header with an old library
+stops at compile time. The renderer does not read reserved members
+(``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`).
 
-- 元はパディングだった位置 (コストなし): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``、
-  ``Primitive::flags``、``Mesh::flags``、``Node::flags``、``Scene::nodeCount``。
-- ``Node::trs``: 変換を合成する前の T / R / S。アニメーションはこの一成分を動かします。gltf2cpp は TRS で
-  与えられたノードに出力し、matrix で与えられたノードでは nullptr です。
-- ``Scene::nodes``: 全ノードの表 (glTF の添字順)。glTF のアニメーションチャネルとスキンはノードを添字で参照
-  するので、その足場です。
+- In what used to be padding (no cost): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
+  ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``, ``Scene::nodeCount``.
+- ``Node::trs``: T / R / S before the transform is composed. Animation moves one of these components. gltf2cpp outputs it for nodes
+  given as TRS; it is nullptr for nodes given as a matrix.
+- ``Scene::nodes``: table of all nodes (glTF index order). glTF animation channels and skins refer to nodes by index,
+  so this is the groundwork for them.
 
-スキン、モーフターゲット、アニメーション本体は、必要になった時点で末尾に配列として足し、実行時の状態は
-別のオブジェクトが持つ想定です。``VertexBuffer`` と ``FixedVertex`` のパディングは途中にあり、メンバを入れると
-手書きの ``{count, vertices}`` の書き方が壊れるうえ使い道も見当たらないので、そのままにしています。
+Skins, morph targets and the animations themselves are expected to be appended as arrays at the end when needed, with run-time state
+held by separate objects. The padding in ``VertexBuffer`` and ``FixedVertex`` is in the middle; inserting members there would
+break the hand-written ``{count, vertices}`` form and there is no apparent use for it, so it is left as is.
 
-``mat4f`` は集成体なので ``{{16 個の float}}`` (列優先) でも初期化できます。gltf2cpp はこの形式で出力します。
+``mat4f`` is an aggregate, so it can also be initialized with ``{{16 floats}}`` (column-major). gltf2cpp outputs this form.
 
-描画関数
+Drawing Functions
 ================================================================================
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void putMesh(const Mesh &)``", "全プリミティブをそれぞれのマテリアルで描く"
-   "``void putNode(const Node &, NodeVisitor *visitor = nullptr)``", "``pushState()`` → (visitor) → ``transform(node.transform)`` → メッシュ → 子を再帰 → ``popState()``"
-   "``void putScene(const Scene &, NodeVisitor *visitor = nullptr)``", "全ルートに ``putNode()``"
+   "``void putMesh(const Mesh &)``", "Draws all primitives, each with its own material"
+   "``void putNode(const Node &, NodeVisitor *visitor = nullptr)``", "``pushState()`` → (visitor) → ``transform(node.transform)`` → mesh → recurse into children → ``popState()``"
+   "``void putScene(const Scene &, NodeVisitor *visitor = nullptr)``", "``putNode()`` on all roots"
 
-状態スタック (16 段) が満杯のときは、そのノード以下を飛ばして ``Stats::nodesDropped`` に数えます。
-深すぎるツリーや壊れたデータが行列スタックを壊すことはありません。
+When the state stack (16 levels) is full, the node and everything below it is skipped and counted in ``Stats::nodesDropped``.
+Trees that are too deep or broken data never corrupt the matrix stack.
 
 NodeVisitor
 ================================================================================
@@ -100,12 +100,12 @@ NodeVisitor
    class NodeVisitor {
     public:
      virtual ~NodeVisitor() = default;
-     // node を描く直前に呼ばれる。local はノードのローカル変換のコピーで、書き換えると
-     // このフレームの描画に反映される。false を返すとノードとその子孫を描かない。
+     // Called just before node is drawn. local is a copy of the node's local transform; modifying it
+     // affects drawing in this frame. Returning false skips the node and its descendants.
      virtual bool onNode(const Node &node, mat4f &local);
    };
 
-ノードの名前で部品を見つけ、回転させたり隠したりする例:
+Example of finding parts by node name to rotate or hide them:
 
 .. code-block:: cpp
 
@@ -116,7 +116,7 @@ NodeVisitor
      bool onNode(const g3::Node &node, g3::mat4f &local) override {
        if (!node.name) return true;
        if (std::strcmp(node.name, "Blades") == 0) {
-         local = local * g3::mat4f::rotation(angle, {0, 0, 1});  // ローカル軸で回す
+         local = local * g3::mat4f::rotation(angle, {0, 0, 1});  // rotate about the local axis
        } else if (!showWheels && std::strncmp(node.name, "Wheel", 5) == 0) {
          return false;
        }
@@ -128,16 +128,16 @@ NodeVisitor
    anim.angle = t * 2.0f;
    g3d.putScene(windmill::scene, &anim);
 
-生成されたヘッダには名前付きのノード定数 (``windmill::node_Blades`` など) も含まれるので、
-部分木だけを別の場所に描く (``g3d.putNode(windmill::node_Blades)``) こともできます。
+Generated headers also contain named node constants (such as ``windmill::node_Blades``),
+so a subtree alone can be drawn elsewhere (``g3d.putNode(windmill::node_Blades)``).
 
-メモリ安全性について
+Memory Safety
 ================================================================================
 
-静的シーンのデータは ``shared_ptr`` のような所有権管理を使いません。安全性は次の 3 点で担保しています。
+Static scene data does not use ownership management such as ``shared_ptr``. Safety is ensured by the following 3 points.
 
-1. 全ての参照先が静的記憶域にある (解放されない)。
-2. 配列は必ず個数と対で表され、走査はその範囲を超えない。
-3. ``putPrimitive()`` が添字を頂点数で検査し、範囲外の三角形を破棄する (``Stats::badIndices``)。
+1. Everything referenced is in static storage (never freed).
+2. Arrays are always paired with a count, and traversal never goes beyond that range.
+3. ``putPrimitive()`` checks indices against the vertex count and discards out-of-range triangles (``Stats::badIndices``).
 
-``gltf2cpp`` は生成時にも添字範囲、頂点数の上限 (65535)、テクスチャサイズを検証します。
+``gltf2cpp`` also validates index ranges, the vertex count limit (65535) and texture sizes at generation time.

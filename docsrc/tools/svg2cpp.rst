@@ -1,141 +1,141 @@
-svg2cpp: SVG を C++ コードに変換する
+svg2cpp: Converting SVG to C++ Code
 ################################################################################
 
-``bin/svg2cpp`` は SVG ファイルを、:doc:`../gfx2d/vg` の ``vg::Picture`` (静止画) または
-:doc:`../gfx2d/rig` の ``rig::Armature`` + ``rig::Animation`` (SMIL アニメーション付き) として
-``static const`` データ一式のヘッダに変換します。
+``bin/svg2cpp`` converts an SVG file into a header containing a set of ``static const`` data, either as a
+``vg::Picture`` of :doc:`../gfx2d/vg` (still image) or as a ``rig::Armature`` + ``rig::Animation`` of
+:doc:`../gfx2d/rig` (with SMIL animation).
 
 .. code-block:: sh
 
    python3 -m pip install -r bin/requirements.txt      # Pillow, numpy, fonttools
-   bin/svg2cpp logo.svg logo.hpp                        # 名前空間 logo、vg::Picture
+   bin/svg2cpp logo.svg logo.hpp                        # namespace logo, vg::Picture
    bin/svg2cpp --scale 0.5 --font-dir /usr/share/fonts logo.svg logo.hpp
    bin/svg2cpp --rig --keep head,arm --fps 24 chara.svg chara.hpp
-   bin/svg2cpp --dump chara.json chara.svg chara.hpp    # JSON の要約も書く
+   bin/svg2cpp --dump chara.json chara.svg chara.hpp    # also writes a JSON summary
 
 .. code-block:: cpp
 
    #include "logo.hpp"
-   g.drawPicture(logo::picture);                       // 静止画
+   g.drawPicture(logo::picture);                       // still image
 
-   #include "chara.hpp"                                // アニメーション付き (rig)
+   #include "chara.hpp"                                // animated (rig)
    rig::Instance inst;
    inst.init(chara::armature, mem, sizeof(mem));
    inst.pose(chara::anim_main, rig::frameAt(chara::anim_main, seconds));
    inst.draw(g);
-   rig::drawBind(g, chara::armature);                  // インスタンスなしでバインドポーズ
+   rig::drawBind(g, chara::armature);                  // bind pose without an instance
 
-ピクチャの座標系は SVG のピクセルサイズ (``width`` / ``height``、なければ ``viewBox``) × ``--scale`` で、
-原点は左上です。
+The picture's coordinate system is the SVG's pixel size (``width`` / ``height``, or ``viewBox`` if absent) × ``--scale``, with
+the origin at the top left.
 
-オプション
+Options
 ================================================================================
 
 .. csv-table::
-   :header: "オプション", "既定値", "説明"
+   :header: "Option", "Default", "Description"
 
-   "``--namespace NS``", "入力名から", "生成物の名前空間 (``logo.svg`` → ``logo``)"
-   "``--scale S``", "1", "ピクチャの縮尺"
-   "``--picture``", "", "アニメーションを無視して ``vg::Picture`` 1 つにする"
-   "``--rig``", "", "``rig::Armature`` とアニメーションにする (SMIL の要素があれば既定)"
-   "``--keep IDS``", "", "ボーンとして残す要素の id (カンマ区切り)。``boneIndex()`` で名前から引ける"
-   "``--keep-all``", "", "id を持つ全ての要素をボーンにする"
-   "``--fps N``", "30", "アニメーションのフレームレート (1〜255)"
-   "``--duration SECONDS``", "自動", "アニメーションの長さ。既定は繰り返すアニメーションの共通周期を、他の終わりまで伸ばしたもの (最大 60 秒)"
-   "``--anim-name NAME``", "``main``", "アニメーションの名前 (``anim_<NAME>``)"
-   "``--font FAMILY=PATH``", "", "font-family に使うフォントファイル (複数可)。FAMILY ``*`` は全ての族の代替"
-   "``--font-dir DIR``", "", ".ttf / .otf を name テーブルの族名で探すフォルダ (複数可)"
-   "``--text-font EXPR``", "``nullptr``", "アウトライン化できないテキストを描く GFXfont の C++ 式 (例 ``'&shapoco::gfx2d::ShapoSansP_s12c09a01w02'``)。nullptr は Graphics2D のフォント"
-   "``--image-format F``", "``argb4444``", "画像の形式 (``argb4444`` / ``rgb565_swapped`` / ``rgb565`` / ``rgb444`` / ``gray1``)"
-   "``--dither D``", "``none``", "画像のディザ (``none`` / ``diffusion`` / ``pattern``)"
-   "``--dump JSON``", "", "変換結果の要約 (図形、ボーン、スロット、タイムラインのキー数) を JSON に書く"
-   "``--verbose``", "", "近似についての注記を表示する"
+   "``--namespace NS``", "From the input name", "Namespace of the generated code (``logo.svg`` → ``logo``)"
+   "``--scale S``", "1", "Picture scale"
+   "``--picture``", "", "Ignores animations and produces a single ``vg::Picture``"
+   "``--rig``", "", "Produces a ``rig::Armature`` and animations (default if there are SMIL elements)"
+   "``--keep IDS``", "", "ids of elements to keep as bones (comma-separated). Can be looked up by name with ``boneIndex()``"
+   "``--keep-all``", "", "Makes every element with an id a bone"
+   "``--fps N``", "30", "Animation frame rate (1 to 255)"
+   "``--duration SECONDS``", "Automatic", "Animation length. The default is the common period of the repeating animations, extended to the end of the others (up to 60 seconds)"
+   "``--anim-name NAME``", "``main``", "Animation name (``anim_<NAME>``)"
+   "``--font FAMILY=PATH``", "", "Font file to use for a font-family (may be repeated). FAMILY ``*`` is a fallback for all families"
+   "``--font-dir DIR``", "", "Folder to search for .ttf / .otf by the family name in the name table (may be repeated)"
+   "``--text-font EXPR``", "``nullptr``", "C++ expression of the GFXfont used to draw text that cannot be outlined (e.g. ``'&shapoco::gfx2d::ShapoSansP_s12c09a01w02'``). nullptr means the Graphics2D font"
+   "``--image-format F``", "``argb4444``", "Image format (``argb4444`` / ``rgb565_swapped`` / ``rgb565`` / ``rgb444`` / ``gray1``)"
+   "``--dither D``", "``none``", "Image dithering (``none`` / ``diffusion`` / ``pattern``)"
+   "``--dump JSON``", "", "Writes a summary of the conversion result (shapes, bones, slots, timeline key counts) to JSON"
+   "``--verbose``", "", "Prints notes about approximations"
 
-対応している SVG
+Supported SVG
 ================================================================================
 
-- **要素**: ``svg`` (``width`` / ``height`` / ``viewBox`` / ``preserveAspectRatio``)、``g``、``a``、
-  ``path`` (全コマンド、絶対・相対。円弧は 3 次ベジェに変換)、``rect`` (``rx`` / ``ry``)、``circle``、``ellipse``、
-  ``line``、``polyline``、``polygon``、``image`` (``data:`` URI または SVG と同じ場所のファイル。
-  ``preserveAspectRatio`` 対応。形式は ``--image-format``)、``text`` / ``tspan``、``defs``、``use``
-  (展開。``symbol`` の ``viewBox`` は use に大きさがあるとき)、``switch`` (``systemLanguage`` の合う最初の子)、
-  ``linearGradient`` / ``radialGradient`` (``href`` の継承、``objectBoundingBox`` と ``userSpaceOnUse``、
-  ``gradientTransform``、``spreadMethod``、stop-opacity。``fx`` / ``fy`` は警告して無視)、
-  ``clipPath`` (``rect`` 1 つだけ。``clipPathUnits`` 対応。回転していると外接矩形にして警告)。
-- **スタイル**: プレゼンテーション属性、``style`` 属性、``<style>`` (型・クラス・id・``*``・カンマ・子孫セレクタ。
-  詳細度と後勝ち。他のセレクタは警告して捨てる)、継承、``currentColor`` (``SHAPE_*_CURRENT_COLOR`` フラグ)、
-  CSS の色表記全般、単位 (px、pt、mm、cm、in、pc、%)、``fill-rule``、``stroke-linecap`` / ``linejoin`` /
-  ``miterlimit``、静的な ``stroke-dasharray`` / ``dashoffset`` (パスを長さに沿って切り、破線ごとのサブパスにする)、
-  ``visibility`` / ``display``。グループの ``opacity`` は子孫のブラシに掛けます (重なる部分は SVG と
-  異なる近似。ヘッダのコメントに注記)。
-- **テキスト**: ``--font`` / ``--font-dir`` で族が見つかれば fontTools でアウトライン化し、1 つの ``text`` 要素が
-  1 つのパスになります (``x`` / ``y`` のリスト、``dx`` / ``dy``、``text-anchor``、``letter-spacing``、``kern``
-  テーブル)。見つからなければ警告して ``vg::Text`` (``--text-font`` のビットマップフォントで描画) にします。
-- **非対応** (警告して無視): ``mask``、``pattern`` (塗りは none に)、``filter``、``marker``、``foreignObject``、
-  ``textPath``、SVG 形式の画像、未知の要素。
+- **Elements**: ``svg`` (``width`` / ``height`` / ``viewBox`` / ``preserveAspectRatio``), ``g``, ``a``,
+  ``path`` (all commands, absolute and relative; arcs are converted to cubic Béziers), ``rect`` (``rx`` / ``ry``), ``circle``, ``ellipse``,
+  ``line``, ``polyline``, ``polygon``, ``image`` (``data:`` URI or a file in the same location as the SVG;
+  ``preserveAspectRatio`` supported; format set by ``--image-format``), ``text`` / ``tspan``, ``defs``, ``use``
+  (expanded; ``symbol``'s ``viewBox`` when the use has a size), ``switch`` (the first child with a matching ``systemLanguage``),
+  ``linearGradient`` / ``radialGradient`` (``href`` inheritance, ``objectBoundingBox`` and ``userSpaceOnUse``,
+  ``gradientTransform``, ``spreadMethod``, stop-opacity; ``fx`` / ``fy`` are ignored with a warning),
+  ``clipPath`` (a single ``rect`` only; ``clipPathUnits`` supported; if rotated, its bounding rectangle is used with a warning).
+- **Styles**: Presentation attributes, the ``style`` attribute, ``<style>`` (type, class, id, ``*``, comma, and descendant selectors;
+  specificity and last-wins; other selectors are dropped with a warning), inheritance, ``currentColor`` (``SHAPE_*_CURRENT_COLOR`` flags),
+  CSS color notations in general, units (px, pt, mm, cm, in, pc, %), ``fill-rule``, ``stroke-linecap`` / ``linejoin`` /
+  ``miterlimit``, static ``stroke-dasharray`` / ``dashoffset`` (the path is cut along its length into a subpath per dash),
+  ``visibility`` / ``display``. A group's ``opacity`` is applied to the brushes of its descendants (an approximation that differs from SVG
+  where they overlap; noted in the header comment).
+- **Text**: If the family is found via ``--font`` / ``--font-dir``, it is outlined with fontTools, and one ``text`` element
+  becomes one path (``x`` / ``y`` lists, ``dx`` / ``dy``, ``text-anchor``, ``letter-spacing``, the ``kern``
+  table). If not found, it becomes a ``vg::Text`` (drawn with the ``--text-font`` bitmap font) with a warning.
+- **Unsupported** (ignored with a warning): ``mask``, ``pattern`` (fill becomes none), ``filter``, ``marker``, ``foreignObject``,
+  ``textPath``, images in SVG format, unknown elements.
 
-アニメーション (rig モード)
+Animation (Rig Mode)
 ================================================================================
 
-``animate``、``set``、``animateTransform``、``animateMotion`` のある SVG は、アニメーションする要素
-(とそこに至る要素、``--keep`` の id、``--keep-all`` なら id を持つ全要素) をボーンにし、残りの静的な部分を
-できるだけ少ないスロットにまとめます (連続する静的な兄弟のまとまりごとに 1 スロット。親の下の最初の
-まとまりは親の名前、例えば ``root``)。ボーンの名前は要素の id です。
+An SVG with ``animate``, ``set``, ``animateTransform``, or ``animateMotion`` makes the animated elements
+(and the elements leading to them, ``--keep`` ids, and with ``--keep-all`` all elements with an id) into bones, and groups the remaining static parts
+into as few slots as possible (one slot per run of consecutive static siblings; the first
+run under a parent takes the parent's name, e.g. ``root``). Bone names are the element ids.
 
-- 要素の静的な ``transform`` はボーン 1 本 (アニメーションのボーンが続くときは ``<id>_base``)。任意のアフィン行列を
-  rig の回転・スキュー・倍率に正確に分解します (倍率は Q12 の範囲に収め、超えれば警告)。
-- ``animateTransform`` ごとにバインドポーズが単位行列のボーンを 1 本足し、値そのものをキーにします
-  (``additive="sum"`` の連鎖はそのまま表せる。``replace`` は同じ種類の静的な項 1 つを基準値にし、
-  それ以外は警告して捨てる): ``_translate``、``_scale``、中心のある回転は ``_pivot`` + ``_rotate`` (+ ``_unpivot``)、
-  ``_skewX`` / ``_skewY`` (ROTATE + SCALE のキーによる近似)。``animateMotion`` は ``_motion`` ボーンで、
-  パスに沿ってフレームごとにサンプリングし (``keyPoints`` / ``keyTimes`` / ``calcMode``、直線部分は 1 キーにまとめる)、
-  ``rotate`` の auto / auto-reverse / 角度は ROTATE のキーになります。連鎖の最後のボーンが要素の名前を持ちます。
-- ``x`` / ``y`` / ``cx`` / ``cy`` のアニメーションは位置ボーン (``<id>_pos``、他にボーンがなければ ``<id>``) の
-  TRANSLATE キー、``r`` / ``rx`` / ``ry`` / ``width`` / ``height`` は基準の大きさに対する SCALE キー
-  (ストロークも拡大されるので警告)。
-- ``opacity`` (図形に届く ``fill-opacity`` / ``stroke-opacity`` も) は ALPHA キー、``fill`` / ``stroke`` / ``color``
-  の色は図形に ``SHAPE_*_CURRENT_COLOR`` を付けてスロットの COLOR タイムライン (スロットにつき 1 色)、
-  ``stroke-width`` は図形に ``SHAPE_STROKE_CURRENT_WIDTH`` を付けてスロットの STROKE_WIDTH タイムライン
-  (スロットにつき 1 つ。同じ要素の大きさのアニメーションがボーンの倍率になっている場合は、描かれる太さが
-  SVG と同じになるよう、キーをその倍率で割ってフレームごとにサンプリングし、直線部分をまとめる)、
-  ``visibility`` / ``display`` は ATTACHMENT キー (0 / -1)。
-- タイミング: ``begin`` (オフセットのみ。イベント起動は警告して捨てる)、``dur``、``repeatCount`` / ``repeatDur``、
-  ``fill`` (``remove`` は終了フレームに STEP キーで基準値へ戻る)、``calcMode`` (discrete は STEP キー、linear、
-  paced、spline は ``keySplines`` を 17 点のカーブ表に)、``keyTimes``、``values`` / ``from`` / ``to`` / ``by``、
-  ``additive``。``end``、``min`` / ``max``、``accumulate``、``d`` / ``points`` / ``transform``
-  (``animate`` による) / 線分の端点のアニメーションは警告して捨てます。
-- キーは ``--fps`` のフレームに丸め (半フレーム以内)、各タイムラインはフレーム 0 の基準値から始まり、繰り返しは
-  ``--duration`` の長さに展開します。回転は最短経路の補間が崩れないよう、キーの間隔が 1/4 回転以下になるよう分割します。
-- 画像のうち、ボーンになる要素の直下にあるものやアニメーションするものは、専用テクスチャの IMAGE アタッチメントになります。
-  スロットのクリップはいちばん内側の ``clip-path`` の矩形で、その要素のボーンの座標系です。
-- アーマチュアの ``features`` は ``FEATURE_SLOT_COLOR`` (ストローク幅のアニメーションがあれば
-  ``FEATURE_STROKE_WIDTH`` も) で、ヘッダは ``rig::FORMAT_VERSION >= 3`` を要求します。
+- An element's static ``transform`` becomes one bone (``<id>_base`` when animated bones follow). Any affine matrix is
+  decomposed exactly into the rig's rotation, skew, and scale (the scale is kept within the Q12 range; a warning is issued if exceeded).
+- Each ``animateTransform`` adds one bone whose bind pose is the identity matrix, with the values themselves as keys
+  (an ``additive="sum"`` chain is represented as is; ``replace`` uses one static term of the same type as the base value and
+  drops the others with a warning): ``_translate``, ``_scale``, ``_pivot`` + ``_rotate`` (+ ``_unpivot``) for rotation with a center,
+  ``_skewX`` / ``_skewY`` (approximated by ROTATE + SCALE keys). ``animateMotion`` becomes a ``_motion`` bone,
+  sampled per frame along the path (``keyPoints`` / ``keyTimes`` / ``calcMode``; straight segments are merged into one key),
+  and ``rotate`` auto / auto-reverse / angle become ROTATE keys. The last bone in the chain carries the element's name.
+- Animations of ``x`` / ``y`` / ``cx`` / ``cy`` become TRANSLATE keys on a position bone (``<id>_pos``, or ``<id>`` if there is no other bone),
+  and ``r`` / ``rx`` / ``ry`` / ``width`` / ``height`` become SCALE keys relative to the base size
+  (with a warning, since the stroke is scaled too).
+- ``opacity`` (including ``fill-opacity`` / ``stroke-opacity`` reaching shapes) becomes ALPHA keys; ``fill`` / ``stroke`` / ``color``
+  colors put ``SHAPE_*_CURRENT_COLOR`` on the shapes and use the slot's COLOR timeline (one color per slot);
+  ``stroke-width`` puts ``SHAPE_STROKE_CURRENT_WIDTH`` on the shapes and uses the slot's STROKE_WIDTH timeline
+  (one per slot; if a size animation of the same element has become the bone's scale, the keys are divided by that scale, sampled per frame,
+  and straight segments are merged, so that the drawn width matches the SVG);
+  ``visibility`` / ``display`` become ATTACHMENT keys (0 / -1).
+- Timing: ``begin`` (offset only; event triggers are dropped with a warning), ``dur``, ``repeatCount`` / ``repeatDur``,
+  ``fill`` (``remove`` returns to the base value with a STEP key at the end frame), ``calcMode`` (discrete as STEP keys, linear,
+  paced, spline with ``keySplines`` as 17-point curve tables), ``keyTimes``, ``values`` / ``from`` / ``to`` / ``by``,
+  ``additive``. ``end``, ``min`` / ``max``, ``accumulate``, and animations of ``d`` / ``points`` / ``transform``
+  (by ``animate``) / line endpoints are dropped with a warning.
+- Keys are rounded to ``--fps`` frames (within half a frame), each timeline starts at the base value at frame 0, and repetitions are
+  expanded to the ``--duration`` length. Rotations are split so that the interval between keys is at most 1/4 turn, so that shortest-path interpolation does not break.
+- Images directly under an element that becomes a bone, or images that are animated, become IMAGE attachments with a dedicated texture.
+  A slot's clip is the rectangle of the innermost ``clip-path``, in the coordinate system of that element's bone.
+- The armature's ``features`` are ``FEATURE_SLOT_COLOR`` (plus ``FEATURE_STROKE_WIDTH`` if there are stroke width
+  animations), and the header requires ``rig::FORMAT_VERSION >= 3``.
 
-出力の構成
+Output Structure
 ================================================================================
 
 .. csv-table::
-   :header: "名前", "内容"
+   :header: "Name", "Contents"
 
-   "``path<i>Ops``, ``path<i>Coords``, ``path<i>``", "パスの op 列、座標列、``vg::Path`` (塗り規則、制御点の範囲)"
-   "``stops<i>``, ``gradient<i>`` (ストロークは ``gradient<i>s``)", "グラデーションの stop 配列と ``vg::Gradient`` (同じ stop 配列は共有)"
-   "``clip<i>``, ``text<i>``, ``img<i>Data`` / ``img<i>``", "クリップ矩形、``vg::Text``、画像のピクセル配列と ``Texture`` (同じ画像は共有)"
-   "``shapes[]``, ``picture``", "図形の配列と ``vg::Picture`` (ピクチャモード)"
-   "``picture_<スロット名>`` とその ``path_<スロット名>_<i>`` など", "各 VECTOR アタッチメントのピクチャ (rig モード)"
-   "``attachments_<スロット名>``, ``clip_<スロット名>``", "スロットのアタッチメント配列とクリップ矩形"
-   "``bones``, ``slots``, ``armature``", "ボーン、スロット、``rig::Armature``"
-   "``anim_<名前>``, ``animations[]``, ``ANIMATION_COUNT``", "``rig::Animation`` (キー配列、タイムライン、カーブ表がその前に並ぶ) とそのポインタ配列"
+   "``path<i>Ops``, ``path<i>Coords``, ``path<i>``", "Path op sequence, coordinate sequence, ``vg::Path`` (fill rule, control point bounds)"
+   "``stops<i>``, ``gradient<i>`` (``gradient<i>s`` for strokes)", "Gradient stop array and ``vg::Gradient`` (identical stop arrays are shared)"
+   "``clip<i>``, ``text<i>``, ``img<i>Data`` / ``img<i>``", "Clip rectangle, ``vg::Text``, image pixel array and ``Texture`` (identical images are shared)"
+   "``shapes[]``, ``picture``", "Shape array and ``vg::Picture`` (picture mode)"
+   "``picture_<slot name>`` and its ``path_<slot name>_<i>`` etc.", "Picture of each VECTOR attachment (rig mode)"
+   "``attachments_<slot name>``, ``clip_<slot name>``", "Attachment array and clip rectangle of the slot"
+   "``bones``, ``slots``, ``armature``", "Bones, slots, ``rig::Armature``"
+   "``anim_<name>``, ``animations[]``, ``ANIMATION_COUNT``", "``rig::Animation`` (key arrays, timelines, and curve tables precede it) and its pointer array"
 
-名前空間の中に ``OP_MOVE`` 〜 ``OP_CLOSE`` の定数を定義して op 列に使います。識別子にできない名前は ``_`` に
-置き換えます (``name`` 文字列は SVG の id のまま)。先頭のコメントに入力ファイル、使ったオプション、グループ
-不透明度の注記、警告の一覧が入ります。
+Constants ``OP_MOVE`` to ``OP_CLOSE`` are defined in the namespace and used in the op sequences. Names that cannot be identifiers are replaced
+with ``_`` (the ``name`` strings stay as the SVG ids). The comment at the top contains the input file, the options used, a note on group
+opacity, and a list of warnings.
 
-制限
+Limitations
 ================================================================================
 
-ボーン、スロット、タイムラインは各 255 個、カーブ表 253 個、65535 フレーム、パスあたり 65535 op、stop 255 個、
-``use`` の入れ子 8 段。近似: グループの不透明度、キー時刻のフレームへの丸め、入れ子の不透明度の積とスキューの
-補間 (区分線形)、円の 4 本の 3 次ベジェ、角度 (1/65536 回転) と倍率 (Q12) の量子化。
+255 each of bones, slots, and timelines, 253 curve tables, 65535 frames, 65535 ops per path, 255 stops,
+and 8 levels of ``use`` nesting. Approximations: group opacity, rounding of key times to frames, interpolation of nested opacity products and
+skew (piecewise linear), circles as 4 cubic Béziers, and quantization of angles (1/65536 turn) and scale factors (Q12).
 
-複雑なイラストは組み込みでの描画に向きません (ボーンとスロットの 255 個の上限もそのためです)。
-アイコン、ゲージ、小さなキャラクタを想定しています。
+Complex illustrations are not suited to drawing on embedded systems (which is also why bones and slots are limited to 255).
+Icons, gauges, and small characters are the intended use.

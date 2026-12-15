@@ -1,9 +1,9 @@
 Graphics3D API
 ################################################################################
 
-ヘッダ: ``shapoco/gfx3d/gfx3d.hpp``
+Header: ``shapoco/gfx3d/gfx3d.hpp``
 
-データ構造
+Data Structures
 ================================================================================
 
 Vertex / VertexBuffer
@@ -14,46 +14,46 @@ Vertex / VertexBuffer
    struct Vertex {
      vec3f position;
      vec3f normal;
-     vec2f uv;            // 環境マッピング時は未使用
-     gfx2d::Color color;  // ARGB8888。MaterialFlags::VERTEX_COLOR のときに使用 (α は無視)
+     vec2f uv;            // unused with environment mapping
+     gfx2d::Color color;  // ARGB8888. Used with MaterialFlags::VERTEX_COLOR (alpha is ignored)
    };
    constexpr gfx2d::Color VERTEX_WHITE = 0xFFFFFFFFu;
 
-   // 16 バイトの圧縮頂点。フラッシュ上のモデルデータを小さくする
+   // 16-byte packed vertex. Makes model data in flash smaller
    struct PackedVertex {
-     int16_t position[3];  // VertexBuffer::scale 倍して bias を足した値が座標
-     int16_t uv[2];        // 1/1024 単位 (範囲 -32〜32)
-     int8_t normal[3];     // 1/127 単位
+     int16_t position[3];  // coordinate = value * VertexBuffer::scale + bias
+     int16_t uv[2];        // in units of 1/1024 (range -32 to 32)
+     int8_t normal[3];     // in units of 1/127
      uint8_t color[3];     // R, G, B
    };
 
    struct VertexBuffer {
      uint16_t vertexCount;
-     const Vertex *vertices;                // nullptr なら packed を使う
-     const PackedVertex *packed = nullptr;  // 16 バイト頂点
-     vec3f scale = {1, 1, 1};               // packed の座標スケール
-     vec3f bias = {0, 0, 0};                // packed の座標オフセット
+     const Vertex *vertices;                // if nullptr, packed is used
+     const PackedVertex *packed = nullptr;  // 16-byte vertices
+     vec3f scale = {1, 1, 1};               // coordinate scale of packed
+     vec3f bias = {0, 0, 0};                // coordinate offset of packed
    };
 
-``VertexBuffer`` は 36 バイトの ``Vertex`` と 16 バイトの ``PackedVertex`` のどちらでも持てます。
-圧縮頂点の座標はプリミティブのバウンディングボックスを 65534 分割した精度、法線は約 1% の誤差で
-単位長になり、どちらも出力フォーマットの分解能より十分細かい値です。
-デコードは頂点ごとに 1 回だけ (頂点キャッシュが吸収する) なので、効くのはフラッシュ使用量です。
-``bin/gltf2cpp --vertex-format packed`` がこの形式を出力します
-(:doc:`../tools/gltf2cpp`)。
+A ``VertexBuffer`` can hold either 36-byte ``Vertex`` or 16-byte ``PackedVertex`` elements.
+Packed vertex coordinates have the precision of the primitive's bounding box divided into 65534 steps, and normals are
+unit length within about 1% error; both are well finer than the resolution of the output format.
+Decoding happens only once per vertex (absorbed by the vertex cache), so the benefit is in flash usage.
+``bin/gltf2cpp --vertex-format packed`` outputs this format
+(:doc:`../tools/gltf2cpp`).
 
-``VertexBuffer`` はどちらの形式を指す場合でも ``packed`` とスケール・オフセットを持つため、
-32bit ターゲットで 36 バイトです (ポインタと個数だけなら 8 バイト)。
-``Vertex`` を使うバッファはこの 28 バイトを余分に払うことになり、
-圧縮頂点は 1 頂点あたり 20 バイトを節約します。
-プリミティブあたり 2 頂点以上あれば圧縮したほうが小さくなりますが、
-数頂点のプリミティブが多数あるモデルでは効果が小さくなります。
+Whichever format a ``VertexBuffer`` points to, it carries ``packed`` and the scale and offset,
+so it is 36 bytes on a 32-bit target (8 bytes for just a pointer and a count).
+Buffers using ``Vertex`` pay these extra 28 bytes,
+and packed vertices save 20 bytes per vertex.
+With 2 or more vertices per primitive packing is smaller,
+but the gain is small for models with many primitives of only a few vertices.
 
 Texture
 --------------------------------------------------------------------------------
 
-``gfx2d::Texture`` をそのまま使います (:doc:`../gfx2d/surface`)。任意の有効フォーマットが使えますが、
-幅と高さは 2 の冪でなければなりません。
+``gfx2d::Texture`` is used as is (:doc:`../gfx2d/surface`). Any enabled format can be used, but
+the width and height must be powers of two.
 
 Material
 --------------------------------------------------------------------------------
@@ -61,26 +61,26 @@ Material
 .. code-block:: cpp
 
    namespace MaterialFlags {
-   constexpr uint32_t TEXTURE = 1u << 0;       // テクスチャを使う
-   constexpr uint32_t ENV_MAP = 1u << 1;       // テクスチャをワールド全方向の環境マップとして使う
-   constexpr uint32_t DOUBLE_SIDED = 1u << 2;  // 両面描画 (バックフェイスカリング無効)
-   constexpr uint32_t VERTEX_COLOR = 1u << 3;  // Vertex::color を乗算する
+   constexpr uint32_t TEXTURE = 1u << 0;       // use the texture
+   constexpr uint32_t ENV_MAP = 1u << 1;       // use the texture as an environment map of all world directions
+   constexpr uint32_t DOUBLE_SIDED = 1u << 2;  // draw both sides (backface culling disabled)
+   constexpr uint32_t VERTEX_COLOR = 1u << 3;  // multiply by Vertex::color
    }
 
    struct Material {
-     colorf diffuse;          // 拡散反射色。a は不透明度
-     colorf ambient;          // 環境反射色
-     const Texture *texture;  // 未使用なら nullptr
+     colorf diffuse;          // diffuse color. a is the opacity
+     colorf ambient;          // ambient color
+     const Texture *texture;  // nullptr if unused
      BlendMode blendMode;     // NONE, ALPHA, ADD
-     uint8_t alphaCutoff;     // 予約 (MASK のアルファ閾値)。今は 0
-     uint8_t wrap;            // 予約 (テクスチャのラップ / サンプリング)。今は 0
-     uint8_t shininess;       // 予約 (鏡面反射の指数)。今は 0
-     uint32_t flags;          // MaterialFlags の組み合わせ
-     const Shader *shader = nullptr;  // カスタムシェーダー (省略可、「カスタムシェーダー」の章)
+     uint8_t alphaCutoff;     // reserved (alpha threshold for MASK). 0 for now
+     uint8_t wrap;            // reserved (texture wrap / sampling). 0 for now
+     uint8_t shininess;       // reserved (specular exponent). 0 for now
+     uint32_t flags;          // combination of MaterialFlags
+     const Shader *shader = nullptr;  // custom shader (optional, see the "Custom Shaders" chapter)
    };
 
-``alphaCutoff`` / ``wrap`` / ``shininess`` は元はパディングだった位置にあり、レンダラは読みません
-(:doc:`scene` の「将来の拡張のための予約」)。
+``alphaCutoff`` / ``wrap`` / ``shininess`` occupy what used to be padding, and the renderer does not read them
+("Reserved for Future Extensions" in :doc:`scene`).
 
 .. code-block:: cpp
 
@@ -95,24 +95,24 @@ Primitive
 .. code-block:: cpp
 
    enum class PrimitiveType : uint8_t {
-     TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,   // ライティング・テクスチャ・カリングあり
-     POINTS, LINES, LINE_STRIP, LINE_LOOP       // ライティングなし、1 px (点は pointSize)、カリングなし
+     TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,   // lighting, texture and culling
+     POINTS, LINES, LINE_STRIP, LINE_LOOP       // no lighting, 1 px (points: pointSize), no culling
    };
 
-点と線については :doc:`concepts` の「点と線」を参照してください。
+For points and lines, see "Points and Lines" in :doc:`concepts`.
 
 .. code-block:: cpp
 
    struct Primitive {
      PrimitiveType type;
-     uint8_t flags;             // 予約 (プリミティブ単位のオプション)。今は 0
+     uint8_t flags;             // reserved (per-primitive options). 0 for now
      uint16_t indexCount;
      const VertexBuffer *vertexBuffer;
      const uint16_t *indices;
-     const Material *material;  // nullptr なら setMaterial() で設定したマテリアル
+     const Material *material;  // if nullptr, the material set by setMaterial()
    };
 
-``flags`` は元はパディングだった位置で、``indexCount`` をその隣に移したので 32bit ターゲットで 16 バイトです。
+``flags`` occupies what used to be padding, and ``indexCount`` was moved next to it, so the struct is 16 bytes on a 32-bit target.
 
 Config / LayerFlags
 --------------------------------------------------------------------------------
@@ -121,19 +121,19 @@ Config / LayerFlags
 
    struct Config {
      int16_t screenWidth = 0, screenHeight = 0;
-     void *arena = nullptr;   // 作業メモリ
+     void *arena = nullptr;   // working memory
      size_t arenaSize = 0;
-     int spanCapacity = 0;    // 1 ラインに持てる線分数 (レンダリングコンテキストごと)。0 なら既定値
-     int renderContexts = 1;  // 同時に実行できる render() の数 (1〜4)
+     int spanCapacity = 0;    // number of spans per line (per rendering context). 0 for the default
+     int renderContexts = 1;  // number of render() calls that can run concurrently (1 to 4)
    };
    Config defaultConfig(int16_t w, int16_t h, void *arena, size_t arenaSize);
 
    namespace LayerFlags {
-   constexpr uint32_t NO_DEPTH = 1u << 0;   // 深度を持たず、投入順で前後が決まる
+   constexpr uint32_t NO_DEPTH = 1u << 0;   // no depth; order is decided by submission order
    }
 
-既定値は ``defaultConfig()`` で受け取り、変えたいメンバだけ書き換えて ``init()`` に渡します。
-メンバは後方互換な既定値付きで追加されることがあります。
+Get the defaults from ``defaultConfig()``, modify only the members you want to change, and pass it to ``init()``.
+Members may be added later with backward-compatible defaults.
 
 Stats
 --------------------------------------------------------------------------------
@@ -141,99 +141,99 @@ Stats
 .. code-block:: cpp
 
    struct Stats {
-     size_t arenaSize;      // init() に渡したアリーナのサイズ
-     size_t arenaUsed;      // 直近フレームで実際に使った量 (固定分 + 三角形 + 線分ピーク)
-     size_t triBytes;       // 三角形バッファの使用量 (レコード + エントリ 4 バイト/個)
-     size_t triBytesTotal;  // 三角形バッファに使える量
-     int triCount;          // 現在のシーンの三角形数 (カリング後)
-     int triDropped;        // バッファあふれで破棄した数 (beginScene() でリセット)
-     int layerCount;        // 現在のシーンのレイヤ数 (beginScene() でリセット)
-     int layersDropped;     // 空きがなく無視した beginLayer() の数 (beginScene() でリセット)
-     int spanCapacity;      // 線分プールの容量 (コンテキストごと)
-     int spanPeak;          // 1 ラインで同時に使った線分数の最大、最も使ったコンテキストの値 (beginRender() でリセット)
-     int spanDropped;       // プールあふれで破棄した数、全コンテキストの合計 (beginRender() でリセット)
-     int badIndices;        // 添字範囲外で破棄した三角形数 (beginScene() でリセット)
-     int nodesDropped;      // スタック満杯で飛ばしたノード数 (beginScene() でリセット)
-     int shadersDropped;    // スパンシェーダーの枠が空かず標準描画にしたプリミティブ数 (beginScene() でリセット)
+     size_t arenaSize;      // size of the arena passed to init()
+     size_t arenaUsed;      // amount actually used in the last frame (fixed part + triangles + span peak)
+     size_t triBytes;       // triangle buffer usage (records + 4-byte entry each)
+     size_t triBytesTotal;  // amount available for the triangle buffer
+     int triCount;          // number of triangles in the current scene (after culling)
+     int triDropped;        // number discarded due to buffer overflow (reset by beginScene())
+     int layerCount;        // number of layers in the current scene (reset by beginScene())
+     int layersDropped;     // number of beginLayer() calls ignored for lack of room (reset by beginScene())
+     int spanCapacity;      // span pool capacity (per context)
+     int spanPeak;          // max spans used at once on one line, from the context that used the most (reset by beginRender())
+     int spanDropped;       // number discarded due to pool overflow, summed over all contexts (reset by beginRender())
+     int badIndices;        // number of triangles discarded for out-of-range indices (reset by beginScene())
+     int nodesDropped;      // number of nodes skipped because the stack was full (reset by beginScene())
+     int shadersDropped;    // number of primitives drawn the standard way because no span shader slot was free (reset by beginScene())
    };
 
-初期化
+Initialization
 ================================================================================
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void init(const Config &)``", "初期化パラメータを与える。アリーナが小さすぎる場合は未初期化のまま"
-   "``void init(int16_t w, int16_t h, void *arena, size_t arenaSize)``", "``init(defaultConfig(w, h, arena, arenaSize))`` と同じ"
-   "``void deinit()``", "アリーナを手放す。以降の描画呼び出しは何もしない"
-   "``bool isInitialized() const``", "初期化済みか"
-   "``int16_t screenWidth() const`` / ``screenHeight() const``", "画面サイズ"
+   "``void init(const Config &)``", "Sets the initialization parameters. Stays uninitialized if the arena is too small"
+   "``void init(int16_t w, int16_t h, void *arena, size_t arenaSize)``", "Same as ``init(defaultConfig(w, h, arena, arenaSize))``"
+   "``void deinit()``", "Releases the arena. Subsequent drawing calls do nothing"
+   "``bool isInitialized() const``", "Whether initialized"
+   "``int16_t screenWidth() const`` / ``screenHeight() const``", "Screen size"
 
-シーンの構築
+Building a Scene
 ================================================================================
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void beginScene()``", "三角形バッファ、レイヤ、スタック、現在の行列をリセットして構築を始める"
-   "``void endScene()``", "構築を終える"
-   "``void beginLayer(uint32_t flags = 0)``", "新しいレイヤを開く。以降のプリミティブはそれまでの全てより手前に描かれる。空きがなければ無視される"
-   "``void endLayer()``", "現在のレイヤを閉じる。以降のプリミティブは既定フラグの新しいレイヤに入る"
-   "``void loadIdentity()``", "現在の行列を単位行列にする"
-   "``void translate(const vec3f &)`` / ``translate(x, y, z)``", "平行移動を右から乗じる"
-   "``void rotate(float angle, const vec3f &axis)`` / ``rotate(angle, x, y, z)``", "回転 (ラジアン、軸は正規化不要)"
-   "``void scale(const vec3f &)`` / ``scale(x, y, z)``", "スケール"
-   "``void transform(const mat4f &)``", "任意の行列を右から乗じる"
-   "``void lookAt(const vec3f &eye, const vec3f &target, const vec3f &up = {0, 1, 0})``", "視点行列を右から乗じる (gluLookAt 相当)。スタックが空なら ``setEnvironmentMapAxes()`` も行う"
-   "``bool pushState()``", "現在の行列とマテリアルをスタックに保存する。満杯なら false を返して何もしない"
-   "``void popState()``", "復元する"
-   "``void setMaterial(const Material &)``", "現在のマテリアルを設定する (ポインタを保持するので endRender() まで有効なオブジェクトを渡す)"
-   "``void putPrimitive(const Primitive &)``", "プリミティブを追加する。頂点処理はこの時点で行われる"
-   "``void setPointSize(int pixels)`` / ``int pointSize() const``", "POINTS の大きさ (正方形、1〜64 px、既定 1)"
-   "``void setDepthBias(float bias)`` / ``float depthBias() const``", "以後のプリミティブの NDC 深度 (-1..1) に加える値。負で手前。共面のポリゴンの上にワイヤーフレームを描くときに使う (例: -0.002)"
+   "``void beginScene()``", "Resets the triangle buffer, layers, stack and current matrix, and starts building"
+   "``void endScene()``", "Finishes building"
+   "``void beginLayer(uint32_t flags = 0)``", "Opens a new layer. Subsequent primitives are drawn in front of everything before. Ignored if there is no room"
+   "``void endLayer()``", "Closes the current layer. Subsequent primitives go into a new layer with default flags"
+   "``void loadIdentity()``", "Sets the current matrix to identity"
+   "``void translate(const vec3f &)`` / ``translate(x, y, z)``", "Multiplies a translation on the right"
+   "``void rotate(float angle, const vec3f &axis)`` / ``rotate(angle, x, y, z)``", "Rotation (radians; the axis need not be normalized)"
+   "``void scale(const vec3f &)`` / ``scale(x, y, z)``", "Scale"
+   "``void transform(const mat4f &)``", "Multiplies an arbitrary matrix on the right"
+   "``void lookAt(const vec3f &eye, const vec3f &target, const vec3f &up = {0, 1, 0})``", "Multiplies a view matrix on the right (equivalent to gluLookAt). If the stack is empty, also does ``setEnvironmentMapAxes()``"
+   "``bool pushState()``", "Saves the current matrix and material on the stack. If full, returns false and does nothing"
+   "``void popState()``", "Restores them"
+   "``void setMaterial(const Material &)``", "Sets the current material (the pointer is kept, so pass an object that stays valid until endRender())"
+   "``void putPrimitive(const Primitive &)``", "Adds a primitive. Vertex processing is done at this point"
+   "``void setPointSize(int pixels)`` / ``int pointSize() const``", "Size of POINTS (square, 1 to 64 px, default 1)"
+   "``void setDepthBias(float bias)`` / ``float depthBias() const``", "Value added to the NDC depth (-1..1) of subsequent primitives. Negative is closer. Used to draw wireframes over coplanar polygons (e.g. -0.002)"
 
-ライトと背景
+Lights and Background
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void enableParallelLight(const vec3f &dir, const colorf &col)``", "平行光源。``dir`` は呼び出し時の行列で変換される"
-   "``void setEnvironmentMapAxes()``", "現在の行列の座標軸を環境マップ (``ENV_MAP``) のワールドの軸とする。カメラを設定した直後に呼ぶ"
+   "``void enableParallelLight(const vec3f &dir, const colorf &col)``", "Parallel light. ``dir`` is transformed by the matrix at the time of the call"
+   "``void setEnvironmentMapAxes()``", "Uses the axes of the current matrix as the world axes of the environment map (``ENV_MAP``). Call right after setting up the camera"
    "``void disableParallelLight()``", ""
-   "``void enableEnvironmentLight(const colorf &col)`` / ``disableEnvironmentLight()``", "環境光"
-   "``void setClearColor(const colorf &)``", "背景色を設定し、背景の塗りを有効にする"
-   "``void disableClear()``", "背景を塗らず、描画先の内容を残す"
+   "``void enableEnvironmentLight(const colorf &col)`` / ``disableEnvironmentLight()``", "Environment light"
+   "``void setClearColor(const colorf &)``", "Sets the background color and enables background fill"
+   "``void disableClear()``", "Does not fill the background, leaving the destination contents"
    "``bool isClearEnabled() const``", ""
 
-投影
+Projection
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void setPerspectiveProjection(float fovY, float aspect, float zNear, float zFar)``", "透視投影 (fovY はラジアン)"
-   "``void setOrthographicProjection(float l, float r, float b, float t, float zNear, float zFar)``", "正射影"
+   "``void setPerspectiveProjection(float fovY, float aspect, float zNear, float zFar)``", "Perspective projection (fovY in radians)"
+   "``void setOrthographicProjection(float l, float r, float b, float t, float zNear, float zFar)``", "Orthographic projection"
 
-レンダリング
+Rendering
 ================================================================================
 
 .. csv-table::
-   :header: "メンバー", "説明"
+   :header: "Member", "Description"
 
-   "``void beginRender()``", "三角形を奥から順にソートする"
-   "``void render(int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "画面領域 (x, y, w, h) を ``dst`` の (dstX, dstY) に描く。画面と ``dst`` の両方でクリップされる。``dst`` は RGB565_SWAPPED、RGB565、RGB444 のいずれか"
-   "``void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "レンダリングコンテキスト ``ctx`` (0〜``Config::renderContexts`` - 1) で描く。コンテキストが異なる呼び出しは同時に実行できる (コアごとに別の帯を描くなど)。同じコンテキストの呼び出しを重ねてはいけない"
-   "``void endRender()``", "レンダリングを終える"
-   "``Stats getStats() const``", "統計 (``endRender()`` 後に呼ぶとそのフレームの値)"
-   "``size_t primitiveBytes(bool depth, bool smooth, bool textured) const``", "プリミティブ 1 個が三角形バッファで使うバイト数 (レコード + エントリ)。深度平面・補間色・テクスチャ座標の有無ごと。ビルド設定と ``Config::renderContexts`` で変わるので、アリーナの見積もりにはこれを使う"
+   "``void beginRender()``", "Sorts the triangles from back to front"
+   "``void render(int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws the screen area (x, y, w, h) at (dstX, dstY) of ``dst``. Clipped to both the screen and ``dst``. ``dst`` must be RGB565_SWAPPED, RGB565 or RGB444"
+   "``void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws with rendering context ``ctx`` (0 to ``Config::renderContexts`` - 1). Calls with different contexts can run concurrently (e.g. each core draws a different band). Calls with the same context must not overlap"
+   "``void endRender()``", "Finishes rendering"
+   "``Stats getStats() const``", "Statistics (values for the frame when called after ``endRender()``)"
+   "``size_t primitiveBytes(bool depth, bool smooth, bool textured) const``", "Bytes one primitive uses in the triangle buffer (record + entry), with or without depth plane, interpolated color and texture coordinates. Depends on build settings and ``Config::renderContexts``, so use this to estimate the arena"
 
-形状と静的シーン
+Shapes and Static Scenes
 ================================================================================
 
-``putCube()`` などの形状関数は :doc:`shapes`、``putMesh()`` / ``putNode()`` / ``putScene()`` は :doc:`scene` を参照してください。
+For shape functions such as ``putCube()``, see :doc:`shapes`; for ``putMesh()`` / ``putNode()`` / ``putScene()``, see :doc:`scene`.
 
-使用例: 帯状レンダリングと統計
+Example: Band Rendering and Statistics
 ================================================================================
 
 .. code-block:: cpp
@@ -245,11 +245,11 @@ Stats
    }
    g3d.endRender();
 
-使用例: デュアルコア
+Example: Dual Core
 ================================================================================
 
-``Config::renderContexts = 2`` にすると、2 つのコアで画面の上下半分を同時に描けます。
-シーンの構築と ``beginRender()`` は片方のコアで行い、両方の ``render()`` が終わってから ``endRender()`` を呼びます。
+With ``Config::renderContexts = 2``, two cores can draw the top and bottom halves of the screen at the same time.
+Build the scene and call ``beginRender()`` on one core, and call ``endRender()`` after both ``render()`` calls have finished.
 
 .. code-block:: cpp
 
@@ -260,7 +260,7 @@ Stats
    // core 1
    void core1Main() {
      for (;;) {
-       multicore_fifo_pop_blocking();                 // フレームの準備ができた
+       multicore_fifo_pop_blocking();                 // frame is ready
        g3d.render(1, 0, H / 2, W, H / 2, fb, 0, H / 2);
        multicore_fifo_push_blocking(1);
      }
@@ -274,14 +274,14 @@ Stats
    multicore_fifo_pop_blocking();
    g3d.endRender();
 
-コンテキストを 1 つ増やすごとに、線分プール 1 つ分、画面 1 行あたり 4 バイト、プリミティブ 1 個あたり 2 バイトを使います。
+Each additional context uses one span pool, 4 bytes per screen row and 2 bytes per primitive.
 
-統計の確認
+Checking Statistics
 --------------------------------------------------------------------------------
 
 .. code-block:: cpp
 
    g3::Stats st = g3d.getStats();
    if (st.triDropped || st.spanDropped) {
-     // アリーナが足りない: 大きくするか、シーンを簡略化する
+     // arena too small: enlarge it or simplify the scene
    }

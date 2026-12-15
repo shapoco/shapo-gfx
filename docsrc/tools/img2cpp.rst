@@ -1,7 +1,7 @@
-img2cpp: 画像を C++ コードに変換する
+img2cpp: Converting Images to C++ Code
 ################################################################################
 
-``bin/img2cpp`` は画像ファイルを、``shapoco::gfx2d::Texture`` とそのピクセル配列を定義する C++ ヘッダに変換します。
+``bin/img2cpp`` converts an image file into a C++ header defining a ``shapoco::gfx2d::Texture`` and its pixel array.
 
 .. code-block:: sh
 
@@ -9,26 +9,26 @@ img2cpp: 画像を C++ コードに変換する
    bin/img2cpp sprite.png sprite.hpp                    # RGB565_SWAPPED
    bin/img2cpp -f argb4444 -k "#FF00FF" -d diffusion icon.png icon.hpp
    bin/img2cpp -f gray1 --name logoBits logo.png logo.hpp
-   bin/img2cpp -f rgb565_swapped --pot photo.jpg photo.hpp    # 3D テクスチャ向けに 2 の冪へリサイズ
-   uv run bin/img2cpp ...                               # uv があれば依存の導入なしで実行できる
+   bin/img2cpp -f rgb565_swapped --pot photo.jpg photo.hpp    # resize to powers of 2 for 3D textures
+   uv run bin/img2cpp ...                               # with uv, runs without installing dependencies
 
-オプション
+Options
 ================================================================================
 
 .. csv-table::
-   :header: "オプション", "既定値", "説明"
+   :header: "Option", "Default", "Description"
 
-   "``-f``, ``--format``", "``rgb565_swapped``", "``rgb565_swapped`` (バイトスワップ済みの値を ``uint16_t`` で出力) / ``rgb565`` (ネイティブバイト順、``uint16_t`` で出力) / ``argb4444`` / ``rgb444`` / ``gray1``"
-   "``-d``, ``--dither``", "``none``", "``none`` (四捨五入) / ``diffusion`` (Floyd-Steinberg) / ``pattern`` (4x4 Bayer)"
-   "``-k``, ``--key-color``", "なし", "この色のピクセルを透明にする (argb4444 向け)。``#FF8000``、``orange``、``F80`` など"
-   "``--name``", "出力ファイル名から生成", "``Texture`` の変数名 (配列は ``<name>Data``)"
-   "``--namespace``", "なし", "定義を名前空間で囲む"
-   "``--resize WxH``", "なし", "変換前にリサイズする"
-   "``--pot``", "オフ", "最も近い 2 の冪のサイズにリサイズする"
+   "``-f``, ``--format``", "``rgb565_swapped``", "``rgb565_swapped`` (byte-swapped values output as ``uint16_t``) / ``rgb565`` (native byte order, output as ``uint16_t``) / ``argb4444`` / ``rgb444`` / ``gray1``"
+   "``-d``, ``--dither``", "``none``", "``none`` (rounding) / ``diffusion`` (Floyd-Steinberg) / ``pattern`` (4x4 Bayer)"
+   "``-k``, ``--key-color``", "None", "Make pixels of this color transparent (for argb4444). ``#FF8000``, ``orange``, ``F80``, etc."
+   "``--name``", "Derived from the output file name", "Variable name of the ``Texture`` (the array is ``<name>Data``)"
+   "``--namespace``", "None", "Wrap the definitions in a namespace"
+   "``--resize WxH``", "None", "Resize before conversion"
+   "``--pot``", "Off", "Resize to the nearest power-of-2 size"
 
-幅か高さが 2 の冪でない場合は注意メッセージを出します (2D では問題ありませんが 3D テクスチャには使えません)。
+A notice is printed if the width or height is not a power of 2 (fine for 2D, but such images cannot be used as 3D textures).
 
-出力
+Output
 ================================================================================
 
 .. code-block:: cpp
@@ -55,16 +55,16 @@ img2cpp: 画像を C++ コードに変換する
 
    #endif
 
-- メモリ配置は :doc:`../gfx2d/pixel` の定義と一致します。``rgb444`` はバイト列 (``uint8_t``) として、
-  ``rgb565`` と ``argb4444`` は ``uint16_t`` の値として、``rgb565_swapped`` はバイトスワップ済みの ``uint16_t`` の値として
-  出力されるので、ターゲットのバイト順によらず定義どおりの配置になります。
-  配列は ``alignas(4)`` で 16bit アクセス可能に揃えられます。
-- 量子化は四捨五入です (ライブラリの実行時変換は切り捨て)。
-- 使う側は ``#include "sprite.hpp"`` して ``g.drawImage(assets::sprite, x, y)`` のように参照するだけです。
+- The memory layout matches the definitions in :doc:`../gfx2d/pixel`. ``rgb444`` is output as a byte array (``uint8_t``),
+  ``rgb565`` and ``argb4444`` as ``uint16_t`` values, and ``rgb565_swapped`` as byte-swapped ``uint16_t`` values,
+  so the layout matches the definition regardless of the target's byte order.
+  Arrays are aligned with ``alignas(4)`` for 16-bit access.
+- Quantization rounds to nearest (the library's runtime conversion truncates).
+- Users just ``#include "sprite.hpp"`` and reference it as in ``g.drawImage(assets::sprite, x, y)``.
 
-共通モジュール
+Shared Module
 ================================================================================
 
-画像変換のコードは ``bin/shapogfx_imgconv.py`` にあり、``gltf2cpp`` と共有されています。
-Python から直接使うこともできます: ``convert(image, fmt, dither, key_color)`` は
-``(width, height, stride, data, elem_type)`` を返します。
+The image conversion code is in ``bin/shapogfx_imgconv.py`` and is shared with ``gltf2cpp``.
+It can also be used directly from Python: ``convert(image, fmt, dither, key_color)`` returns
+``(width, height, stride, data, elem_type)``.

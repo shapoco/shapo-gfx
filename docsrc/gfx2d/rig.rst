@@ -1,23 +1,23 @@
-ボーンアニメーション (rig)
+Skeletal Animation (rig)
 ################################################################################
 
-ヘッダ: ``shapoco/gfx2d/rig.hpp`` (``gfx2d.hpp`` からは include されません)
+Header: ``shapoco/gfx2d/rig.hpp`` (not included by ``gfx2d.hpp``)
 
-``shapoco::gfx2d::rig`` は、画像やベクタピクチャ (:doc:`vg`) を載せたボーンの木 (アーマチュア) を
-キーフレームアニメーションで動かし、``Graphics2D`` で描画する機能です。データ (``Armature``、``Animation``) は
-``static const`` でフラッシュに置け、DragonBones から :doc:`../tools/dbones2cpp` で、アニメーション付きの
-SVG から :doc:`../tools/svg2cpp` で生成します。1 体ぶんの姿勢は ``rig::Instance`` が
-ユーザの用意したメモリに保持します。アニメーションしないアーマチュアは ``drawBind()`` でメモリなしに
-描けます。ライブラリ内でメモリを確保することはありません。
+``shapoco::gfx2d::rig`` animates a tree of bones (an armature) carrying images and vector pictures (:doc:`vg`)
+with keyframe animation and draws it with ``Graphics2D``. The data (``Armature``, ``Animation``) can be placed
+in flash as ``static const``, and is generated from DragonBones by :doc:`../tools/dbones2cpp` or from animated
+SVG by :doc:`../tools/svg2cpp`. The pose of one character is held by ``rig::Instance`` in
+memory provided by the user. An armature that does not animate can be drawn with ``drawBind()`` without any
+memory. The library never allocates memory.
 
 .. code-block:: cpp
 
    #include "shapoco/gfx2d/rig.hpp"
-   #include "chara.hpp"                        // dbones2cpp の出力
+   #include "chara.hpp"                        // output of dbones2cpp
 
    namespace rig = shapoco::gfx2d::rig;
 
-   alignas(4) static uint8_t mem[2048];         // rig::Instance::bytes(chara::armature) 以上
+   alignas(4) static uint8_t mem[2048];         // at least rig::Instance::bytes(chara::armature)
    static rig::Instance inst;
 
    void setup() {
@@ -26,158 +26,158 @@ SVG から :doc:`../tools/svg2cpp` で生成します。1 体ぶんの姿勢は 
 
    void frame(g2::Graphics2D &g, float seconds) {
      const rig::Animation &anim = chara::anim_walk;
-     inst.pose(anim, rig::frameAt(anim, seconds));   // 姿勢を更新 (小数フレームは補間)
-     g.setTransform(g2::affine2f::translation(120, 200));  // 配置は Graphics2D の変換で
+     inst.pose(anim, rig::frameAt(anim, seconds));   // update the pose (fractional frames are interpolated)
+     g.setTransform(g2::affine2f::translation(120, 200));  // placement via the Graphics2D transform
      inst.draw(g);
    }
 
-座標系は DragonBones と同じで、y 軸は下向き、角度は画面上で時計回り、変換行列は ``affine2f`` と同じ
-``x' = a x + c y + tx`` の形式です。
+The coordinate system is the same as DragonBones: the y axis points down, angles are clockwise on screen, and
+transform matrices have the same ``x' = a x + c y + tx`` form as ``affine2f``.
 
-用語
+Terms
 ================================================================================
 
 .. csv-table::
-   :header: "名前", "意味"
+   :header: "Name", "Meaning"
 
-   "``Armature``", "ボーン、スロット、アタッチメント、テクスチャの集合 (静的データ)"
-   "``Bone``", "親を持つ木の節。ワールド変換の単位"
-   "``Slot``", "描画順を持つ取り付け位置。1 本のボーンに属し、アタッチメントを 1 つ表示する"
-   "``Attachment``", "スロットに付く画像またはベクタピクチャ (DragonBones の display)。スロットは複数持てて切り替えられる"
-   "``Animation``", "チャネルごとのタイムライン、描画順のキー、イージングカーブの集合"
-   "``Instance``", "姿勢 (ボーンのワールド変換)、スロットの状態、描画順、境界のキャッシュ"
-   "``angle16_t``", "角度。1 回転 = 65536 の ``int16_t`` なので、差をとると自然に最短経路になる"
-   "``scale16_t``", "倍率。Q12 (``SCALE_ONE`` = 4096 が 1.0) の ``int16_t``"
+   "``Armature``", "A set of bones, slots, attachments and textures (static data)"
+   "``Bone``", "A node of the tree with a parent. The unit of world transform"
+   "``Slot``", "A mounting point with a draw order. Belongs to one bone and shows one attachment"
+   "``Attachment``", "An image or vector picture attached to a slot (a DragonBones display). A slot can have several and switch between them"
+   "``Animation``", "A set of per-channel timelines, draw order keys and easing curves"
+   "``Instance``", "Pose (world transforms of bones), slot state, draw order and cached bounds"
+   "``angle16_t``", "Angle. An ``int16_t`` where one turn = 65536, so differences naturally take the shortest path"
+   "``scale16_t``", "Scale. A Q12 ``int16_t`` (``SCALE_ONE`` = 4096 is 1.0)"
 
-データ構造
+Data Structures
 ================================================================================
 
-すべて集合体で、ポインタと個数の組で参照します。走査は個数を超えません。
+All are aggregates and are referenced by pointer/count pairs. Traversals never go past the count.
 
 .. code-block:: cpp
 
    struct Bone {
      const char *name;
-     float x, y;                // 親ボーンの座標系での原点 (バインドポーズ)
-     angle16_t rotX, rotY;      // DragonBones の skX / skY。等しければ回転、違えばスキュー
+     float x, y;                // origin in the parent bone's coordinate system (bind pose)
+     angle16_t rotX, rotY;      // DragonBones skX / skY. Equal: rotation, different: skew
      scale16_t scaleX, scaleY;
-     uint8_t parent;            // 自分より小さい添字、または NO_PARENT
-     uint8_t flags;             // 予約 (親からの回転・倍率の継承フラグ)。今は 0
+     uint8_t parent;            // an index smaller than its own, or NO_PARENT
+     uint8_t flags;             // reserved (flags for inheriting rotation/scale from the parent). 0 for now
    };
 
    struct Attachment {
-     const Texture *texture;    // IMAGE: nullptr なら描かない (非対応の display の位置取り)
-     Rect src;                  // texture 内の部分矩形 (アトラス)
-     affine2f local;            // IMAGE: src の左上 → ボーン座標系。VECTOR: ピクチャの座標系 → ボーン座標系
-     const int16_t *hull;       // 不透明部分を囲む凸多角形 (src の左上が原点の x, y の組)。nullptr: 矩形全体
-     uint8_t hullCount;         // その頂点数 (0: 矩形全体)
-     AttachmentKind kind;       // IMAGE または VECTOR。他 (MESH, ARMATURE, BOUNDING_BOX) は予約で、描きません
+     const Texture *texture;    // IMAGE: not drawn if nullptr (placeholder for an unsupported display)
+     Rect src;                  // sub-rectangle within texture (atlas)
+     affine2f local;            // IMAGE: top-left of src -> bone space. VECTOR: picture space -> bone space
+     const int16_t *hull;       // convex polygon enclosing the opaque part (x, y pairs, origin at top-left of src). nullptr: whole rectangle
+     uint8_t hullCount;         // its vertex count (0: whole rectangle)
+     AttachmentKind kind;       // IMAGE or VECTOR. Others (MESH, ARMATURE, BOUNDING_BOX) are reserved and not drawn
      uint8_t pad[2];
-     const void *ext;           // VECTOR: const vg::Picture *。他の kind では予約
+     const void *ext;           // VECTOR: const vg::Picture *. Reserved for other kinds
    };
 
    struct Slot {
      const char *name;
      const Attachment *attachments;
      uint8_t attachmentCount;
-     int8_t defaultAttachment;  // -1: 非表示
+     int8_t defaultAttachment;  // -1: hidden
      uint8_t bone;
      uint8_t alpha;             // 0..255
-     BlendMode blend;           // ALPHA または ADD
-     uint8_t colorR, colorG, colorB;  // スロットの色 (FEATURE_SLOT_COLOR のとき有効)
-     const RectF *clip;         // クリップ矩形 (ボーン clipBone の座標系)。nullptr: なし
+     BlendMode blend;           // ALPHA or ADD
+     uint8_t colorR, colorG, colorB;  // slot color (valid with FEATURE_SLOT_COLOR)
+     const RectF *clip;         // clip rectangle (in the coordinate system of bone clipBone). nullptr: none
      uint8_t clipBone;
      uint8_t pad[3];
-     float strokeWidth;         // スロットのストローク幅 (FEATURE_STROKE_WIDTH のとき有効)
+     float strokeWidth;         // slot stroke width (valid with FEATURE_STROKE_WIDTH)
    };
 
    struct Armature {
      const char *name;
-     const Bone *bones;         // 親が子より前
-     const Slot *slots;         // 基本の描画順
+     const Bone *bones;         // parents before children
+     const Slot *slots;         // base draw order
      uint8_t boneCount, slotCount;
-     bool colorKeyEnabled;      // 画像が RGB565 + キーカラーのとき true
+     bool colorKeyEnabled;      // true when images are RGB565 + key color
      Color colorKey;
-     RectF bounds;              // バインドポーズの境界 (参考値)
-     uint32_t signature;        // ボーン名とスロット名のハッシュ
-     uint16_t features;         // 使っている機能のビット (FEATURE_SLOT_COLOR, FEATURE_STROKE_WIDTH)
+     RectF bounds;              // bounds of the bind pose (for reference)
+     uint32_t signature;        // hash of bone names and slot names
+     uint16_t features;         // bits of features in use (FEATURE_SLOT_COLOR, FEATURE_STROKE_WIDTH)
    };
 
-- ``VECTOR`` のアタッチメントは ``ext`` の ``vg::Picture`` を ``drawPicture()`` で描きます。
-  ピクチャ内で ``SHAPE_FILL_CURRENT_COLOR`` などの印が付いた図形は、スロットの色 (``colorR / G / B``) で
-  描かれます。SVG の ``currentColor`` と、アニメーションで変わる ``fill`` / ``stroke`` がこれになります。
-- スロットの色は ``Armature::features`` に ``FEATURE_SLOT_COLOR`` が立っているときだけ読まれます
-  (立っていなければ白)。画像に対しては色変換 (DragonBones の colorTransform) 用に予約で、今は適用しません。
-- スロットのストローク幅 (``strokeWidth``、``FEATURE_STROKE_WIDTH`` が立っているとき。なければ 1) は、
-  ピクチャ内で ``SHAPE_STROKE_CURRENT_WIDTH`` の印が付いたストロークの太さ (ピクチャ座標系) になります。
-  SVG の ``stroke-width`` のアニメーションがこれになります。
-- ``clip`` はスロットを ``Graphics2D`` のクリップ矩形で切り取ります。矩形はボーン ``clipBone`` の座標系で、
-  そのボーンが画面上で回転していると外接矩形になります。
+- A ``VECTOR`` attachment draws the ``vg::Picture`` in ``ext`` with ``drawPicture()``.
+  Shapes in the picture marked with ``SHAPE_FILL_CURRENT_COLOR`` and similar are drawn in the slot color
+  (``colorR / G / B``). SVG ``currentColor`` and animated ``fill`` / ``stroke`` map to this.
+- The slot color is read only when ``FEATURE_SLOT_COLOR`` is set in ``Armature::features``
+  (white otherwise). For images it is reserved for color transforms (DragonBones colorTransform) and not applied yet.
+- The slot stroke width (``strokeWidth``, when ``FEATURE_STROKE_WIDTH`` is set; 1 otherwise) becomes the
+  width (in picture space) of strokes in the picture marked with ``SHAPE_STROKE_CURRENT_WIDTH``.
+  Animated SVG ``stroke-width`` maps to this.
+- ``clip`` clips the slot with the ``Graphics2D`` clip rectangle. The rectangle is in the coordinate system of bone ``clipBone``;
+  if that bone is rotated on screen, its bounding rectangle is used.
 
-ボーンのローカル変換は ``a = cos(rotY)·scaleX, b = sin(rotY)·scaleX, c = -sin(rotX)·scaleY,
-d = cos(rotX)·scaleY, (tx, ty) = (x, y)`` で、ワールド変換は親のワールド変換にこれを右から掛けたものです。
-ボーンとスロットの添字は ``uint8_t`` で、それぞれ最大 255 個です。
+The local transform of a bone is ``a = cos(rotY)·scaleX, b = sin(rotY)·scaleX, c = -sin(rotX)·scaleY,
+d = cos(rotX)·scaleY, (tx, ty) = (x, y)``, and the world transform is the parent's world transform multiplied by this on the right.
+Bone and slot indices are ``uint8_t``, so each is limited to 255.
 
-アニメーション
+Animation
 --------------------------------------------------------------------------------
 
-タイムラインはボーン (``TRANSLATE``、``ROTATE``、``SCALE``) またはスロット (``ATTACHMENT``、``ALPHA``、
-``COLOR``、``STROKE_WIDTH``) の 1 チャネルぶんのキー列です。キーはフレーム昇順で、先頭はフレーム 0 です。
+A timeline is the key sequence of one channel of a bone (``TRANSLATE``, ``ROTATE``, ``SCALE``) or a slot (``ATTACHMENT``, ``ALPHA``,
+``COLOR``, ``STROKE_WIDTH``). Keys are in ascending frame order and the first one is at frame 0.
 
-- ボーンのキーの値はバインドポーズへの **オフセット** です。位置は加算、角度は ``int16_t`` で加算
-  (折り返し)、倍率はバインドの倍率に掛けます (DragonBones と同じ意味)。
-- スロットのキーの値はスロットの値を置き換えます。``ATTACHMENT`` は補間しません。``COLOR`` (``ColorKey``:
-  フレーム、カーブ、r, g, b) は成分ごとに不透明度と同じ式で補間します。``STROKE_WIDTH`` (``StrokeWidthKey``:
-  フレーム、カーブ、float の太さ) は float で補間します。
-- キーの ``curve`` は次のキーまでのイージングで、``CURVE_LINEAR``、``CURVE_STEP`` (次のキーまで保持)、
-  または ``Animation::curves`` の添字です。``Curve`` は ``x = i/16`` での ``y`` を Q14 で 17 点持つ表です。
-- 描画順のキー (``DrawOrderKey``) は「描画位置 → スロット」の完成した並びを持ちます (``nullptr`` は基本順)。
-- ``Animation::signature`` が ``Armature::signature`` と違うアニメーションは ``pose()`` が受け付けません。
-- ``RotateKey`` の ``turns`` (追加の回転数) と ``Animation::features`` は予約で、今は 0 です。
+- Bone key values are **offsets** from the bind pose. Positions are added, angles are added as ``int16_t``
+  (wrapping), and scales multiply the bind scale (same meaning as DragonBones).
+- Slot key values replace the slot's values. ``ATTACHMENT`` is not interpolated. ``COLOR`` (``ColorKey``:
+  frame, curve, r, g, b) is interpolated per component with the same formula as opacity. ``STROKE_WIDTH`` (``StrokeWidthKey``:
+  frame, curve, float width) is interpolated in float.
+- A key's ``curve`` is the easing up to the next key: ``CURVE_LINEAR``, ``CURVE_STEP`` (hold until the next key),
+  or an index into ``Animation::curves``. A ``Curve`` is a table of 17 Q14 values of ``y`` at ``x = i/16``.
+- A draw order key (``DrawOrderKey``) holds the complete "draw position -> slot" order (``nullptr`` means the base order).
+- ``pose()`` rejects an animation whose ``Animation::signature`` differs from ``Armature::signature``.
+- ``turns`` of ``RotateKey`` (additional turns) and ``Animation::features`` are reserved and 0 for now.
 
-``frameAt(anim, seconds, loop = true)`` は経過秒をフレームに換算します (``seconds × frameRate``)。
-``loop`` なら ``[0, duration)`` に折り返し、そうでなければ ``[0, duration]`` に収めます。
-24 fps のデータを 60 Hz の表示で再生しても、小数フレームは補間されるので滑らかに動きます。
+``frameAt(anim, seconds, loop = true)`` converts elapsed seconds to a frame (``seconds × frameRate``).
+With ``loop`` it wraps into ``[0, duration)``, otherwise it clamps to ``[0, duration]``.
+Even when 24 fps data is played on a 60 Hz display, fractional frames are interpolated, so motion is smooth.
 
 Instance
 ================================================================================
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``static size_t bytes(const Armature &)``", "``init()`` に必要なメモリ (ボーン 1 本 24 バイト、スロット 1 個 21 バイト、4 の倍数に切り上げ、境界合わせの余裕 3 バイト)"
-   "``bool init(armature, memory, size)``", "メモリが足りなければ false。成功するとバインドポーズになる"
-   "``void deinit()`` / ``bool isInitialized()`` / ``armature()``", "解放 (メモリは使わなくなるだけ) と状態の取得"
-   "``bool pose(anim, frame, visitor = nullptr)``", "``frame`` (小数可、``[0, duration]`` に収める) の姿勢にする。別のアーマチュアのアニメーションなら false で何も変えない"
-   "``void poseBind(visitor = nullptr)``", "バインドポーズにする"
-   "``void draw(g, painter = nullptr)`` / ``draw(g, first, end, painter = nullptr)``", "描画 (後述)。後者は描画位置 ``[first, end)`` のスロットだけ。``painter`` はカスタムペイントのスロットを描く"
-   "``int drawIndexOf(slot)`` / ``int slotAt(drawIndex)``", "スロットと現在の描画位置の対応。範囲外は -1"
-   "``int boneIndex(name)`` / ``int slotIndex(name)``", "名前から添字 (線形探索)。無ければ -1"
-   "``affine2f boneTransform(bone)``", "ボーンのワールド変換 (アーマチュア座標系、配置は含まない)"
-   "``attachmentOf`` / ``setAttachment`` / ``alphaOf`` / ``setAlpha`` / ``colorOf`` / ``setColor`` / ``strokeWidthOf`` / ``setStrokeWidth``", "スロットの表示中アタッチメント (-1 で非表示)、不透明度、色 (RGB。α は無視)、ストローク幅。次の ``pose()`` まで有効な上書き"
-   "``customPaintOf(slot)`` / ``setCustomPaint(slot, enable)``", "スロットをカスタムペイント (後述) にするか。``pose()`` では変わらず、``init()`` で全て off"
-   "``bool attachmentTransform(slot, [attachment,] affine2f &out)``", "アタッチメントの空間からアーマチュア座標系への変換 (ボーンのワールド変換 × ``local``)。画像なら ``src`` の左上を原点とするピクセル座標。``attachment`` 省略時は表示中のもの。範囲外・非表示なら false"
-   "``bool attachmentToArmature(slot, [attachment,] p, vec2f &out)`` / ``armatureToAttachment(...)``", "アタッチメント上の点とアーマチュア座標系の点の相互変換 (逆変換できない場合も false)"
-   "``RectF bounds()`` / ``RectF bounds(placement)``", "表示中のスロットを囲む矩形。アーマチュア座標系と、``placement`` を掛けた後 (保守的)"
+   "``static size_t bytes(const Armature &)``", "Memory required by ``init()`` (24 bytes per bone, 21 bytes per slot, rounded up to a multiple of 4, plus 3 bytes of slack for alignment)"
+   "``bool init(armature, memory, size)``", "false if the memory is insufficient. On success the instance is in the bind pose"
+   "``void deinit()`` / ``bool isInitialized()`` / ``armature()``", "Release (the memory simply stops being used) and state queries"
+   "``bool pose(anim, frame, visitor = nullptr)``", "Set the pose at ``frame`` (fractional allowed, clamped to ``[0, duration]``). For an animation of another armature, returns false and changes nothing"
+   "``void poseBind(visitor = nullptr)``", "Set the bind pose"
+   "``void draw(g, painter = nullptr)`` / ``draw(g, first, end, painter = nullptr)``", "Draw (see below). The latter draws only the slots at draw positions ``[first, end)``. ``painter`` draws custom-paint slots"
+   "``int drawIndexOf(slot)`` / ``int slotAt(drawIndex)``", "Mapping between slots and current draw positions. -1 if out of range"
+   "``int boneIndex(name)`` / ``int slotIndex(name)``", "Index from name (linear search). -1 if not found"
+   "``affine2f boneTransform(bone)``", "World transform of the bone (armature space, placement not included)"
+   "``attachmentOf`` / ``setAttachment`` / ``alphaOf`` / ``setAlpha`` / ``colorOf`` / ``setColor`` / ``strokeWidthOf`` / ``setStrokeWidth``", "The slot's displayed attachment (-1 hides it), opacity, color (RGB; α is ignored) and stroke width. Overrides are valid until the next ``pose()``"
+   "``customPaintOf(slot)`` / ``setCustomPaint(slot, enable)``", "Whether the slot uses custom paint (see below). Unchanged by ``pose()``, all off after ``init()``"
+   "``bool attachmentTransform(slot, [attachment,] affine2f &out)``", "Transform from attachment space to armature space (bone world transform × ``local``). For images, pixel coordinates with the top-left of ``src`` as origin. If ``attachment`` is omitted, the displayed one. false if out of range or hidden"
+   "``bool attachmentToArmature(slot, [attachment,] p, vec2f &out)`` / ``armatureToAttachment(...)``", "Converts points between an attachment and armature space (also false if the transform is not invertible)"
+   "``RectF bounds()`` / ``RectF bounds(placement)``", "Rectangle enclosing the displayed slots. In armature space, and after applying ``placement`` (conservative)"
 
-``Instance`` は小さなハンドルで、コピーすると同じメモリを指す 2 つめのハンドルになります。
+``Instance`` is a small handle; copying it creates a second handle pointing to the same memory.
 
-姿勢の計算
+Pose Computation
 --------------------------------------------------------------------------------
 
-``pose()`` はボーンを親から順に、バインド値に各タイムラインのオフセットを加えてローカル姿勢
-(``BonePose``) を作り、``BoneVisitor`` があれば ``onBone(bone, local)`` を呼んでから、ローカル行列を
-親のワールド変換に掛けます (``rotX == rotY`` なら sin/cos は 1 組)。続いてスロットの表示アタッチメント、
-不透明度、色、ストローク幅を決め、スロットごとの境界 (アタッチメントの 4 隅、ピクチャならその ``bounds`` をワールド変換で
-写した矩形) を更新します。
-描画順はそのフレーム以前で最後のキーのもので、変わったときだけ書き換えます。
+``pose()`` walks bones from parent to child, builds the local pose (``BonePose``) by adding each timeline's
+offset to the bind values, calls ``onBone(bone, local)`` if there is a ``BoneVisitor``, and then multiplies the local matrix
+into the parent's world transform (one sin/cos pair if ``rotX == rotY``). Next it determines each slot's displayed attachment,
+opacity, color and stroke width, and updates each slot's bounds (the rectangle of the attachment's 4 corners, or of the picture's ``bounds``
+for pictures, mapped by the world transform).
+The draw order is that of the last key at or before the frame, and is rewritten only when it changes.
 
-キーの補間は、フレームを挟む 2 つのキーの間の進み ``t`` (float) からイージング ``e`` (Q14 の整数) を求め、
-位置は float で、角度・倍率・不透明度は整数で ``a + (b - a)·e / 16384`` を計算します。角度の差は ``int16_t``
-で折り返すので、170° から -170° へのキーは 180° を通る 20° の回転になります。変換ツールの評価器
-(``bin/shapogfx_dbones.py``) は同じ演算をしていて、テストの期待値になっています。
+Key interpolation takes the progress ``t`` (float) between the two keys enclosing the frame, derives the easing ``e`` (a Q14 integer),
+and computes ``a + (b - a)·e / 16384`` in float for positions and in integers for angles, scales and opacity. Angle differences
+wrap as ``int16_t``, so keys from 170° to -170° give a 20° rotation through 180°. The evaluator in the conversion tool
+(``bin/shapogfx_dbones.py``) performs the same arithmetic and serves as the expected values for tests.
 
-``BoneVisitor`` で姿勢を手続き的に変えられます (顔の向きを変える、など)。
+A ``BoneVisitor`` lets you modify the pose procedurally (turning the face, for example).
 
 .. code-block:: cpp
 
@@ -186,71 +186,71 @@ Instance
      int head = -1;
      rig::angle16_t turn = 0;
      void onBone(int bone, rig::BonePose &local) override {
-       if (bone == head) { local.rotX += turn; local.rotY += turn; }  // 子のボーンも追従する
+       if (bone == head) { local.rotX += turn; local.rotY += turn; }  // child bones follow too
      }
    };
 
-描画
+Drawing
 --------------------------------------------------------------------------------
 
-``draw(g)`` は ``g`` の現在の変換をアーマチュアの配置として使い、描画順に表示中のスロットを
-``setTransform(配置 × ボーンのワールド変換 × アタッチメントの local)`` と
-``drawImage(texture, 0, 0, src, hull, hullCount)`` (画像) または ``drawPicture(picture, スロットの色,
-スロットのストローク幅)`` (ベクタ) で描きます。ライブラリに専用の画素処理はなく、回転・拡大した ``drawImage()`` /
-``drawPicture()`` そのものです。``hull`` (dbones2cpp が作る、不透明部分を囲む凸多角形) は
-描かれないはずの透明なピクセルだけを切り落とすので、絵は矩形全体を描いたときと同じで、走査が減るぶん速くなります。
-``clip`` を持つスロットは、描く間だけ ``g`` のクリップ矩形をその矩形 (配置 × ``clipBone`` のワールド変換で
-写したもの) と交差させます。
+``draw(g)`` uses the current transform of ``g`` as the armature's placement and draws the displayed slots in draw order with
+``setTransform(placement × bone world transform × attachment local)`` and
+``drawImage(texture, 0, 0, src, hull, hullCount)`` (images) or ``drawPicture(picture, slot color,
+slot stroke width)`` (vectors). The library has no dedicated pixel processing; it is just rotated/scaled ``drawImage()`` /
+``drawPicture()``. The ``hull`` (a convex polygon enclosing the opaque part, generated by dbones2cpp) cuts off
+only transparent pixels that would not be drawn anyway, so the result is the same as drawing the whole rectangle, and it is faster because less is scanned.
+For a slot with ``clip``, the clip rectangle of ``g`` is intersected with that rectangle (mapped by placement × the world transform of ``clipBone``)
+only while the slot is drawn.
 
-- スロットの不透明度は ``g`` の不透明度に掛かります。``ADD`` のスロットは加算で描きます (``g`` のブレンドモードが
-  ``NONE`` のときを除く)。
-- クリップ矩形、ブレンドモード、不透明度は ``g`` の状態に従います。境界が (配置を掛けて) クリップ矩形の外にある
-  スロットは飛ばすので、帯ごとに描画しても無駄がありません。
-- キーカラー出力のアーマチュアは、キーカラーのテクスチャを描く間だけそのキーカラーを設定し、ARGB4444 の
-  テクスチャ (``--out-format auto`` で混在する) を描く間は外します。呼び出し側が別のキーを設定していても、キーカラーのテクスチャはアーマチュアのキーで描きます。終わると呼び出し前の状態に戻します。
-- 終わると ``g`` の変換、不透明度、ブレンドモード、カラーキー、クリップ矩形を呼び出し前に戻します
-  (ステートスタックは使いません)。ベクタピクチャは ``g`` のアンチエイリアス設定で描かれます。
-- ``SHAPOGFX2D_TRANSFORM=0`` の構成では何も描きません。
+- The slot opacity is multiplied into the opacity of ``g``. ``ADD`` slots are drawn additively (except when the blend mode of ``g`` is
+  ``NONE``).
+- Clip rectangle, blend mode and opacity follow the state of ``g``. Slots whose bounds (with placement applied) are outside the clip rectangle
+  are skipped, so drawing in bands wastes nothing.
+- For an armature with key color output, the key color is set only while textures with the key color are drawn, and cleared while ARGB4444
+  textures (mixed in with ``--out-format auto``) are drawn. Even if the caller has set a different key, key color textures are drawn with the armature's key. Afterwards the state before the call is restored.
+- On return, the transform, opacity, blend mode, color key and clip rectangle of ``g`` are restored to their state before the call
+  (the state stack is not used). Vector pictures are drawn with the anti-aliasing setting of ``g``.
+- Nothing is drawn in a ``SHAPOGFX2D_TRANSFORM=0`` configuration.
 
-``rig::drawBind(g, armature)`` は ``Instance`` なしでバインドポーズ (既定のアタッチメント、不透明度、色、
-基本の描画順) を同じように描きます。ボーンのワールド変換を親をたどって毎回計算するので、深い木では
-``Instance`` より計算が増えますが、メモリは要りません。アニメーションしない SVG をアーマチュアとして
-変換したときの描き方です (svg2cpp は、アニメーションのない SVG は既定では ``vg::Picture`` だけを出力します)。
+``rig::drawBind(g, armature)`` draws the bind pose (default attachments, opacity, color and
+base draw order) the same way without an ``Instance``. It computes each bone's world transform by walking up its parents every time, so deep trees
+cost more than with an ``Instance``, but no memory is needed. This is how an SVG without animation converted as an armature
+is drawn (by default, svg2cpp outputs only a ``vg::Picture`` for an SVG without animation).
 
-``draw(g, first, end)`` で描画順の途中に自分の描画を挟めます。
+``draw(g, first, end)`` lets you insert your own drawing in the middle of the draw order.
 
 .. code-block:: cpp
 
    const int k = inst.drawIndexOf(inst.slotIndex("l_hand"));
    g.setTransform(placement);
-   inst.draw(g, 0, k);                                   // 手より奥
+   inst.draw(g, 0, k);                                   // behind the hand
    const g2::vec2f p = (placement * inst.boneTransform(inst.boneIndex("l_hand"))).apply(30, 0);
    g.resetTransform();
-   g.fillCircle(p, 20, g2::Colors::RED);                 // 手に持ったボール
+   g.fillCircle(p, 20, g2::Colors::RED);                 // ball held in the hand
    g.setTransform(placement);
-   inst.draw(g, k, chara::armature.slotCount);           // 手から手前
+   inst.draw(g, k, chara::armature.slotCount);           // the hand and in front
 
-カスタムペイント
+Custom Paint
 --------------------------------------------------------------------------------
 
-``setCustomPaint(slot, true)`` にしたスロットは、``draw()`` に渡した ``SlotPainter`` の
-``paintSlot(g, SlotPaint)`` で描きます (``painter`` が nullptr なら描きません)。Flash に置いたリグの一部の
-テクスチャを RAM 上の画像に差し替える、といった用途です。
+A slot set with ``setCustomPaint(slot, true)`` is drawn by ``paintSlot(g, SlotPaint)`` of the ``SlotPainter``
+passed to ``draw()`` (not drawn if ``painter`` is nullptr). A typical use is replacing some textures of a rig in flash
+with images in RAM.
 
-- 描画順のそのスロットの位置で、カリングの後に呼ばれます。``g`` の変換は ``配置 × ボーンのワールド変換 ×
-  アタッチメントの local`` (``attachmentTransform()`` と同じアタッチメントの空間)、不透明度・ブレンドモード・
-  クリップ矩形、キーカラー出力のアーマチュアの画像ならカラーキーも、通常の描画と同じに設定済みです。
-  ``SlotPaint::alpha`` は ``g`` の不透明度に掛け済みなので、もう一度掛ける必要はありません。
-- ``paintSlot()`` が変えた不透明度・ブレンドモード・カラーキー・クリップ矩形は、``draw()`` が戻します
-  (変換は次のスロットで設定し直し、最後に元に戻します)。フォントや色などその他の状態は戻しません。
-- カリングと ``bounds()`` は元のアタッチメントの矩形で計算されるので、描く内容はその範囲に収めてください。
-  ``texture`` が nullptr のアタッチメントや予約された種類のものは、スロットごと描画の対象外です。
-- ``drawBind()`` にはカスタムペイントはありません。
+- It is called at the slot's position in the draw order, after culling. The transform of ``g`` is ``placement × bone world transform ×
+  attachment local`` (the same attachment space as ``attachmentTransform()``), and opacity, blend mode,
+  clip rectangle, and for images of an armature with key color output also the color key, are already set as for normal drawing.
+  ``SlotPaint::alpha`` is already multiplied into the opacity of ``g``, so there is no need to multiply it again.
+- Opacity, blend mode, color key and clip rectangle changed by ``paintSlot()`` are restored by ``draw()``
+  (the transform is set again for the next slot and restored at the end). Other state such as font and colors is not restored.
+- Culling and ``bounds()`` are computed from the original attachment rectangle, so keep what you draw within it.
+  Attachments whose ``texture`` is nullptr and those of reserved kinds exclude the whole slot from drawing.
+- ``drawBind()`` has no custom paint.
 
 .. code-block:: cpp
 
    struct Painter : rig::SlotPainter {
-     g2::Texture face;  // RAM 上の、元のアトラスと同じ配置のテクスチャ
+     g2::Texture face;  // texture in RAM with the same layout as the original atlas
      void paintSlot(g2::Graphics2D &g, const rig::SlotPaint &p) override {
        g.drawImage(face, 0, 0, p.at.src, p.at.hull, p.at.hullCount);
      }
@@ -260,11 +260,11 @@ Instance
    g.setTransform(placement);
    inst.draw(g, &painter);
 
-当たり判定
+Hit Testing
 --------------------------------------------------------------------------------
 
-``Graphics2D::fromTarget()`` と ``armatureToAttachment()`` で画面上の点をアタッチメントの空間に戻し、
-``texturePixel()`` でその位置のテクスチャを読めば、ピクセルの透明度で当たり判定ができます。
+Map a point on screen back to attachment space with ``Graphics2D::fromTarget()`` and ``armatureToAttachment()``,
+then read the texture at that position with ``texturePixel()`` to hit-test by pixel transparency.
 
 .. code-block:: cpp
 
@@ -281,89 +281,88 @@ Instance
      return g2::colorA(c) >= 128;
    }
 
-``g`` には描画時と同じ配置が設定されている必要があります (``draw()`` は終了時に変換を元に戻すので、
-描画後の ``g`` をそのまま使えます)。ベクタのアタッチメントにはピクセルがないので、この方法は画像のみです。
+``g`` must have the same placement set as when drawing (``draw()`` restores the transform on return, so
+``g`` can be used as is after drawing). Vector attachments have no pixels, so this method works for images only.
 
-左右反転は配置の負の倍率 (``affine2f::scaling(-1, 1)`` など) でできます。
+Horizontal flipping can be done with a negative scale in the placement (``affine2f::scaling(-1, 1)`` etc.).
 
-コンパイル時オプション
+Compile-Time Options
 ================================================================================
 
-``SHAPOGFX2D_RIG=0`` (既定 1) で機能を除去します。``init()`` は false を返し、他の関数は何もしません
-(``src/gfx2d`` のみ。公開型は変わりません)。
+``SHAPOGFX2D_RIG=0`` (default 1) removes the feature. ``init()`` returns false and the other functions do nothing
+(``src/gfx2d`` only; public types do not change).
 
-性能の目安
+Performance Guide
 ================================================================================
 
-``pose()`` はボーンごとに sin/cos 1〜2 組と 3x2 行列の積 1 回、タイムラインごとに数個のキーの探索です。
-sin/cos は libm を使わず、4 分の 1 周期 257 点の Q15 表を線形補間して求めます (誤差 5e-5 未満)。
-ソフトウェア浮動小数点のコア (Cortex-M0+ など) で ``sinf()`` / ``cosf()`` が 1 回数千サイクルかかるのを避けるためです。
+``pose()`` costs one or two sin/cos pairs and one 3x2 matrix product per bone, and a search over a few keys per timeline.
+sin/cos do not use libm; they are computed by linear interpolation of a 257-point Q15 table for a quarter period (error below 5e-5).
+This avoids ``sinf()`` / ``cosf()`` taking thousands of cycles per call on cores with software floating point (Cortex-M0+ etc.).
 
-FPU のないコアでは ``SHAPOGFX2D_FIXED_POINT`` が既定で 1 になり、ボーンのワールド変換、スロットのバウンディングボックス、
-配置との行列積を固定小数点 (a〜d は 8.24、平行移動は 16.16) で計算して、画像の描画まで float を使いません
-(カスタムペイントとベクタのスロットには、その行列を float に直して渡します)。拡大率が 128 以上、位置が 32768 以上に
-なる場合は float の計算に戻ります。``boneTransform()`` などの取得用の関数は呼ばれたときに float へ変換します。
+On cores without an FPU, ``SHAPOGFX2D_FIXED_POINT`` defaults to 1, and bone world transforms, slot bounding boxes and
+the matrix product with the placement are computed in fixed point (8.24 for a to d, 16.16 for translation), with no float used up to image drawing
+(custom paint and vector slots receive the matrix converted to float). If the scale reaches 128 or more or a position 32768 or more,
+it falls back to float computation. Query functions such as ``boneTransform()`` convert to float when called.
 
-描画はパーツ 1 枚につき回転した ``drawImage()`` 1 回で、コストはほぼ描いたピクセル数で決まります
-(ARGB4444 のアトラスから RGB565 へ。RP2 では ``SHAPOGFX2D_RP2_INTERP`` のパスに乗ります)。
-x86-64 で数えると、回転描画の 1 ピクセルは透明で約 25 命令、不透明で約 50 命令、半透明 (縁) で約 70 命令です。
-斜めに描かれた手足の矩形は大半が透明なので、dbones2cpp が既定で付ける凸多角形 (``--hull 8``) の効果は大きく、
-demorig のフレームは 320x240 で 4.11M → 3.88M 命令 (−5.5%)、640x360 で 8.34M → 7.63M (−8.6%)、
-2 倍ズームで −10% になります (画面の絵は同じ)。さらに ``--fit-rotate`` で画像を回して余白を落とすと、
-アトラスが 13% 減り (338 KB → 296 KB)、ズーム時のフレームがもう 1% ほど減ります (回した画像は 1 回
-再サンプリングされます)。
+Drawing is one rotated ``drawImage()`` per part, and the cost is determined mostly by the number of pixels drawn
+(from an ARGB4444 atlas to RGB565; on RP2 it takes the ``SHAPOGFX2D_RP2_INTERP`` path).
+Counted on x86-64, one pixel of rotated drawing takes about 25 instructions when transparent, about 50 when opaque and about 70 when translucent (edges).
+Rectangles of limbs drawn at an angle are mostly transparent, so the convex polygon added by dbones2cpp by default (``--hull 8``) has a large effect:
+a demorig frame goes from 4.11M to 3.88M instructions (−5.5%) at 320x240, from 8.34M to 7.63M (−8.6%) at 640x360,
+and −10% at 2x zoom (the image on screen is identical). Rotating images with ``--fit-rotate`` to drop margins further
+reduces the atlas by 13% (338 KB → 296 KB) and zoomed frames by about another 1% (rotated images are
+resampled once).
 
-マイコンでは、命令数と同じくらい\ **テクスチャがフラッシュ手前のキャッシュに収まるか**\ が効きます。
-パーツはフレームごとに 1 回ずつ読まれるので、合計がキャッシュより大きいと毎フレーム全てをフラッシュから読み直します。
-M5Stack Tab5 (L2 256 KB) は、アトラスの行が触れる 321 KB では 30 fps、画像ごとのテクスチャ (``--atlas-width 0``)
-で 216 KB になると 42 fps でした。合計の減らし方は :doc:`../tools/dbones2cpp` の「性能のためのオプションの選び方」を
-参照してください。
+On microcontrollers, **whether the textures fit in the cache in front of flash** matters as much as the instruction count.
+Each part is read once per frame, so if the total is larger than the cache, everything is reread from flash every frame.
+On the M5Stack Tab5 (256 KB L2), it was 30 fps with the 321 KB touched by atlas rows, and 42 fps with per-image textures (``--atlas-width 0``)
+at 216 KB. For ways to reduce the total, see "Choosing Options for Performance" in :doc:`../tools/dbones2cpp`.
 
-demorig のキャラクタ rgb_chan を縮尺 0.5 で変換したもの (ボーン 29、スロット 41) での計測値 (x86-64 の実行命令数):
+Measurements with demorig's character rgb_chan converted at scale 0.5 (29 bones, 41 slots) (instructions executed on x86-64):
 
 .. csv-table::
-   :header: "処理", "命令数"
+   :header: "Operation", "Instructions"
 
-   "``pose()``", "約 17,000 (うちタイムラインのないボーン計算 13,700)"
-   "``draw()`` の自身のオーバーヘッド", "約 3,000 (``drawImage()`` の画素処理を除く)"
-   "8 帯に分けた描画", "一括描画の 1.03 倍 (クリップ外のスキップなしでは 1.08 倍)"
-   "キャラクタに掛からない帯", "約 3,000 (スキップなしでは 27,000)"
+   "``pose()``", "About 17,000 (of which 13,700 for computing bones without timelines)"
+   "Own overhead of ``draw()``", "About 3,000 (excluding pixel processing in ``drawImage()``)"
+   "Drawing split into 8 bands", "1.03 times drawing at once (1.08 times without skipping outside the clip)"
+   "Band not overlapping the character", "About 3,000 (27,000 without skipping)"
 
-``src/gfx2d/rig.cpp`` のコードは Cortex-M33 で 8.5 KB、Cortex-M0+ で 11.0 KB です (``-O2``、sin 表を含む。
-ベクタアタッチメント、クリップ、``drawBind()`` の前は 5.1 / 6.4 KB でした。使わなければリンクされません。
-ベクタ描画本体 ``vg.cpp`` はピクチャを描くときだけリンクされます)。
+The code of ``src/gfx2d/rig.cpp`` is 8.5 KB on Cortex-M33 and 11.0 KB on Cortex-M0+ (``-O2``, including the sin table;
+it was 5.1 / 6.4 KB before vector attachments, clipping and ``drawBind()``. It is not linked unless used.
+The vector drawing core ``vg.cpp`` is linked only when pictures are drawn).
 
-対応していない機能
+Unsupported Features
 ================================================================================
 
-メッシュ変形 (FFD、ウェイト付きメッシュ)、IK、入れ子のアーマチュア、イベント、画像スロットの RGB の色変換、
-追加の回転数 (``clockwise`` / ``tweenRotate``)、回転や拡大を継承しないボーン、実行時のスキン切り替え、
-アニメーションのブレンド。親ボーンに非等方の倍率があると子はせん断されます (行列の積をそのまま使うため)。
-変換ツールはこれらを警告して無視します。
+Mesh deformation (FFD, weighted meshes), IK, nested armatures, events, RGB color transforms of image slots,
+additional turns (``clockwise`` / ``tweenRotate``), bones that do not inherit rotation or scale, runtime skin switching,
+and animation blending. If a parent bone has non-uniform scale, its children are sheared (because the matrix product is used as is).
+The conversion tools warn about and ignore these.
 
-将来の拡張のための予約
+Reserved for Future Extensions
 --------------------------------------------------------------------------------
 
-上の機能を後から足せるように、各構造体には予約メンバがあります。生成ヘッダは構造体を位置指定で初期化するので、
-メンバは **末尾にしか追加しません**。追加前に生成したヘッダではそのメンバは 0 になり、追加されたメンバはすべて
-「0 (または列挙子 0) = 使っていない」の意味です (``-Wextra`` では ``-Wmissing-field-initializers`` の警告が出ますが、
-意味は変わりません)。
+Each structure has reserved members so that the features above can be added later. Generated headers initialize structures positionally,
+so members are **only ever added at the end**. In headers generated before an addition, the member becomes 0, and every added member
+means "0 (or enumerator 0) = unused" (with ``-Wextra`` this triggers ``-Wmissing-field-initializers`` warnings, but
+the meaning does not change).
 
-- ``rig::FORMAT_VERSION`` はこうして追加したメンバの世代数です (1: 最初の配置、2: ``Slot::clip`` /
-  ``clipBone``、``AttachmentKind::VECTOR``、``Channel::COLOR``、3: ``Slot::strokeWidth``、
-  ``Channel::STROKE_WIDTH``)。生成ヘッダは必要な世代を
-  ``static_assert`` するので、古いライブラリで新しい生成ヘッダを使うとコンパイル時に止まります。
-- ``Armature::features`` / ``Animation::features`` はデータが使っている機能のビットです。今は
-  ``FEATURE_SLOT_COLOR`` (スロットの色と ``COLOR`` タイムラインが有効) と ``FEATURE_STROKE_WIDTH``
-  (ストローク幅と ``STROKE_WIDTH`` タイムラインが有効) が定義されています。
-  ``rig::SUPPORTED_FEATURES`` にないビットが立ったデータは ``init()`` / ``pose()`` / ``drawBind()`` が
-  拒否します (その機能なしで描くと作ったものと違う絵になるため)。
-- ``Attachment::kind`` と ``ext``: 画像以外の display のデータの置き場。``VECTOR`` が ``vg::Picture`` に
-  使っていて、メッシュ、入れ子のアーマチュア、当たり判定は予約のままです。
-- ``Bone::flags``: 回転や倍率を継承しないボーンのためのフラグ。パディングに収まります。
-- ``Slot::colorR / G / B``: 元は色変換用の予約 (``tintR / G / B``) でした。古いヘッダでは 0, 0, 0 になるので、
-  ``FEATURE_SLOT_COLOR`` が立ったときだけ読みます。画像への適用 (色変換) は今後の課題です。
-- ``RotateKey::turns``: 追加の回転数 (``clockwise`` / ``tweenRotate``)。元はパディングでした。
+- ``rig::FORMAT_VERSION`` is the number of generations of members added this way (1: initial layout, 2: ``Slot::clip`` /
+  ``clipBone``, ``AttachmentKind::VECTOR``, ``Channel::COLOR``, 3: ``Slot::strokeWidth``,
+  ``Channel::STROKE_WIDTH``). Generated headers ``static_assert`` the generation they
+  need, so using a new generated header with an old library stops at compile time.
+- ``Armature::features`` / ``Animation::features`` are bits of the features the data uses. Currently
+  ``FEATURE_SLOT_COLOR`` (slot color and ``COLOR`` timelines enabled) and ``FEATURE_STROKE_WIDTH``
+  (stroke width and ``STROKE_WIDTH`` timelines enabled) are defined.
+  ``init()`` / ``pose()`` / ``drawBind()`` reject data with bits set that are not in ``rig::SUPPORTED_FEATURES``
+  (because drawing without the feature would produce a different image from what was created).
+- ``Attachment::kind`` and ``ext``: a place for data of non-image displays. ``VECTOR`` uses it for ``vg::Picture``;
+  meshes, nested armatures and hit areas remain reserved.
+- ``Bone::flags``: flags for bones that do not inherit rotation or scale. They fit in the padding.
+- ``Slot::colorR / G / B``: originally reserved for color transforms (``tintR / G / B``). They are 0, 0, 0 in old headers, so
+  they are read only when ``FEATURE_SLOT_COLOR`` is set. Applying them to images (color transform) is future work.
+- ``RotateKey::turns``: additional turns (``clockwise`` / ``tweenRotate``). Originally padding.
 
-メッシュや IK 本体のデータ (頂点・重み・制約・そのタイムライン) は、必要になった時点で ``Armature`` /
-``Animation`` の末尾に配列として足し、``Instance::bytes()`` にそのぶんのメモリを加える想定です。
+Data for meshes and IK themselves (vertices, weights, constraints and their timelines) is expected to be appended as arrays at the end of ``Armature`` /
+``Animation`` when needed, with the corresponding memory added to ``Instance::bytes()``.

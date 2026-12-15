@@ -1,9 +1,9 @@
-Surface と Texture
+Surface and Texture
 ################################################################################
 
-ヘッダ: ``shapoco/gfx2d/surface.hpp``、``shapoco/gfx2d/surface_alloc.hpp`` (任意)
+Headers: ``shapoco/gfx2d/surface.hpp``, ``shapoco/gfx2d/surface_alloc.hpp`` (optional)
 
-Texture (読み取り専用画像)
+Texture (read-only image)
 ================================================================================
 
 .. code-block:: cpp
@@ -12,24 +12,24 @@ Texture (読み取り専用画像)
      PixelFormat format;
      int16_t width;
      int16_t height;
-     uint32_t stride;     // 行ピッチ (バイト)
+     uint32_t stride;     // row pitch (bytes)
      const void *pixels;
 
      const uint8_t *linePtr(int y) const;
    };
 
-3D のテクスチャ、2D の ``drawImage()`` / ``drawBitmap()`` の入力です。
-集成体なので Flash 上の ``const`` データとして初期化できます。
+The input of 3D textures and of 2D ``drawImage()`` / ``drawBitmap()``.
+Since it is an aggregate, it can be initialized as ``const`` data in flash.
 
 .. code-block:: cpp
 
    alignas(4) static const uint16_t checkerData[64 * 64] = { /* RGB565_SWAPPED */ };
    static const g2::Texture checker = {g2::PixelFormat::RGB565_SWAPPED, 64, 64, 128, checkerData};
 
-3D レンダラで使う場合、幅と高さは 2 の冪でなければなりません。
-``bin/img2cpp`` は画像ファイルからこの形式のヘッダを生成します (:doc:`../tools/img2cpp`)。
+When used by the 3D renderer, the width and height must be powers of two.
+``bin/img2cpp`` generates headers in this form from image files (:doc:`../tools/img2cpp`).
 
-Surface (書き込み可能な画像)
+Surface (writable image)
 ================================================================================
 
 .. code-block:: cpp
@@ -43,38 +43,38 @@ Surface (書き込み可能な画像)
 
      uint8_t *linePtr(int y) const;
      Texture asTexture() const;
-     operator Texture() const;      // Texture へ暗黙変換できる
+     operator Texture() const;      // implicitly convertible to Texture
    };
 
-``Graphics2D`` の描画先、``Graphics3D::render()`` の出力先です。
-``Surface`` はそのまま ``Texture`` として別の描画に使えます (オフスクリーン描画の結果を貼るなど)。
+The destination of ``Graphics2D`` and the output of ``Graphics3D::render()``.
+A ``Surface`` can be used directly as a ``Texture`` for other drawing (e.g. to paste the result of off-screen rendering).
 
-補助関数
+Helper functions
 --------------------------------------------------------------------------------
 
 .. csv-table::
-   :header: "関数", "説明"
+   :header: "Function", "Description"
 
-   "``Texture makeTexture(PixelFormat, int w, int h, const void *pixels, uint32_t stride = 0)``", "stride = 0 で最小 stride"
-   "``Surface makeSurface(PixelFormat, int w, int h, void *pixels, uint32_t stride = 0)``", "同上"
-   "``size_t surfaceBytes(PixelFormat, int w, int h)``", "詰めて配置した場合のバイト数"
+   "``Texture makeTexture(PixelFormat, int w, int h, const void *pixels, uint32_t stride = 0)``", "stride = 0 means the minimum stride"
+   "``Surface makeSurface(PixelFormat, int w, int h, void *pixels, uint32_t stride = 0)``", "Same as above"
+   "``size_t surfaceBytes(PixelFormat, int w, int h)``", "Byte count when tightly packed"
 
-OwnedSurface (任意)
+OwnedSurface (optional)
 ================================================================================
 
-ヘッダ ``shapoco/gfx2d/surface_alloc.hpp`` は、ヒープにピクセルバッファを確保して自動解放する
-``OwnedSurface`` を提供します。ライブラリ本体はメモリを確保しないため、このヘッダはアプリケーション側で
-オフスクリーンバッファなどの寿命管理を楽にしたい場合にだけ含めてください。
+The header ``shapoco/gfx2d/surface_alloc.hpp`` provides ``OwnedSurface``, which allocates the pixel
+buffer on the heap and frees it automatically. The library itself never allocates memory, so include this header
+only when the application wants easier lifetime management of off-screen buffers and the like.
 
 .. code-block:: cpp
 
    #include "shapoco/gfx2d/surface_alloc.hpp"
 
-   g2::OwnedSurface offscreen = g2::createSurface(g2::PixelFormat::RGB444, 96, 64);  // ゼロ初期化
-   g2::Graphics2D g(offscreen);          // const Surface & へ暗黙変換
+   g2::OwnedSurface offscreen = g2::createSurface(g2::PixelFormat::RGB444, 96, 64);  // zero-initialized
+   g2::Graphics2D g(offscreen);          // implicit conversion to const Surface &
    g.clear(g2::Colors::BLACK);
-   screen.drawImage(offscreen, 10, 10);  // Texture へも暗黙変換
+   screen.drawImage(offscreen, 10, 10);  // also implicitly converts to Texture
 
-- ``std::unique_ptr<uint8_t[]>`` でストレージを所有します。ムーブ可能、コピー不可です。
-- ``valid()``, ``surface()``, ``format()``, ``width()``, ``height()``, ``stride()``, ``pixels()``, ``bytes()`` を持ちます。
-- ムーブ元は無効 (``valid() == false``) になります。
+- Owns its storage with ``std::unique_ptr<uint8_t[]>``. Movable, not copyable.
+- Has ``valid()``, ``surface()``, ``format()``, ``width()``, ``height()``, ``stride()``, ``pixels()`` and ``bytes()``.
+- A moved-from object becomes invalid (``valid() == false``).

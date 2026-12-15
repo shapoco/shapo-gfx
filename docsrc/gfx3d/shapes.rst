@@ -1,33 +1,33 @@
-基本形状
+Basic Shapes
 ################################################################################
 
-``Graphics3D`` には基本形状を直接描く関数があります。全て現在のマテリアルで描かれ、
-毎回その場で頂点を生成して ``putPrimitive()`` に渡します。
+``Graphics3D`` has functions that draw basic shapes directly. All are drawn with the current material,
+generating vertices on the spot each time and passing them to ``putPrimitive()``.
 
-共通の規約
+Common Conventions
 ================================================================================
 
-- ``center`` を中心とし、軸は **+Y** です。向きを変えたい場合は ``rotate()`` を使います。
-- 法線は外向き、表面は反時計回りです。片面マテリアルで外側が見えます。
-- 分割数は 3〜64 (細分化数は 1〜64、イコスフィアのレベルは 0〜4) にクランプされます。
-- 頂点色は白 (``VERTEX_WHITE``) です。
+- Shapes are centered at ``center`` with the axis along **+Y**. Use ``rotate()`` to change the orientation.
+- Normals point outward and front faces are counterclockwise. With a single-sided material, the outside is visible.
+- Segment counts are clamped to 3 to 64 (subdivision counts to 1 to 64, icosphere levels to 0 to 4).
+- Vertex colors are white (``VERTEX_WHITE``).
 
-関数一覧
+Function List
 ================================================================================
 
 .. csv-table::
-   :header: "関数", "説明", "UV"
+   :header: "Function", "Description", "UV"
 
-   "``putCube(center, size, divs = 1)``", "直方体。``divs`` は各面の一辺あたりの分割数", "面ごとに (0,0)〜(1,1)"
-   "``putPlane(center, sizeX, sizeZ, divsX = 1, divsZ = 1)``", "XZ 平面の矩形 (+Y 向き、片面)", "u は +X、v は +Z 方向"
-   "``putDisk(center, radius, segments = 16)``", "XZ 平面の円盤 (+Y 向き、片面)", "外接正方形に対応"
-   "``putSphereUV(center, radius, segmentsU = 16, segmentsV = 8)``", "緯度経度球", "u = 経度 (+X から +Z 方向へ)、v = 0 が北極 (+Y)、1 が南極"
-   "``putIcosphere(center, radius, level = 2)``", "正二十面体を細分化した球 (20 x 4^level 三角形)", "putSphereUV と同じ正距円筒図法。継ぎ目と極は面ごとに補正"
-   "``putCylinder(center, radius, height, segments = 16, heightDivs = 1, caps = true)``", "円柱", "側面: u = 周方向、v = 0 が上端、1 が下端。蓋は円盤と同じ"
-   "``putCone(center, radiusBottom, radiusTop, height, segments = 16, heightDivs = 1, caps = true)``", "円錐台。``radiusTop = 0`` で円錐、両半径が同じなら円柱", "putCylinder と同じ"
-   "``putTorus(center, majorRadius, minorRadius, majorSegments = 24, minorSegments = 12)``", "トーラス", "u = 大円周方向、v = 管の周方向"
-   "``putLine(a, b)``", "線分 (ライティングなし、1 px)", "なし"
-   "``putWireCube(center, size)``", "直方体の 12 辺 (線)", "なし"
+   "``putCube(center, size, divs = 1)``", "Box. ``divs`` is the number of divisions per edge of each face", "(0,0) to (1,1) per face"
+   "``putPlane(center, sizeX, sizeZ, divsX = 1, divsZ = 1)``", "Rectangle in the XZ plane (facing +Y, single-sided)", "u along +X, v along +Z"
+   "``putDisk(center, radius, segments = 16)``", "Disk in the XZ plane (facing +Y, single-sided)", "Mapped to the bounding square"
+   "``putSphereUV(center, radius, segmentsU = 16, segmentsV = 8)``", "Latitude-longitude sphere", "u = longitude (from +X toward +Z), v = 0 at the north pole (+Y), 1 at the south pole"
+   "``putIcosphere(center, radius, level = 2)``", "Sphere made by subdividing an icosahedron (20 x 4^level triangles)", "Same equirectangular projection as putSphereUV. The seam and poles are corrected per face"
+   "``putCylinder(center, radius, height, segments = 16, heightDivs = 1, caps = true)``", "Cylinder", "Side: u = circumferential, v = 0 at the top, 1 at the bottom. Caps are the same as the disk"
+   "``putCone(center, radiusBottom, radiusTop, height, segments = 16, heightDivs = 1, caps = true)``", "Truncated cone. ``radiusTop = 0`` gives a cone; equal radii give a cylinder", "Same as putCylinder"
+   "``putTorus(center, majorRadius, minorRadius, majorSegments = 24, minorSegments = 12)``", "Torus", "u = along the major circle, v = around the tube"
+   "``putLine(a, b)``", "Line segment (no lighting, 1 px)", "None"
+   "``putWireCube(center, size)``", "12 edges of a box (lines)", "None"
 
 .. code-block:: cpp
 
@@ -39,31 +39,31 @@
    g3d.popState();
 
    g3d.setMaterial(matWood);
-   g3d.putCylinder({2, 0, 0}, 0.3f, 2.0f, 12);       // 柱
-   g3d.putCone({2, 1.3f, 0}, 0.6f, 0.0f, 0.8f, 12);  // 屋根
+   g3d.putCylinder({2, 0, 0}, 0.3f, 2.0f, 12);       // pillar
+   g3d.putCone({2, 1.3f, 0}, 0.6f, 0.0f, 0.8f, 12);  // roof
 
-実装とコスト
+Implementation and Cost
 ================================================================================
 
-パラメトリックな面 (板、球、円柱、円錐、トーラス) は緯度帯ごとに、最大 16 セグメントのチャンクに分けて
-``TRIANGLE_STRIP`` として投入されます。頂点は 34 個分のスタックバッファ (約 1.1 KB) に生成されるだけで、
-形状の大きさに比例したメモリは使いません。三角関数は呼び出しごとに分割数分だけ表を作ってから頂点を求めるので、
-毎フレーム形状を生成し直しても、あらかじめ作ったメッシュを描くのと大きな差はありません
-(チャンク境界の頂点が 2 回シェーディングされる程度です)。
+Parametric surfaces (plane, sphere, cylinder, cone, torus) are submitted per latitude band as ``TRIANGLE_STRIP``,
+split into chunks of up to 16 segments. Vertices are generated only into a stack buffer for 34 vertices (about 1.1 KB), and
+no memory proportional to the shape's size is used. Trigonometric functions are evaluated by building a table of just the segment count
+per call before computing the vertices, so regenerating shapes every frame is not much different from drawing prebuilt meshes
+(at most, vertices on chunk boundaries are shaded twice).
 
-イコスフィアは正二十面体の各面を細分化し、面ごとに行単位のストリップで投入します。
-UV は正距円筒図法で、面が経度 0 の継ぎ目をまたぐ場合は u を連続にし (テクスチャ座標は自動的にラップします)、
-極の頂点には面の中心の u を与えます。
+The icosphere subdivides each face of an icosahedron and submits each face as row-by-row strips.
+UVs use the equirectangular projection; when a face straddles the longitude-0 seam, u is made continuous (texture coordinates wrap automatically),
+and pole vertices are given the u of the face center.
 
-三角形数の目安:
+Triangle count estimates:
 
 .. csv-table::
-   :header: "形状", "三角形数"
+   :header: "Shape", "Triangles"
 
    "putCube(divs)", "12 x divs²"
-   "putSphereUV(u, v)", "2 x u x v (極では縮退)"
-   "putIcosphere(level)", "20 x 4^level (level 2 で 320)"
-   "putCylinder / putCone(segments, heightDivs, caps)", "2 x segments x heightDivs + 蓋 2 x segments"
+   "putSphereUV(u, v)", "2 x u x v (degenerate at the poles)"
+   "putIcosphere(level)", "20 x 4^level (320 at level 2)"
+   "putCylinder / putCone(segments, heightDivs, caps)", "2 x segments x heightDivs + caps 2 x segments"
    "putTorus(major, minor)", "2 x major x minor"
 
-三角形バッファ (``Stats::triBytes`` / ``triBytesTotal``) を超えないように分割数を選んでください。
+Choose segment counts so as not to exceed the triangle buffer (``Stats::triBytes`` / ``triBytesTotal``).
