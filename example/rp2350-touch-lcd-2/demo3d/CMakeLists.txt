@@ -18,7 +18,7 @@ pico_sdk_init()
 # other out.
 option(DEMO3D_CODE_IN_RAM "Run the renderer's and the scenes' code from RAM" ON)
 # The scenes' models (meshes and textures, constant data made for flash) in
-# RAM too, about 62 KB: the shaders read the textures for every pixel, and
+# RAM too, about 100 KB: the shaders read the textures for every pixel, and
 # through the XIP cache the lace alone cost a quarter of the frame
 option(DEMO3D_MODELS_IN_RAM "Keep the scenes' meshes and textures in RAM" ON)
 
@@ -35,10 +35,10 @@ target_link_libraries(demo3d PRIVATE rp2common)
 if(DEMO3D_CODE_IN_RAM)
     rp2common_code_in_ram(demo3d *libshapogfx.a:gfx3d.cpp.o
         *libshapogfx.a:scene.cpp.o *common/demo3d/plant_by_the_window.cpp.o
-        *common/demo3d/snowy_mountain.cpp.o)
+        *common/demo3d/snowy_mountain.cpp.o *common/demo3d/nightmare_city.cpp.o)
 endif()
 if(DEMO3D_MODELS_IN_RAM)
     rp2common_rodata_in_ram(demo3d *common/demo3d/plant_by_the_window.cpp.o
-        *common/demo3d/snowy_mountain.cpp.o)
+        *common/demo3d/snowy_mountain.cpp.o *common/demo3d/nightmare_city.cpp.o)
 endif()
 rp2common_setup(demo3d)

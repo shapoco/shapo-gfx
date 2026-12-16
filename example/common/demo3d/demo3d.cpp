@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "model/watermark.hpp"
+#include "nightmare_city.hpp"
 #include "plant_by_the_window.hpp"
 #include "snowy_mountain.hpp"
 #include "shapoco/gfx2d/fonts.hpp"
@@ -14,7 +16,8 @@ namespace {
 
 PlantByTheWindow g_plantByTheWindow;
 SnowyMountain g_snowyMountain;
-Scene *const SCENES[] = {&g_plantByTheWindow, &g_snowyMountain};
+NightmareCity g_nightmareCity;
+Scene *const SCENES[] = {&g_plantByTheWindow, &g_snowyMountain, &g_nightmareCity};
 constexpr int SCENE_COUNT = sizeof(SCENES) / sizeof(SCENES[0]);
 
 // The letters: the frame rate a tenth of the screen's height, the rest half
@@ -48,7 +51,7 @@ bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int rende
   cfg.renderContexts = renderContexts;
   // What the scenes need on a row, with room to spare (Stats::spanPeak); the
   // rest of the arena is for their triangles
-  cfg.spanCapacity = 160;
+  cfg.spanCapacity = 256;
   g3d_.init(cfg);
   if (!g3d_.isInitialized()) return false;
   // The size closest to a tenth of the height, of those with which the frame
@@ -157,6 +160,13 @@ void Demo::drawLabel(g2::Graphics2D &g, int x, int y, const char *text) const {
 }
 
 void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
+  // The mark at the top left, added to the picture (it is dark: black adds
+  // nothing)
+  const g2::Texture &mark = demo3d_model::watermark;
+  if (bandY < MARGIN + mark.height) {
+    g.setBlend(g2::BlendMode::ADD, 255);
+    g.drawImage(mark, MARGIN, MARGIN - bandY);
+  }
   // In units of the letters' scale, from the bottom of the screen up
   const int h = (height_ + scale_ - 1) / scale_, w = width_ / scale_;
   const int top = (h - rateFont_->yAdvance - MARGIN - 2) * scale_;

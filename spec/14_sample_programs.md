@@ -40,9 +40,10 @@ starts the fade to the next one at once. Each round of the scenes shows another
 camera move ("take") of each. The frame rate stands at the bottom left in
 letters about a tenth of the screen's height, and at the bottom right, in letters
 half as high, two lines of the renderer's statistics (arena in use and its size;
-triangles and the most spans on a row). Any band of rows can be drawn, with a render
-context per core. The renderer's arena is 128 KB (`Demo::ARENA_BYTES`), with room for
-160 spans per row.
+triangles and the most spans on a row). The logo (`assets/2d/watermark_dark_100.png`,
+`model/watermark.hpp`) is added to the picture at the top left. Any band of rows can be
+drawn, with a render context per core. The renderer's arena is 128 KB
+(`Demo::ARENA_BYTES`), with room for 256 spans per row.
 
 A scene is a class (`scene.hpp`: `start(width, height, take)` and `build(renderer,
 t)`) with a model of its own: a glTF file and its textures, written by a Python script
@@ -137,6 +138,80 @@ constant data and 90 to 110 KB of the arena.
   thinner).
 - Diamond dust: 40 additive points that drift in a box of air before the camera and
   flash now and then; the brightest a size larger.
+
+#### Nightmare city
+
+A big city at night, seen from a narrow back street between low, black buildings, in
+bluish greys with a little warm light here and there: far down the street, towers rise
+into an overcast sky that the city lights from below. Street lamps, lit windows and a
+few signs and vending machines glow in the dark; some of the lights flicker. A light
+drizzle falls, seen only in the light of the lamps, signs and windows, and the water in
+the street's sunken middle mirrors the towers and the lights. The far end of the street
+fades into the haze. The camera walks down the street, looks down at the water and up
+to the towers, or crosses the street (three takes). About 460 to 780 triangles (some of
+them lines and points), 39 KB of constant data and 54 to 84 KB of the arena.
+
+- Two depth ranges: the overcast and the towers are drawn with a projection of 40 m
+  to 40 km, in layers before those of the street, which has one of 0.3 m to 2 km
+  (the projection is applied as the primitives are added, so each layer can have its
+  own).
+- Buildings: black, one quad a face, without a shader (black vertex colors, drawn
+  flat). The front faces of the nearest buildings are made each frame from a table and
+  cut at the near plane, so that they are not lost as the camera passes them. Only the
+  lit windows are drawn: additive quads, a lit rectangle in a soft glow, and shop
+  windows in panes at street level.
+- Clutter: what the street has, told by its outline rather than a texture: poles with
+  their arms and transformers, wires that sag between them and across the street
+  (lines) and, on the roofs, railings, water tanks on legs, machine rooms, antennas and
+  the frames of signboards. Flat, dark quads whose colors carry the haze as seen from
+  about where the camera goes, drawn without a shader. Against the black walls they
+  would not show, so the asset script keeps only what stands out against something
+  brighter (the sky, the towers, the road away from the walls) as seen from the takes,
+  by casting rays past it: an upright quad from the lowest height where it does (the
+  foot of a pole is left out), anything else whole or not at all. What is beyond 70 m is
+  a mesh of its own.
+- Towers: about 40 boxes turned this way and that, the tallest in the middle of the
+  view: one quad for each face that can be seen from the takes, from the height where
+  the street's buildings stop hiding it (the lower part, never seen, would still cost
+  the renderer its spans on every row it crosses). The span shader draws the floors
+  with a dark line between them (bands of floors far away, so that a band is at least
+  3 pixels high, the line's coverage worked out per run of 16 pixels), the windows of a
+  floor lit or dark four bays at a time by a hash, a floor dark now and then, the crown
+  lit or dark; one color for the lit windows and one for the dark. The color carries the
+  distance, and the haze is a table of the distance and the height. Every tower has red
+  warning lights at the corners of its top (one on a narrow one) that slowly fade in and
+  out, and three aircraft (a white light with a blinking red one below) fly slowly round
+  and past them.
+- Overcast: a grid of 20 quads at 650 m whose vertex color is the glow of the city
+  below; the span shader draws noise of two sizes that drift, worked out every other
+  pixel with the places shifted by the dither, and hazes it towards the horizon.
+- Street: a few quads (exact for a flat ground, the texture coordinates being exact at
+  both ends of a span), its place in meters in the texture coordinates. Where the water
+  stands is the level along the street (smooth noise) against the ground, raised to the
+  sides and by noise of two sizes, so the shore is ragged; both are worked out at the
+  ends of each run of pixels (16 near, 8 further) and interpolated between. The water
+  mirrors a 128 x 64 picture of 4 bits a texel (the towers and the overcast as seen from
+  the street, blurred, made by the asset script), cut by the outline of the buildings
+  beside the street (a table of their heights, mirrored black), wavering by noise; it
+  mirrors more at a glance than looking down. The wet asphalt is grey grain (a 64 x 64 table of white noise of
+  two sizes, a stone now and then; coarser and fainter further away, none far away) in
+  four shades with a sheen of the same picture, stronger by the water and darker by the
+  walls. Where the asphalt is surely dry, a run is filled from its five colors without
+  the dither, which the grain hides. The lights are mirrored as streaks: from each lamp,
+  sign and vending machine, a vertical streak on the rows below it, sharp in the water
+  and dim and wide on the wet ground.
+- Lights: each lamp is an additive halo and core facing the viewer, drawn over
+  everything (so that walls never cut it) and, within 45 m, a pool of light on the
+  ground and a splash on the wall, all one span shader that solves for the part of the
+  span inside the circle. Signs are lit panels standing out of the walls, with a glow
+  around them and a halo over everything; vending machines are dark boxes with a lit
+  front, a pool of light before them and a halo.
+- Rain: seen only in the light. Each frame the lights within 35 m in front of the
+  camera are taken nearest first (lamps, signs, vending machines and the lit windows on
+  the street, a table made by the asset script), and drops fall round each, up to 64:
+  additive lines 0.68 m long falling at 15 m/s down a column through the light, each
+  placed by a hash, out from the wall, in the light's color, brightest by it and fading
+  with the distance from it (at each end of the line).
 
 ### `example/wasm/demorig/`
 
@@ -432,11 +507,13 @@ MADCTL's MV; `Board::readTouch()` gives the touch in the turned picture). Strips
 rows, both cores taking turns at 4 rows. In RAM are the renderer's arena (128 KB) and
 the two strips (15 KB each); the scenes' meshes and textures are read from flash. The
 code of the renderer and of the scenes runs from IRAM
-(`example/cyd/components/demo3d/linker.lf.in`, about 46 KB of the IRAM that is
-otherwise unused): from flash it shared the 32 KB cache with the textures, and a
-frame took half as long again (13 to 18 fps; the scene's build 24 ms instead of 10).
-Measured on 2026-12-16: 21 to 23 fps (plant by the window), 16 to 19 fps (snowy
-mountain), 116 KB of the heap left.
+(`example/cyd/components/demo3d/linker.lf.in`, about 70 KB of the IRAM that is
+otherwise unused, all but 3 KB; what the nightmare city calls once a showing or once a
+frame, `start()`, `build()` and `lights()`, stays in flash): from flash it shared the
+32 KB cache with the textures, and a frame took half as long again (13 to 18 fps; the
+scene's build 24 ms instead of 10).
+Measured on 2026-12-16: 19 to 23 fps (plant by the window), 16 to 19 fps (snowy
+mountain), 17 to 18.5 fps (nightmare city), 90 KB of the heap left.
 
 ### `example/cyd/shader3d/`
 
@@ -516,7 +593,8 @@ taking 4 rows of a strip of 40 at a time, and keeps in RAM both the code of the
 renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
 (`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
 cache for every pixel, the lace, then a texture, took a quarter of the frame), 31 to
-33 fps (plant by the window) and 26 to 28 fps (snowy mountain) on 2026-12-16; demorig draws from the atlas
+33 fps (plant by the window), 26 to 28 fps (snowy mountain) and 27 to 29 fps (nightmare
+city) on 2026-12-16; demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

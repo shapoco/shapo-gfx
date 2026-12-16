@@ -46,6 +46,11 @@ model:
 	$(PYTHON) $(ASSETS)/snowy_mountain/make_assets.py $(COMMON)/model/snowy_mountain_constants.hpp
 	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace snowy_mountain_model \
 		$(ASSETS)/snowy_mountain/snowy_mountain.glb $(COMMON)/model/snowy_mountain.hpp
+	$(PYTHON) $(ASSETS)/nightmare_city/make_assets.py $(COMMON)/model/nightmare_city_constants.hpp
+	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace nightmare_city_model \
+		$(ASSETS)/nightmare_city/nightmare_city.glb $(COMMON)/model/nightmare_city.hpp
+	$(PYTHON) $(REPO_ROOT)/bin/img2cpp --name watermark --namespace demo3d_model \
+		$(REPO_ROOT)/assets/2d/watermark_dark_100.png $(COMMON)/model/watermark.hpp
 
 clean:
 	rm -f $(OUT) demo3d demo3d*.ppm
