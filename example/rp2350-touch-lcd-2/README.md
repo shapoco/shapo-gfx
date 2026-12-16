@@ -77,7 +77,7 @@ Options (`./build.sh <demo> -- -D...`):
 | `RP2COMMON_LCD_FLIP` | OFF | turn the screen by 180 degrees |
 | `RP2COMMON_STDIO_UART` | OFF | log to UART0 (GP0 / GP1) instead of USB |
 | `DEMO3D_CODE_IN_RAM` (demo3d) | ON | the code of `src/gfx3d/` and of the scenes in RAM (`rp2common_code_in_ram`) |
-| `DEMO3D_MODELS_IN_RAM` (demo3d) | ON | the scenes' meshes and textures in RAM, about 41 KB (`rp2common_rodata_in_ram`): read through the 16 KB XIP cache for every pixel, the lace, then a 64 KB texture, took a quarter of the frame (30 fps instead of 33) |
+| `DEMO3D_MODELS_IN_RAM` (demo3d) | ON | the scenes' meshes and textures in RAM, about 62 KB (`rp2common_rodata_in_ram`): read through the 16 KB XIP cache for every pixel, the lace, then a 64 KB texture, took a quarter of the frame (30 fps instead of 33) |
 | `SHADER3D_CODE_IN_RAM` (shader3d) | ON | the code of `src/gfx3d/` and of the shaders in RAM |
 | `DEMORIG_ATLAS` (demorig) | ON | the atlas model (`rgb_chan.hpp`): a power-of-two stride, so the turned parts take the interpolator path, though more bytes are read from flash per frame; OFF for one texture per image (`rgb_chan_sep.hpp`, as on the M5Stack). The atlas was a little faster: 28.6 against 28.0 fps at zoom 1 |
 

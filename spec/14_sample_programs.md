@@ -36,13 +36,13 @@ Scenes: `example/common/demo3d/`, built with `SHAPOGFX3D_SHADER=1`. The screen i
 in landscape (480 x 320 in the browser, `?screen=WxH` for another size that is wider
 than high). `demo3d::Demo` shows its scenes for 20 seconds each, one after the other; a
 showing fades in from white and out to white (0.6 s each), and a click or a touch
-starts the fade to the next one at once. While there is only one scene, each showing
-is another camera move ("take") of it. The frame rate stands at the bottom left in
+starts the fade to the next one at once. Each round of the scenes shows another
+camera move ("take") of each. The frame rate stands at the bottom left in
 letters about a tenth of the screen's height, and at the bottom right, in letters
 half as high, two lines of the renderer's statistics (arena in use and its size;
 triangles and the most spans on a row). Any band of rows can be drawn, with a render
-context per core. The renderer's arena is 72 KB (`Demo::ARENA_BYTES`), with room for
-112 spans per row.
+context per core. The renderer's arena is 128 KB (`Demo::ARENA_BYTES`), with room for
+160 spans per row.
 
 A scene is a class (`scene.hpp`: `start(width, height, take)` and `build(renderer,
 t)`) with a model of its own: a glTF file and its textures, written by a Python script
@@ -93,6 +93,50 @@ and lines, 41 KB of constant data (11 KB of it the lace) and 56 KB of the arena.
   the three, where an ARGB4444 texture took 64 KB, and on the CYD a fifth less time.
 - Wall and frame are the model's own materials (wallpaper texture, vertex colors);
   dust in the sunlight is additive points.
+
+#### Snowy mountain
+
+Standing on a glacier in a wide U-shaped valley that winds away out of sight, under a
+deep blue sky; beyond the clouds over the valley's far end rises a range of snowy
+peaks, and diamond dust glitters in the air. The camera pans or closes in on the main
+peak (three takes). The world is in kilometers. About 700 to 830 triangles, 19 KB of
+constant data and 90 to 110 KB of the arena.
+
+- Ground: one field of heights (1025 x 1025 points over 72 x 42 km, made by the asset
+  script: peaks of 4 to 7 km with ridged noise for their ribs and gullies, their
+  slopes limited to 40 degrees, and a trough cut along a winding line for the valley)
+  made into a mesh of right triangles that are split where the mesh would differ from
+  the field as seen from the camera: in its outline, its light or its snow, more for
+  what is near and what is seen edge on. Where the ground faces the camera, is flat or
+  is hidden from where the takes stand, the triangles stay large; the hidden ones are
+  left out. The vertices carry their light (the sun's, with the shadows the ground
+  casts) and how well the snow lies there: on gentle slopes and in hollows, not on
+  steep faces or on ridges that stand out of what is around them, more higher up;
+  from 192 on, the glacier. Both are averages over as much of the field as the
+  vertex's triangles cover. The mesh is two nodes: the range behind the far clouds,
+  whose texture coordinates are the place across and the height, and the valley
+  before them, whose coordinates are the place along the valley and across it.
+- One span shader paints both: rock or snow by noise (64 x 64 values of 4 bits that
+  repeat, read at two sizes, drawn out along v, down the slopes, and coarser where it
+  would be finer than the pixels) against the vertices' snow, the rock lighter or
+  darker by the finer noise; ice on the glacier, its edge broken into the snow by the
+  noise, with light blue crevasses across it, bowed into arcs and wider towards its
+  edges, by formula from the place, drawn however far away (they run together into a
+  light blue sheen). The colors, by the light and the haze, are worked out every 8
+  pixels; snow and ice turn white where the sun is on them (the snow #FFFFFF). The
+  vertex shader adds the haze, white, by the distance, less high up where the air is
+  clear.
+- Sky: a quad behind everything in a layer without depth; one color per row, by the
+  height above the horizon that the row looks at (worked out per frame from the
+  camera), from a table of 64, with a dither.
+- Clouds: two upright banks of 16 quads, one over the foot of the range in a layer
+  without depth between the range and the valley, the other in the valley's bend among
+  the valley's triangles. Their density is the noise at two sizes that drift at their
+  own speeds against a vertical profile (a vertex color), with the places shifted by
+  the dither to blur the texels; lit from above (lighter where the noise above is
+  thinner).
+- Diamond dust: 40 additive points that drift in a box of air before the camera and
+  flash now and then; the brightest a size larger.
 
 ### `example/wasm/demorig/`
 
@@ -385,13 +429,14 @@ The demo takes 80 KB for the arena of the renderer and, at 240 x 320, 69 KB for 
 Demo3d on the Cheap Yellow Display (below), turned to landscape (320 x 240;
 `cyd::Board::init(stripH, true)`, which calibrates upright as ever and then sets
 MADCTL's MV; `Board::readTouch()` gives the touch in the turned picture). Strips of 24
-rows, both cores taking turns at 4 rows. In RAM are the renderer's arena (72 KB) and
+rows, both cores taking turns at 4 rows. In RAM are the renderer's arena (128 KB) and
 the two strips (15 KB each); the scenes' meshes and textures are read from flash. The
 code of the renderer and of the scenes runs from IRAM
 (`example/cyd/components/demo3d/linker.lf.in`, about 46 KB of the IRAM that is
 otherwise unused): from flash it shared the 32 KB cache with the textures, and a
 frame took half as long again (13 to 18 fps; the scene's build 24 ms instead of 10).
-Measured on 2026-12-16: 19 to 23 fps by the take, 176 KB of the heap left.
+Measured on 2026-12-16: 21 to 23 fps (plant by the window), 16 to 19 fps (snowy
+mountain), 116 KB of the heap left.
 
 ### `example/cyd/shader3d/`
 
@@ -471,7 +516,7 @@ taking 4 rows of a strip of 40 at a time, and keeps in RAM both the code of the
 renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
 (`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
 cache for every pixel, the lace, then a texture, took a quarter of the frame), 31 to
-33 fps on 2026-12-16; demorig draws from the atlas
+33 fps (plant by the window) and 26 to 28 fps (snowy mountain) on 2026-12-16; demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

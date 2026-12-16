@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "plant_by_the_window.hpp"
+#include "snowy_mountain.hpp"
 #include "shapoco/gfx2d/fonts.hpp"
 
 namespace demo3d {
@@ -12,7 +13,8 @@ namespace demo3d {
 namespace {
 
 PlantByTheWindow g_plantByTheWindow;
-Scene *const SCENES[] = {&g_plantByTheWindow};
+SnowyMountain g_snowyMountain;
+Scene *const SCENES[] = {&g_plantByTheWindow, &g_snowyMountain};
 constexpr int SCENE_COUNT = sizeof(SCENES) / sizeof(SCENES[0]);
 
 // The letters: the frame rate a tenth of the screen's height, the rest half
@@ -46,7 +48,7 @@ bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int rende
   cfg.renderContexts = renderContexts;
   // What the scenes need on a row, with room to spare (Stats::spanPeak); the
   // rest of the arena is for their triangles
-  cfg.spanCapacity = 112;
+  cfg.spanCapacity = 160;
   g3d_.init(cfg);
   if (!g3d_.isInitialized()) return false;
   // The size closest to a tenth of the height, of those with which the frame

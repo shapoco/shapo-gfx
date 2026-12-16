@@ -43,6 +43,9 @@ model:
 	$(PYTHON) $(ASSETS)/plant_by_the_window/make_assets.py $(COMMON)/model/plant_by_the_window_constants.hpp
 	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace plant_by_the_window_model \
 		$(ASSETS)/plant_by_the_window/plant_by_the_window.glb $(COMMON)/model/plant_by_the_window.hpp
+	$(PYTHON) $(ASSETS)/snowy_mountain/make_assets.py $(COMMON)/model/snowy_mountain_constants.hpp
+	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace snowy_mountain_model \
+		$(ASSETS)/snowy_mountain/snowy_mountain.glb $(COMMON)/model/snowy_mountain.hpp
 
 clean:
 	rm -f $(OUT) demo3d demo3d*.ppm

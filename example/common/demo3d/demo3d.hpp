@@ -27,7 +27,7 @@ namespace demo3d {
 class Demo {
  public:
   // What the scenes need for the renderer with two render contexts
-  static constexpr size_t ARENA_BYTES = 72 * 1024;
+  static constexpr size_t ARENA_BYTES = 128 * 1024;
   static constexpr float SCENE_SECONDS = 20.0f;  // a showing, its fades included
   static constexpr float FADE_SECONDS = 0.6f;    // to white, and from it
 

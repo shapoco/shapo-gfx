@@ -13,7 +13,12 @@ Demos running in the browser
   The first scene, "plant by the window", is an umbrella plant on a window sill between lace curtains moving in a breeze:
   the blurred garden, the sunlight and shadows on the sill, the terracotta, the drops of water and the lace are span shaders
   (the lace read from a 4-bit array instead of a texture), the leaves' two-sided lighting and the curtains' motion vertex
-  shaders, and the breeze is 1/f noise. The frame rate (bottom left) and the renderer's statistics
+  shaders, and the breeze is 1/f noise. The second, "snowy mountain", stands on a glacier in a wide, winding U-shaped
+  valley, with a range of snowy peaks beyond the clouds and diamond dust in the air: the ground is one heightfield made
+  into a mesh that is fine only where the camera would see the difference (outlines, light, snow), its vertices carrying
+  the light with the shadows and how well the snow lies (hollows and gentle slopes, not ridges or steep faces); one span
+  shader turns that into rock, snow, ice and light blue crevasses with noise and formulas, and the haze is added by the
+  vertex shader. The frame rate (bottom left) and the renderer's statistics
   (arena use, triangles and spans; bottom right) are drawn on the screen.
 
 - `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
@@ -150,7 +155,7 @@ Sources
    "``example/wasm/demo2d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/wasm/demo3d/``", "Same as above"
    "``example/common/demo2d/``", "The demo2d scene (``scene.cpp``). Has 2 layouts, 480x320 and 320x240 (compact), and can be drawn in bands"
-   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
+   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``, ``snowy_mountain.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
    "``example/wasm/demorig/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/common/demorig/``", "The demorig scene (``scene.cpp``) and view, buttons and FPS display (``demorig.cpp``). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions. ``model/rgb_chan.hpp`` and ``model/pop_star.hpp`` are generated from ``assets/2d/`` with ``make -C example/wasm/demorig model``"
    "``example/wasm/grassland3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
@@ -225,9 +230,10 @@ Only the 174 rows containing the model are drawn and transferred every frame, an
 Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
 
 demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 24-row strips the same way.
-Its RAM is the renderer's 72 KB arena and the two strips (15 KB each); the scenes' meshes and textures stay in flash.
+Its RAM is the renderer's 128 KB arena and the two strips (15 KB each); the scenes' meshes and textures stay in flash.
 The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
-competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 19 to 23 fps.
+competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 21 to 23 fps
+(plant by the window), 16 to 19 fps (snowy mountain).
 
 demorig on M5Stack
 ================================================================================
@@ -336,7 +342,8 @@ After a reboot caused by a HardFault or hang, its details (PC, position of each 
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
 demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of a 40-row strip at a time, and keeps
 the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
-for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-16): 31 to 33 fps.
+for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-16): 31 to 33 fps (plant by the window),
+26 to 28 fps (snowy mountain).
 shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
 since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
 Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).
