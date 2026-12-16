@@ -11,8 +11,9 @@ Demos running in the browser
   to white in between (click or tap to go on at once). The meshes and textures are constant data generated from glTF
   (``gltf2cpp --vertex-format packed``), and much of the picture is painted by :doc:`custom shaders <gfx3d/shader>`.
   The first scene, "plant by the window", is an umbrella plant on a window sill between lace curtains moving in a breeze:
-  the blurred garden, the sunlight and shadows on the sill, the terracotta and the lace are span shaders, the leaves' two-sided
-  lighting and the curtains' motion vertex shaders. The frame rate (bottom left) and the renderer's statistics
+  the blurred garden, the sunlight and shadows on the sill, the terracotta, the drops of water and the lace are span shaders
+  (the lace read from a 4-bit array instead of a texture), the leaves' two-sided lighting and the curtains' motion vertex
+  shaders, and the breeze is 1/f noise. The frame rate (bottom left) and the renderer's statistics
   (arena use, triangles and spans; bottom right) are drawn on the screen.
 
 - `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
@@ -226,7 +227,7 @@ Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the
 demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 24-row strips the same way.
 Its RAM is the renderer's 72 KB arena and the two strips (15 KB each); the scenes' meshes and textures stay in flash.
 The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
-competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 19 to 24 fps.
+competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 19 to 23 fps.
 
 demorig on M5Stack
 ================================================================================
@@ -335,7 +336,7 @@ After a reboot caused by a HardFault or hang, its details (PC, position of each 
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
 demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of a 40-row strip at a time, and keeps
 the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
-for every pixel, the lace texture alone took a quarter of the frame). Measured (2026-12-16): 32 to 35 fps.
+for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-16): 31 to 33 fps.
 shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
 since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
 Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).

@@ -14,7 +14,8 @@ side of it, x runs to the right as seen from the room, y up, and the top of
 the sill is y = 0. The nodes are the pieces the scene puts with materials and
 shaders of its own (example/common/demo3d/plant_by_the_window.cpp); the
 numbers shared with it are written to the header as constants (see
-`CONSTANTS` at the end).
+`CONSTANTS` at the end), and so is the lace, which the scene's shader reads
+at 4 bits a texel instead of a texture (lace.png is only for a look).
 
 Everything is made by formulas from a fixed seed, so the output is the same
 on every run.
@@ -268,7 +269,15 @@ def make_pot():
     lathe(m, [(0.069, POT_HEIGHT, 0.10), (SOIL_RADIUS, SOIL_Y, 0.26)], POT_SEGMENTS, lambda j: (dim, dark)[j])
     # The saucer: its rim and the slope inside it
     lathe(m, [(0.078, 0.0, 0.9), (SAUCER_RADIUS, SAUCER_HEIGHT, 0.7)], POT_SEGMENTS, lambda j: (dim, white)[j])
-    lathe(m, [(SAUCER_RADIUS, SAUCER_HEIGHT, 0.7), (0.058, 0.006, 0.45)], POT_SEGMENTS, lambda j: (white, dark)[j])
+    # (on to below the pot's foot, so that nothing of the sill shows between them)
+    lathe(m, [(SAUCER_RADIUS, SAUCER_HEIGHT, 0.7), (0.048, 0.006, 0.42)], POT_SEGMENTS, lambda j: (dim, dark)[j])
+    # Its floor, under the pot: seen through the gap below the pot's foot when
+    # the eye is low
+    c = m.vertex((0, 0.006, 0), (0, 1, 0), (0.5, 0.40), dark)
+    ring = [m.vertex((0.048 * math.cos(a), 0.006, 0.048 * math.sin(a)), (0, 1, 0), (2.0 * i / POT_SEGMENTS, 0.42), dark)
+            for i, a in enumerate(2 * math.pi * i / POT_SEGMENTS for i in range(POT_SEGMENTS))]
+    for i in range(POT_SEGMENTS):
+        m.tri(c, ring[(i + 1) % POT_SEGMENTS], ring[i])
     return m
 
 
@@ -368,8 +377,7 @@ def make_leaflet():
 
 def make_curtain(x0, x1):
     """A sheet hanging in the plane z = CURTAIN_Z; the scene's vertex shader
-    blows it. uv = lace repeats (v counts the texture, which is two repeats
-    high: see make_lace()); the red and green of the vertex color are the
+    blows it. uv = lace repeats; the red and green of the vertex color are the
     place in the sheet, across and down."""
     m = Mesh()
     cloth = (x1 - x0) * CURTAIN_GATHER / CURTAIN_TILE
@@ -382,7 +390,7 @@ def make_curtain(x0, x1):
         for i in range(CURTAIN_COLS + 1):
             u = i / CURTAIN_COLS
             row.append(m.vertex((x0 + (x1 - x0) * u, CURTAIN_TOP + (CURTAIN_BOTTOM - CURTAIN_TOP) * v, CURTAIN_Z),
-                                (0, 0, 1), (u * cloth, v * drop * 0.5), (u * 255, v * 255, 0)))
+                                (0, 0, 1), (u * cloth, v * drop), (u * 255, v * 255, 0)))
         grid.append(row)
     for lo, hi in zip(grid[:-1], grid[1:]):
         for i in range(CURTAIN_COLS):
@@ -544,15 +552,13 @@ LACE_SIZE = 128
 
 
 def make_lace():
-    """The lace: how much of each texel is thread, as the alpha of a white
-    picture. A sheer cloth with flowers, leaves and dots worked on it, in two
-    staggered rows. The picture is twice as high as the lace: below it are
-    its copies of half and a quarter the size, which the scene's shader takes
-    where the cloth is far away (128 x 128 at (0, 0), 64 x 64 at (0, 128),
-    32 x 32 at (64, 128))."""
+    """The lace: how much of each texel is thread, 0..255. A sheer cloth with
+    flowers, leaves and dots worked on it, in two staggered rows; returned
+    with its copies of half and a quarter the size, which the scene's shader
+    takes where the cloth is far away."""
     n = LACE_SIZE
     s = 4
-    sheer, edge, fill, dot = 92, 250, 160, 225
+    sheer, edge, fill, dot = 132, 255, 200, 240
     img = Image.new("L", (n * s, n * s), sheer)
     d = ImageDraw.Draw(img)
 
@@ -597,15 +603,29 @@ def make_lace():
         for cx, cy in ((96, 32), (32, 96)):  # small ones between
             disc(cx + ox, cy + oy, 11, sheer)
             flower(cx + ox, cy + oy, 5, 3.6, 5.2, 0.3)
-    atlas = Image.new("L", (n, n * 2), 0)
-    atlas.paste(img.resize((n, n), Image.LANCZOS), (0, 0))
-    atlas.paste(img.resize((n // 2, n // 2), Image.BOX), (0, n))
-    atlas.paste(img.resize((n // 4, n // 4), Image.BOX), (n // 2, n))
-    alpha = np.asarray(atlas, np.uint8)
-    rgba = np.empty((n * 2, n, 4), np.uint8)
-    rgba[:, :, :3] = 255
-    rgba[:, :, 3] = alpha
-    return Image.fromarray(rgba, "RGBA")
+    return [img.resize((n, n), Image.LANCZOS), img.resize((n // 2, n // 2), Image.BOX),
+            img.resize((n // 4, n // 4), Image.BOX)]
+
+
+def lace_nibbles(levels):
+    """The lace's levels as 4 bits a texel, two to a byte (the left one in the
+    low half), row by row and one level after the other: what the scene's
+    shader reads instead of a texture."""
+    out = bytearray()
+    for img in levels:
+        a = (np.asarray(img, np.int32) * 15 + 127) // 255
+        out += bytes((a[:, 0::2] | a[:, 1::2] << 4).astype(np.uint8).flatten())
+    return out
+
+
+def save_lace_picture(levels):
+    """For a look: the levels side by side, as gray."""
+    n = LACE_SIZE
+    atlas = Image.new("L", (n + n // 2, n), 0)
+    atlas.paste(levels[0], (0, 0))
+    atlas.paste(levels[1], (n, 0))
+    atlas.paste(levels[2], (n, n // 2))
+    atlas.save(os.path.join(HERE, "lace.png"))
 
 
 # ---------------------------------------------------------------------------
@@ -689,16 +709,20 @@ CONSTANTS = {
     "CURTAIN_Z": CURTAIN_Z, "CURTAIN_TOP": CURTAIN_TOP, "CURTAIN_BOTTOM": CURTAIN_BOTTOM,
     "POT_HEIGHT": POT_HEIGHT, "POT_RIM_RADIUS": POT_RIM_RADIUS, "SOIL_Y": SOIL_Y,
     "SAUCER_RADIUS": SAUCER_RADIUS, "SILL_UV_PER_METER": SILL_UV_PER_METER,
+    "LEAFLET_SAG": LEAFLET_SAG,
 }
 
 
-def write_constants(path):
+def write_constants(path, lace):
     lines = [
         "#ifndef DEMO3D_PLANT_BY_THE_WINDOW_CONSTANTS_HPP",
         "#define DEMO3D_PLANT_BY_THE_WINDOW_CONSTANTS_HPP",
         "",
         "// Generated by assets/3d/plant_by_the_window/make_assets.py: the measures of",
-        "// the model that the scene's code needs (meters; see the script).",
+        "// the model that the scene's code needs (meters; see the script), and the",
+        "// lace for its shader.",
+        "",
+        "#include <stdint.h>",
         "",
         "namespace plant_by_the_window_model {",
         "",
@@ -708,6 +732,20 @@ def write_constants(path):
     for name, pts in (("TRUNK_A", TRUNK_A), ("TRUNK_B", TRUNK_B)):
         lines.append(f"constexpr float {name}[][3] = {{" +
                      ", ".join("{" + ", ".join(f"{c!r}f" for c in p) + "}" for p in pts) + "};")
+    lines.append("// (along, half width) of a leaflet 1 long, from its stalk to the tip")
+    lines.append("constexpr float LEAFLET_STATIONS[][2] = {" +
+                 ", ".join(f"{{{a!r}f, {w!r}f}}" for a, w in LEAFLET_STATIONS) + "};")
+    lines += [
+        "",
+        f"// The lace: {LACE_SIZE} x {LACE_SIZE} texels, then its copies of half and a quarter",
+        "// the size; 4 bits a texel (how much of it is thread), two to a byte, the",
+        "// left one in the low half, row by row",
+        f"constexpr int LACE_SIZE = {LACE_SIZE};",
+        f"alignas(4) constexpr uint8_t LACE[{len(lace)}] = {{",
+    ]
+    for i in range(0, len(lace), 24):
+        lines.append("    " + " ".join(f"0x{b:02x}," for b in lace[i:i + 24]))
+    lines.append("};")
     lines += ["", "}  // namespace plant_by_the_window_model", "", "#endif", ""]
     with open(path, "w") as f:
         f.write("\n".join(lines))
@@ -722,7 +760,11 @@ def main():
     wallpaper = g.material("Wallpaper", make_wallpaper())
     terracotta = g.material("Terracotta", make_terracotta())
     soil = g.material("Soil", make_soil_texture())
-    lace = g.material("Lace", make_lace(), double_sided=True, blend=True)
+    # (the lace is no texture of the model: the scene's shader reads it
+    # from the header, at 4 bits a texel)
+    lace_levels = make_lace()
+    save_lace_picture(lace_levels)
+    lace = g.material("Lace", double_sided=True, blend=True)
     print(f"{os.path.relpath(OUT)}:")
     g.node("Garden", make_garden(), garden, colors=False)
     g.node("Hexagon", make_hexagon(), two_sided)
@@ -739,7 +781,7 @@ def main():
     g.node("Star", make_star(), two_sided)
     g.save(OUT)
     if len(sys.argv) > 1:
-        write_constants(sys.argv[1])
+        write_constants(sys.argv[1], lace_nibbles(lace_levels))
 
 
 if __name__ == "__main__":

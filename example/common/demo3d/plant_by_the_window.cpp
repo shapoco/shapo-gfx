@@ -67,20 +67,47 @@ constexpr int UMBRELLA_COUNT = sizeof(UMBRELLAS) / sizeof(UMBRELLAS[0]);
 static_assert(UMBRELLA_COUNT <= PlantByTheWindow::UMBRELLA_MAX, "more umbrellas than blobs");
 constexpr float STALK_RADIUS = 0.0026f;
 
-// Drops of water: places on a leaflet in its own space (model's make_leaflet()),
-// a little over the surface
-constexpr float LEAF_SAG = 0.11f;
-constexpr float dropY(float, float z) { return -LEAF_SAG * z * z + 0.010f; }
-constexpr g3::Vertex DROPS[] = {
-    {{0.060f, dropY(0.060f, 0.34f), 0.34f}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
-    {{-0.075f, dropY(-0.075f, 0.56f), 0.56f}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
-    {{0.035f, dropY(0.035f, 0.78f), 0.78f}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
-    {{-0.030f, dropY(-0.030f, 0.24f), 0.24f}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
+// Drops of water on a leaflet, in its own space (the model's make_leaflet()):
+// round patches a little over the surface, which the drop shader paints
+struct DropPlace {
+  float x, z, radius;
 };
-constexpr g3::VertexBuffer DROP_BUFFER = {4, DROPS};
-// Which of them a leaflet has
-constexpr uint16_t DROP_SETS[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 2, 0}, {3, 1, 0}, {2, 0, 0}, {3, 0, 0}, {1, 2, 0}, {0, 0, 0}};
-constexpr uint8_t DROP_COUNTS[] = {0, 1, 2, 2, 1, 1, 2, 0};
+constexpr DropPlace DROP_PLACES[] = {{0.060f, 0.34f, 0.052f}, {-0.072f, 0.56f, 0.044f}, {0.035f, 0.78f, 0.036f},
+                                     {-0.030f, 0.24f, 0.040f}};
+constexpr float leafletY(float z) { return -M::LEAFLET_SAG * z * z; }
+constexpr g3::Vertex dropCorner(const DropPlace &d, float su, float sv) {
+  return {{d.x + su * d.radius, leafletY(d.z) + 0.006f, d.z + sv * d.radius}, {0, 1, 0}, {su, sv}, g3::VERTEX_WHITE};
+}
+#define DEMO3D_DROP(k)                                                                    \
+  dropCorner(DROP_PLACES[k], -1, -1), dropCorner(DROP_PLACES[k], 1, -1), dropCorner(DROP_PLACES[k], 1, 1), \
+      dropCorner(DROP_PLACES[k], -1, 1)
+constexpr g3::Vertex DROPS[] = {DEMO3D_DROP(0), DEMO3D_DROP(1), DEMO3D_DROP(2), DEMO3D_DROP(3)};
+#undef DEMO3D_DROP
+constexpr g3::VertexBuffer DROP_BUFFER = {16, DROPS};
+constexpr uint16_t DROP_INDICES[4][6] = {
+    {0, 1, 2, 0, 2, 3}, {4, 5, 6, 4, 6, 7}, {8, 9, 10, 8, 10, 11}, {12, 13, 14, 12, 14, 15}};
+// Which of them a leaflet has (one in two has none)
+constexpr uint8_t DROP_SETS[][2] = {{0, 0}, {1, 0}, {0, 0}, {3, 0}, {0, 0}, {2, 0}, {1, 2}, {0, 0}};
+constexpr uint8_t DROP_COUNTS[] = {0, 1, 0, 1, 0, 1, 2, 0};
+// Two in five drops catch the sun now and then
+constexpr int GLINTING_IN_5 = 2;
+
+// The midrib: a line along the middle of a leaflet, over the surface of its
+// strip of triangles (which is flat across, so the line lies on it between
+// the stations of the outline)
+constexpr float S1 = M::LEAFLET_STATIONS[1][0], S2 = M::LEAFLET_STATIONS[2][0];
+constexpr float MIDRIB_END = 0.93f;
+constexpr g3::Vertex MIDRIB[] = {
+    {{0, 0, 0}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
+    {{0, leafletY(S1), S1}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
+    {{0, leafletY(S2), S2}, {0, 1, 0}, {0, 0}, g3::VERTEX_WHITE},
+    {{0, leafletY(S2) + (leafletY(1) - leafletY(S2)) * (MIDRIB_END - S2) / (1 - S2), MIDRIB_END},
+     {0, 1, 0},
+     {0, 0},
+     g3::VERTEX_WHITE},
+};
+constexpr g3::VertexBuffer MIDRIB_BUFFER = {4, MIDRIB};
+constexpr uint16_t MIDRIB_INDICES[] = {0, 1, 1, 2, 2, 3};
 
 constexpr uint16_t DUST_INDICES[PlantByTheWindow::DUST_COUNT] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
                                                                  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23};
@@ -102,6 +129,15 @@ constexpr Spot SPOTS[] = {
 
 inline const Uniforms &uniformsOf(const g3::SpanArgs &a) { return *(const Uniforms *)a.user; }
 inline Uniforms &uniformsOf(const g3::VertexShaderContext &ctx) { return *(Uniforms *)ctx.user; }
+
+// The breeze, 0..1: 1/f noise, octaves of value noise of equal amplitude from
+// a period of 16 seconds to 1 (equal power per octave is what makes the
+// spectrum fall as 1/f), around 0.5
+float breeze(float t, uint32_t seed) {
+  float sum = 0, f = 1.0f / 16;
+  for (int k = 0; k < 5; k++, f *= 2) sum += g2::valueNoise(t * f, (float)(k * 13), seed);
+  return clamp01((sum * 0.2f - 0.5f) * 2.6f + 0.5f);
+}
 
 // Put the mesh of a node of the model with a material of the scene
 void put(g3::Graphics3D &r, const g3::Node &node, const g3::Material &mat) {
@@ -348,52 +384,106 @@ void claySpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // colors, and on top comes the gloss: the mirror image of the sun and, at a
 // flat angle, of the sky. All of it is done for the vertices (there are many
 // leaves and they are small, so their spans are drawn the standard way, in
-// the colors that the vertex shader leaves).
+// the colors that the vertex shader leaves). The midrib is a line over it,
+// which putPlant() colors by the same light.
+
+// The light on a leaf with the normal n, seen from toEye, in any space that
+// sun and window are in: the place on the ramp, and the gloss
+struct LeafLight {
+  float tone, gloss;
+};
+inline LeafLight leafLight(vec3f n, const vec3f &toEye, const vec3f &sun, const vec3f &window) {
+  float facing = dot(n, toEye);
+  if (facing < 0) n = -n, facing = -facing;  // the side that shows
+  const float lit = dot(n, sun);
+  const float sky = 0.5f + 0.5f * dot(n, window);
+  LeafLight l = {0, 0};
+  if (lit >= 0) {
+    l.tone = 0.20f + 0.20f * sky + 0.34f * lit;
+    // The sun's image: where the normal is halfway between it and the eye
+    const float half = larger(0.0f, dot(n, unit(sun + toEye)));
+    const float h2 = half * half, h8 = h2 * h2 * h2 * h2;
+    l.gloss = h8 * h8 * h8 * 0.65f;
+  } else {
+    // Through the leaf, more so against the light
+    const float against = larger(0.0f, -dot(toEye, sun));
+    l.tone = 0.30f + 0.12f * sky - lit * (0.40f + 0.30f * against);
+  }
+  // The sky's image at a flat angle, if the mirrored line of sight goes to the window
+  const float flat = 1.0f - facing;
+  const float mirrored = dot(n, window) * 2 * facing - dot(toEye, window);
+  l.gloss = smaller(l.gloss + flat * flat * flat * clamp01(0.3f + mirrored) * 0.50f, 1.0f);
+  return l;
+}
 
 void leafVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
   const vec3f p = ctx.viewPosition(in.position);
-  vec3f n = ctx.viewNormal(in.normal);
-  const vec3f toEye = unit(-p);
-  float facing = dot(n, toEye);
-  if (facing < 0) n = -n, facing = -facing;  // the side that shows
-  const float sun = dot(n, u.sun);
-  const float sky = 0.5f + 0.5f * dot(n, u.window);
-  float tone, gloss = 0;
-  if (sun >= 0) {
-    tone = 0.20f + 0.20f * sky + 0.34f * sun;
-    // The sun's image: where the normal is halfway between it and the eye
-    const float half = larger(0.0f, dot(n, unit(u.sun + toEye)));
-    const float h2 = half * half, h8 = h2 * h2 * h2 * h2;
-    gloss = h8 * h8 * h8 * 0.65f;
-  } else {
-    // Through the leaf, more so against the light
-    const float against = larger(0.0f, -dot(toEye, u.sun));
-    tone = 0.30f + 0.12f * sky - sun * (0.40f + 0.30f * against);
-  }
-  // The sky's image at a flat angle, if the mirrored line of sight goes to the window
-  const float flat = 1.0f - facing;
-  const float mirrored = dot(n, u.window) * 2 * facing - dot(toEye, u.window);
-  gloss = smaller(gloss + flat * flat * flat * clamp01(0.3f + mirrored) * 0.50f, 1.0f);
-  const uint32_t c = u.leafRamp[(int)(clamp01(tone + u.leafTone) * 63.0f)];
+  const LeafLight l = leafLight(ctx.viewNormal(in.normal), unit(-p), u.sun, u.window);
+  const uint32_t c = u.leafRamp[(int)(clamp01(l.tone + u.leafTone) * 63.0f)];
   const vec3f green = {(float)(c >> 16) * (1.0f / 255), (float)(c >> 8 & 255) * (1.0f / 255),
                        (float)(c & 255) * (1.0f / 255)};
   // The gloss: towards the pale blue of the sky
-  out.color = green + (vec3f{0.925f, 0.965f, 1.0f} - green) * gloss;
+  out.color = green + (vec3f{0.925f, 0.965f, 1.0f} - green) * l.gloss;
 }
 
 // ---------------------------------------------------------------------------
+// Drops of water on the leaves: a patch on the leaf that the span shader makes
+// round. A drop is a small lens: its edge turns the light away and is dark,
+// inside it the leaf shows lighter, most on the side away from the sun where
+// it gathers the light, and on the side towards it is the sun's image. The
+// vertex shader finds where that is (the half vector, in the patch's own
+// coordinates) and sends it in the color.
+
+void dropVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+  const Uniforms &u = uniformsOf(ctx);
+  const vec3f p = ctx.viewPosition(in.position);
+  const vec3f h = unit(u.sun + unit(-p));
+  const float sun = clamp01(dot(ctx.viewNormal({0, 1, 0}), u.sun) * 1.6f + 0.25f);
+  out.color = {0.5f + 0.35f * dot(h, ctx.viewNormal({1, 0, 0})), 0.5f + 0.35f * dot(h, ctx.viewNormal({0, 0, 1})),
+               sun};
+}
+
+void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
+  constexpr uint32_t FIELDS = 0x07e0f81f;  // as in laceSpan()
+  // In 1/256 of the radius: the sun's image, and the light gathered opposite
+  const int32_t hx = (a.r >> 16) - 128, hy = (a.g >> 16) - 128;
+  const uint32_t sun = (uint32_t)(a.b >> 16);  // 0..255
+  const uint32_t gather = 4 + (sun * 9 >> 8), image = 8 + (sun * 23 >> 8);  // of 32
+  Row16 row(a);
+  int32_t x = a.u, y = a.v;
+  for (int i = 0; i < a.n; i++, x += a.du, y += a.dv) {
+    const int32_t px = x >> 8, py = y >> 8;
+    const int32_t r2 = px * px + py * py;
+    if (r2 >= 65536) continue;
+    uint32_t d = row.get(i);
+    d = (d | d << 16) & FIELDS;
+    if (r2 > 40000) {
+      d = (d * 17 >> 5) & FIELDS;  // the edge
+    } else {
+      const int32_t qx = px - hx, qy = py - hy, cx = px + hx, cy = py + hy;
+      uint32_t k = 5;
+      if (qx * qx + qy * qy < 5000) k = image;
+      else if (cx * cx + cy * cy < 9000) k = gather + 5;
+      d = (d + (((FIELDS - d) * k) >> 5)) & FIELDS;
+    }
+    row.put(i, (uint16_t)(d | d >> 16));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The lace curtains. The vertex shader blows the hanging sheet into the room,
 // more the lower, in two waves that travel down and across it, and lights it:
 // brightly where the sun reaches it through the window. The span shader
-// makes the cloth: how dense it is comes from the picture of the lace (its
-// alpha, 16 levels) times what the pleats do, which is a table over the place
-// across the cloth: where a pleat turns away the threads stand closer, and
-// its flanks are lighter and darker. Far away the lace is read from a smaller
-// copy of its picture, so that it does not glitter. Nothing of it is opaque,
-// so the material blends (BlendMode::ALPHA) and the shader reads what is
-// behind.
+// makes the cloth: how dense it is comes from the picture of the lace times
+// what the pleats do, which is a table over the place across the cloth: where
+// a pleat turns away the threads stand closer, and its flanks are lighter and
+// darker. The picture is no texture but an array of 4 bits a texel (the
+// model's LACE: a quarter of an ARGB4444 texture, all of it thread), which
+// the shader reads by the texture coordinates of an untextured material
+// (ShaderFlags::UV, 1.0 = a repeat). Far away it reads a smaller copy, so
+// that the lace does not glitter. Nothing of it is opaque, so the material
+// blends (BlendMode::ALPHA) and the shader reads what is behind.
 
 void laceVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
@@ -415,21 +505,20 @@ void laceVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16
   const float sun = clamp01((M::WINDOW_TOP - M::BAR - yw) * 2.5f) * clamp01((xw - M::WINDOW_LEFT) * 6.0f) *
                     clamp01((M::WINDOW_RIGHT - xw) * 6.0f);
   const float turned = wave(u.time * 1.15f - down * 2.8f + across * 2.1f + phase + 1.3f);
-  const float light = 0.62f + 0.12f * loose * turned + 0.26f * sun;
+  const float light = 0.72f + 0.10f * loose * turned + 0.24f * sun;
   out.color = {light, light, light};
   out.uv = in.uv;
 }
 
 void laceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   const Uniforms &u = uniformsOf(a);
-  // 128 x 256, ARGB4444: the lace, and below it the copies of 64 and 32 texels
-  const uint16_t *texels = (const uint16_t *)a.texture->pixels;
-  // Which of them: by the texels a pixel passes (v counts the whole picture,
-  // two repeats)
+  // The lace of 128 x 128 texels or its copy of 64 or 32: by the texels a
+  // pixel passes (s and t: 1 << 16 a repeat, 1 << 9 a texel of the largest)
+  static_assert(M::LACE_SIZE == 128, "the shifts below");
   const int32_t pace = a.du < 0 ? -a.du : a.du;
-  const int level = pace < 0x1c000 ? 0 : (pace < 0x38000 ? 1 : 2);
-  const int mask = 127 >> level, shiftS = 16 + level, shiftT = 15 + level;
-  texels += level == 0 ? 0 : (level == 1 ? 128 * 128 : 128 * 128 + 64);
+  const int level = pace < 0x380 ? 0 : (pace < 0x700 ? 1 : 2);
+  const int mask = 127 >> level, shift = 9 + level, rowShift = 6 - level;  // (64 bytes a row, 32, 16)
+  const uint8_t *texels = M::LACE + (level == 0 ? 0 : (level == 1 ? 128 * 64 : 128 * 64 + 64 * 32));
   // The weave shows as a grain of the density: 0..3 of 32
   const uint8_t *bayer = &BAYER[(a.screenY & 3) * 4];
   const uint8_t grain[4] = {(uint8_t)(bayer[a.screenX & 3] >> 2), (uint8_t)(bayer[(a.screenX + 1) & 3] >> 2),
@@ -439,9 +528,10 @@ void laceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   Row16 row(a);
   int32_t s = a.u, t = a.v, light = a.r;
   for (int i = 0; i < a.n; i++) {
-    const uint32_t thread = texels[(((t >> shiftT) & mask) << 7) | ((s >> shiftS) & mask)] >> 12;  // 0..15
+    const int x = (s >> shift) & mask;
+    const uint32_t thread = texels[(((t >> shift) & mask) << rowShift) | (x >> 1)] >> ((x & 1) << 2) & 15;
     // (230 texels of cloth are once through the table)
-    const uint32_t pleat = u.pleats[(((s >> 8) * 285) >> 16) & 255];
+    const uint32_t pleat = u.pleats[(((s >> 1) * 285) >> 16) & 255];
     const uint32_t alpha = ((thread * (pleat >> 8) * 30) >> 12) + grain[i & 3];  // 0..31 of 32
     const uint32_t cloth = u.laceColors[((pleat & 255) * (uint32_t)(light >> 16)) >> 11];
     uint32_t d = row.get(i);
@@ -498,25 +588,25 @@ void PlantByTheWindow::start(int width, int height, int take) {
     const float phase = (float)i * (2 * PI / 256);
     const float slope = std::cos(phase) + 0.9f * std::cos(2 * phase + 1.3f) + 0.9f * std::cos(3 * phase + 0.4f);
     const float onEdge = slope * slope * (1.0f / 4.0f);
-    const float dense = 0.40f + 0.60f * onEdge / (0.45f + onEdge);
+    const float dense = 0.56f + 0.44f * onEdge / (0.45f + onEdge);
     const float lit = 0.74f + 0.26f * std::max(-1.0f, std::min(1.0f, slope * 0.6f));
     u.pleats[i] = (uint16_t)((int)(255.0f * dense) << 8 | (int)(255.0f * lit));
   }
-  // The cloth: from a blue gray in the pleats to white
+  // The cloth: from a pale blue gray in the pleats to white
   for (int i = 0; i < 32; i++) {
-    const uint32_t c = toRgb565(136 + i * 119 / 31, 148 + i * 107 / 31, 180 + i * 75 / 31, 0, 0);
+    const uint32_t c = toRgb565(176 + i * 79 / 31, 184 + i * 71 / 31, 206 + i * 49 / 31, 0, 0);
     u.laceColors[i] = (c | c << 16) & 0x07e0f81f;
   }
 
   // Shaders and materials
   const g3::Material &garden = *M::node_Garden.mesh->primitives[0].material;
-  const g3::Material &lace = *M::node_CurtainNear.mesh->primitives[0].material;
   u.clay = M::node_Pot.mesh->primitives[0].material->texture;
   gardenShader_ = {nullptr, gardenSpan, &u_, 0};
   sillShader_ = {nullptr, sillSpan, &u_, g3::ShaderFlags::UV};
   clayShader_ = {clayVertex, claySpan, &u_, 0};
   leafShader_ = {leafVertex, nullptr, &u_, 0};
-  laceShader_ = {laceVertex, laceSpan, &u_, 0};
+  laceShader_ = {laceVertex, laceSpan, &u_, g3::ShaderFlags::UV};
+  dropShader_ = {dropVertex, dropSpan, &u_, g3::ShaderFlags::UV};
   tintShader_ = {tintVertex, nullptr, &u_, 0};
   glintShader_ = {glintVertex, nullptr, &u_, 0};
   const g3::colorf white = {1, 1, 1, 1};
@@ -526,10 +616,17 @@ void PlantByTheWindow::start(int width, int height, int take) {
   sillMat_ = {white, white, nullptr, BlendMode::NONE, 0, 0, 0, 0, &sillShader_};
   clayMat_ = {white, white, nullptr, BlendMode::NONE, 0, 0, 0, 0, &clayShader_};
   leafMat_ = {white, white, nullptr, BlendMode::NONE, 0, 0, 0, F::DOUBLE_SIDED, &leafShader_};
-  laceMat_ = {white, white, lace.texture, BlendMode::ALPHA, 0, 0, 0, F::TEXTURE | F::DOUBLE_SIDED, &laceShader_};
+  laceMat_ = {white, white, nullptr, BlendMode::ALPHA, 0, 0, 0, F::DOUBLE_SIDED, &laceShader_};
   spotMat_ = {white, white, nullptr, BlendMode::ADD, 0, 0, 0, F::DOUBLE_SIDED, &tintShader_};
   glintMat_ = {white, white, nullptr, BlendMode::ADD, 0, 0, 0, F::DOUBLE_SIDED, &glintShader_};
-  dropMat_ = {{0.60f, 0.66f, 0.62f, 1.0f}, white, nullptr, BlendMode::ADD, 0, 0, 0, 0, nullptr};
+  dropMat_ = {white, white, nullptr, BlendMode::ALPHA, 0, 0, 0, F::DOUBLE_SIDED, &dropShader_};
+  // The midribs (lines, unlit): paler than the leaf in the same light
+  for (int i = 0; i < MIDRIB_SHADES; i++) {
+    const uint32_t c = mixRgb(u.leafRamp[std::min(63, i * 63 / (MIDRIB_SHADES - 1) + 8)], rgb(226, 238, 168), 0.35f);
+    const g3::colorf rib = {(float)(c >> 16) * (1.0f / 255), (float)(c >> 8 & 255) * (1.0f / 255),
+                            (float)(c & 255) * (1.0f / 255), 1};
+    midribMats_[i] = {rib, rib, nullptr, BlendMode::NONE, 0, 0, 0, 0, nullptr};
+  }
   dustMat_ = {{1.0f, 0.96f, 0.84f, 1.0f}, white, nullptr, BlendMode::ADD, 0, 0, 0, F::VERTEX_COLOR, nullptr};
   dustBuffer_ = {DUST_COUNT, dust_};
 }
@@ -551,86 +648,108 @@ void PlantByTheWindow::putGarden(g3::Graphics3D &r) {
 void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
   Uniforms &u = u_;
   const float t = u.time;
+  const mat4f potAt = mat4f::translation(POT_X, 0, POT_Z);
   r.pushState();
-  r.translate(POT_X, 0, POT_Z);
+  r.transform(potAt);
   put(r, M::node_Pot, clayMat_);
   r.putNode(M::node_Soil);
-
   // (the stems and stalks are lit the standard way)
   r.putNode(M::node_Trunk);
+  r.popState();
 
   u.blobCount = 0;
-  int leafNumber = 0;
+  glintCount_ = 0;
   for (int i = 0; i < UMBRELLA_COUNT; i++) {
     const Umbrella &d = UMBRELLAS[i];
-    // The stalk gives way to the breeze, which comes in through the window
+    // The breeze reaches the plant a little after the curtains, each stalk at
+    // its own time and with eddies of its own. It pushes the stalk into the
+    // room by the square of its speed; the stalk swings slowly about where it
+    // is pushed to, more the stronger it is pushed.
+    const float wind = 0.8f * breeze(t - 0.35f - 0.07f * (float)i, 1) + 0.2f * breeze(t, 40 + (uint32_t)i);
+    const float push = wind * wind;
+    const float swing = wave(t * 1.05f + (float)i * 1.7f), swing2 = wave(t * 0.68f + (float)i * 2.9f + 1.0f);
+    const float give = 0.02f + 0.20f * push;
     const float cy = std::cos(d.yaw), sy = std::sin(d.yaw), cr = std::cos(d.rise), sr = std::sin(d.rise);
-    const float w1 = wave(t * 2.1f + i * 1.7f), w2 = wave(t * 1.35f + i * 2.9f + 1.0f);
-    const float give = 0.025f + 0.11f * u.gust;
-    const vec3f dir = unit(vec3f{cy * cr + give * (0.25f + 0.5f * w2), sr, sy * cr + give * (0.8f + 0.5f * w1)});
+    const vec3f dir = unit(vec3f{cy * cr + give * (0.30f + 0.25f * swing2), sr, sy * cr + give * (0.95f + 0.30f * swing)});
     const vec3f tip = d.base + dir * d.length;
     r.pushState();
-    r.transform(standingOn(d.base, dir));
+    r.transform(potAt * standingOn(d.base, dir));
     r.scale(STALK_RADIUS, d.length, STALK_RADIUS);
     r.putNode(M::node_Petiole);
     r.popState();
 
     // The leaflets stand around the stalk's end like the ribs of an umbrella
-    // that leans the way the stalk points
+    // that leans the way the stalk points. Their matrices are made here, so
+    // that the glints can be put where their drops are, in a later layer.
     const vec3f axis = unit(vec3f{dir.x * 0.55f, 1.0f, dir.z * 0.55f});
-    r.pushState();
-    r.transform(standingOn(tip, axis));
-    for (int j = 0; j < d.leaflets; j++, leafNumber++) {
+    const mat4f umbrella = potAt * standingOn(tip, axis);
+    for (int j = 0; j < d.leaflets; j++) {
       const uint32_t h = g2::hash32((uint32_t)(i * 16 + j + 1));
       const float around = ((float)j + 0.35f * (float)(h & 255) * (1.0f / 255)) * (2 * PI / (float)d.leaflets) + (float)i;
-      const float flutter = give * (0.7f + 0.5f * w2) * wave(t * 3.3f + (float)(h >> 8 & 63));
+      // Each flutters in the breeze, in its own time
+      const float flutter = (0.01f + 0.08f * push) * wave(t * 5.0f + (float)(h >> 8 & 63)) +
+                            0.03f * push * wave(t * 21.0f + (float)(h >> 14 & 63));
       const float droop = d.droop + 0.20f * ((float)(h >> 16 & 255) * (1.0f / 255) - 0.5f) + flutter;
       const float size = d.leafLength * (0.86f + 0.24f * (float)(h >> 24) * (1.0f / 255));
+      const mat4f leaf = umbrella * mat4f::rotation(around, {0, 1, 0}) * mat4f::rotation(droop, {1, 0, 0}) *
+                         mat4f::translation(0, 0, 0.010f) * mat4f::scaling(size, size, size);
       r.pushState();
-      r.rotate(around, 0, 1, 0);
-      r.rotate(droop, 1, 0, 0);
-      r.translate(0, 0, 0.010f);
-      r.scale(size, size, size);
+      r.transform(leaf);
       u.leafTone = d.tone + 0.06f * ((float)(h >> 4 & 15) * (1.0f / 15) - 0.5f);
       put(r, M::node_Leaflet, leafMat_);
 
-      // Drops of water on it, and the glints of the sun in them: each has a
-      // direction of its own that the light comes back in, so they light up
-      // one after another as the leaves and the camera move
+      // The midrib, in the light of the leaf's middle
+      const vec3f middle = leaf.transformPoint({0, leafletY(0.5f), 0.5f});
+      const vec3f normal = unit(leaf.transformDir({0, 1, 0}));
+      const vec3f toEye = unit(eye_ - middle);
+      const LeafLight light = leafLight(normal, toEye, -SUNLIGHT, {0, 0, -1});
+      const int shade = (int)(clamp01(light.tone + u.leafTone) * (float)(MIDRIB_SHADES - 1) + 0.5f);
+      r.setDepthBias(-0.001f);
+      const g3::Primitive midrib = {g3::PrimitiveType::LINES, 0, 6, &MIDRIB_BUFFER, MIDRIB_INDICES, &midribMats_[shade]};
+      r.putPrimitive(midrib);
+
+      // Drops of water on it, and the glints of the sun in some of them: each
+      // has a direction of its own that the light comes back in, so they light
+      // up one after another as the leaves and the camera move
       const int set = (int)(h >> 12) & 7;
-      if (DROP_COUNTS[set] > 0) {
-        r.setDepthBias(-0.002f);
-        const g3::Primitive drops = {g3::PrimitiveType::POINTS, 0, DROP_COUNTS[set], &DROP_BUFFER, DROP_SETS[set],
-                                     &dropMat_};
-        r.putPrimitive(drops);
-        for (int k = 0; k < DROP_COUNTS[set]; k++) {
-          const uint32_t g = g2::hash32(h + (uint32_t)k * 977u);
-          const vec3f towards = {(float)(g & 255) * (1.0f / 128) - 1.0f, (float)(g >> 8 & 255) * (1.0f / 128) - 1.0f,
-                                 (float)(g >> 16 & 255) * (1.0f / 128) - 1.0f};
-          const float s = wave((float)(g >> 24) + t * (0.7f + 0.6f * (float)(g & 15) * (1.0f / 15)) +
-                               dot(towards, eye_) * 22.0f + flutter * 30.0f);
-          if (s < 0.80f) continue;
-          const float k1 = (s - 0.80f) * (1.0f / 0.20f), bright = k1 * k1;
-          const vec3f &at = DROPS[DROP_SETS[set][k]].position;
-          r.pushState();
-          r.translate(at.x, at.y, at.z);
-          u.glint = 0.007f + 0.021f * bright;
-          u.tint = vec3f{1.0f, 0.98f, 0.90f} * (0.35f + 0.65f * bright);
-          put(r, M::node_Star, glintMat_);
-          r.popState();
-        }
-        r.setDepthBias(0);
+      for (int k = 0; k < DROP_COUNTS[set]; k++) {
+        const int place = DROP_SETS[set][k];
+        const g3::Primitive drop = {g3::PrimitiveType::TRIANGLES, 0, 6, &DROP_BUFFER, DROP_INDICES[place], &dropMat_};
+        r.putPrimitive(drop);
+        const uint32_t g = g2::hash32(h + (uint32_t)k * 977u);
+        if ((int)(g >> 28) % 5 >= GLINTING_IN_5 || glintCount_ >= GLINT_MAX || dot(normal, toEye) <= 0) continue;
+        const vec3f towards = {(float)(g & 255) * (1.0f / 128) - 1.0f, (float)(g >> 8 & 255) * (1.0f / 128) - 1.0f,
+                               (float)(g >> 16 & 255) * (1.0f / 128) - 1.0f};
+        const float s = wave((float)(g >> 24) + t * (0.7f + 0.6f * (float)(g & 15) * (1.0f / 15)) +
+                             dot(towards, eye_) * 22.0f + flutter * 30.0f);
+        if (s < 0.80f) continue;
+        const float k1 = (s - 0.80f) * (1.0f / 0.20f);
+        const DropPlace &at = DROP_PLACES[place];
+        glints_[glintCount_++] = {leaf.transformPoint({at.x, leafletY(at.z) + 0.012f, at.z}), k1 * k1};
       }
+      r.setDepthBias(0);
       r.popState();
     }
-    r.popState();
 
     // Where the umbrella shades the sill
     Blob &b = u.blobs[u.blobCount++];
     const float radius = d.leafLength * 0.92f;
     b = {POT_X + tip.x + tip.y * SHADOW_X, POT_Z + tip.z + tip.y * SHADOW_Z, 1.0f / (radius * radius)};
   }
-  r.popState();
+}
+
+// The glints of the drops: added on top of everything (they need no depth:
+// what adds up is the same in any order)
+void PlantByTheWindow::putGlints(g3::Graphics3D &r) {
+  for (int i = 0; i < glintCount_; i++) {
+    const Glint &g = glints_[i];
+    r.pushState();
+    r.translate(g.at.x, g.at.y, g.at.z);
+    u_.glint = 0.007f + 0.021f * g.bright;
+    u_.tint = vec3f{1.0f, 0.98f, 0.90f} * (0.18f + 0.32f * g.bright);
+    put(r, M::node_Star, glintMat_);
+    r.popState();
+  }
 }
 
 // Dust in the sunlight: points that drift and turn in and out of the light
@@ -658,7 +777,7 @@ void PlantByTheWindow::build(g3::Graphics3D &r, float t) {
   Uniforms &u = u_;
   u.time = t;
   // The breeze comes in gusts
-  u.gust = clamp01(0.40f + 0.36f * wave(t * 0.43f + 0.6f) + 0.24f * wave(t * 0.97f + 2.2f));
+  u.gust = breeze(t, 1);
 
   // The camera
   const Take &take = TAKES[((take_ % TAKE_COUNT) + TAKE_COUNT) % TAKE_COUNT];
@@ -696,12 +815,14 @@ void PlantByTheWindow::build(g3::Graphics3D &r, float t) {
   r.disableParallelLight();
   r.disableEnvironmentLight();
 
-  // The curtains hang before all of it, the farther half first
+  // The curtains hang before all of it, the farther half first, and the
+  // glints are over everything
   r.beginLayer(g3::LayerFlags::NO_DEPTH);
   const bool fromRight = eye_.x > POT_X;
   put(r, fromRight ? M::node_CurtainFar : M::node_CurtainNear, laceMat_);
   put(r, fromRight ? M::node_CurtainNear : M::node_CurtainFar, laceMat_);
   putDust(r);
+  putGlints(r);
   r.endScene();
 }
 

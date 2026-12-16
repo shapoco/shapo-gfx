@@ -55,8 +55,8 @@ picture would be large for is painted by span shaders instead.
 
 An umbrella plant in a terracotta pot on the sill of a white wooden window, between
 lace curtains that a breeze moves, the garden beyond out of focus, drops of water
-glittering on the leaves; the camera pans slowly (three takes). About 520 triangles,
-95 KB of constant data (64 KB of it the lace) and 50 KB of the arena.
+glittering on the leaves; the camera pans slowly (three takes). About 580 triangles
+and lines, 41 KB of constant data (11 KB of it the lace) and 56 KB of the arena.
 
 - Garden: a 64 x 32 texture on three large quads, enlarged by a span shader that
   blends the texels every 8 pixels and dithers; spots of light out of focus are
@@ -72,15 +72,25 @@ glittering on the leaves; the camera pans slowly (three takes). About 520 triang
 - Leaves: lit from both sides by a vertex shader alone (the sun on the lit side, the
   light that comes through on the other, a ramp of greens, a gloss for the sun's and
   the sky's image), one strip of four triangles per leaflet, drawn by the standard
-  spans: there are many and they are small. The stalks sway with the gusts.
-- Drops and glints: points on the leaflets, and additive four-pointed stars that
-  face the viewer (`VertexOut::viewOffset`) and light up by a direction of their own
-  per drop as the leaves and the camera move.
+  spans: there are many and they are small. The midrib is a line per leaflet (three
+  segments, unlit), in one of 16 materials chosen by the light the scene computes for
+  the leaflet's middle. The breeze is 1/f noise (five octaves of value noise of equal
+  amplitude, periods of 16 s to 1 s); it reaches each stalk at its own time and pushes
+  it by the square of its speed, and the stalks swing and the leaflets flutter more the
+  stronger they are pushed.
+- Drops: a quad per drop on the leaflet (`ShaderFlags::UV`), which a span shader makes
+  a small lens: a dark edge, the leaf lighter inside, light gathered on the side away
+  from the sun and the sun's image on the side towards it (where, the vertex shader
+  sends in the color). Two in five drops glint now and then: additive four-pointed
+  stars that face the viewer (`VertexOut::viewOffset`), put in the last layer above
+  everything (the scene makes the leaflets' matrices itself to know where).
 - Lace: two sheets of 3 x 4 quads that a vertex shader blows into the room, in a layer
   without depth after everything else. The span shader blends white over what is
-  behind by the alpha of a 128 x 128 ARGB4444 picture of the lace times a table of the
+  behind by the density of a 128 x 128 picture of the lace times a table of the
   pleats, and reads the picture from a copy of 64 or 32 texels where the cloth is
-  far away (the three are one 128 x 256 texture).
+  far away. The picture is no texture but an array of 4 bits a texel that the shader
+  reads by the coordinates of an untextured material (`ShaderFlags::UV`): 11 KB for
+  the three, where an ARGB4444 texture took 64 KB, and on the CYD a fifth less time.
 - Wall and frame are the model's own materials (wallpaper texture, vertex colors);
   dust in the sunlight is additive points.
 
@@ -381,7 +391,7 @@ code of the renderer and of the scenes runs from IRAM
 (`example/cyd/components/demo3d/linker.lf.in`, about 46 KB of the IRAM that is
 otherwise unused): from flash it shared the 32 KB cache with the textures, and a
 frame took half as long again (13 to 18 fps; the scene's build 24 ms instead of 10).
-Measured on 2026-12-16: 19 to 24 fps by the take, 177 KB of the heap left.
+Measured on 2026-12-16: 19 to 23 fps by the take, 176 KB of the heap left.
 
 ### `example/cyd/shader3d/`
 
@@ -460,8 +470,8 @@ the frame rate; demo3d renders with two render contexts (one per core), the core
 taking 4 rows of a strip of 40 at a time, and keeps in RAM both the code of the
 renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
 (`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
-cache for every pixel, the lace texture alone took a quarter of the frame), 32 to 35
-fps on 2026-12-16; demorig draws from the atlas
+cache for every pixel, the lace, then a texture, took a quarter of the frame), 31 to
+33 fps on 2026-12-16; demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

@@ -28,6 +28,16 @@ const Letters LETTERS[] = {
 };
 constexpr int MARGIN = 5;
 
+// The width of a line of text in a font, by the glyphs' advances
+int advanceOf(const g2::GFXfont &f, const char *text) {
+  int w = 0;
+  for (; *text; text++) {
+    const unsigned c = (unsigned char)*text;
+    if (c >= f.first && c <= f.last) w += f.glyph[c - f.first].xAdvance;
+  }
+  return w;
+}
+
 }  // namespace
 
 bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int renderContexts) {
@@ -39,10 +49,15 @@ bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int rende
   cfg.spanCapacity = 112;
   g3d_.init(cfg);
   if (!g3d_.isInitialized()) return false;
+  // The size closest to a tenth of the height, of those with which the frame
+  // rate and the status fit side by side (the widest they get)
   int best = 1 << 30;
   for (const Letters &l : LETTERS) {
+    const int wide = MARGIN * 3 + advanceOf(*l.rate, "000.0 fps") +
+                     std::max(advanceOf(*l.status, "arena 000.0 / 000.0 KB"),
+                              advanceOf(*l.status, "0000 triangles, 000 spans"));
     for (int k = 1; k <= 8; k++) {
-      const int off = std::abs(l.capHeight * k * 10 - height);
+      const int off = std::abs(l.capHeight * k * 10 - height) + (wide * k > width ? 1 << 20 : 0);
       if (off < best) best = off, rateFont_ = l.rate, statusFont_ = l.status, scale_ = k;
     }
   }

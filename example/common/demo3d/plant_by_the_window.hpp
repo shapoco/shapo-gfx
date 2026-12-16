@@ -15,12 +15,15 @@
 //            by formula from the place on the sill
 //   pot      the clay's texture by coordinates sent as colors, which makes
 //            its triangles no larger than plain shaded ones
-//   lace     the density of the cloth: its pattern from a texture (the
-//            smaller of three sizes the farther it hangs), its pleats from a
-//            table
+//   drops    a lens: a dark edge, the leaf lighter inside, the sun's image
+//   lace     the density of the cloth: its pattern from an array of 4 bits
+//            a texel (the smaller of three sizes the farther it hangs), its
+//            pleats from a table
 //
 // Vertex shaders move the curtains and light the pot and the leaves (green
-// from a ramp by the light of both sides of a leaf, and a gloss).
+// from a ramp by the light of both sides of a leaf, and a gloss). The midribs
+// are lines, the glints of the drops stars over everything; the breeze is
+// 1/f noise.
 
 #include "scene.hpp"
 
@@ -28,7 +31,7 @@ namespace demo3d {
 
 class PlantByTheWindow : public Scene {
  public:
-  static constexpr int UMBRELLA_MAX = 8, DUST_COUNT = 24;
+  static constexpr int UMBRELLA_MAX = 8, DUST_COUNT = 24, GLINT_MAX = 12, MIDRIB_SHADES = 16;
 
   // Where a group of leaves shades the sill: 1 - d^2 * invR2, squared
   struct Blob {
@@ -64,14 +67,25 @@ class PlantByTheWindow : public Scene {
   void putGarden(g3::Graphics3D &r);
   void putPlant(g3::Graphics3D &r);
   void putDust(g3::Graphics3D &r);
+  void putGlints(g3::Graphics3D &r);
+
+  // A glint to be put: where (world space), and how bright, 0..1
+  struct Glint {
+    vec3f at;
+    float bright;
+  };
 
   int width_ = 0, height_ = 0, take_ = 0;
   vec3f eye_ = {};
   Uniforms u_;
   g3::Shader gardenShader_ = {}, sillShader_ = {}, clayShader_ = {}, leafShader_ = {}, laceShader_ = {};
+  g3::Shader dropShader_ = {};
   g3::Shader tintShader_ = {}, glintShader_ = {};
   g3::Material gardenMat_ = {}, sillMat_ = {}, clayMat_ = {}, leafMat_ = {}, laceMat_ = {};
   g3::Material spotMat_ = {}, glintMat_ = {}, dropMat_ = {}, dustMat_ = {};
+  g3::Material midribMats_[MIDRIB_SHADES] = {};
+  Glint glints_[GLINT_MAX] = {};
+  int glintCount_ = 0;
   g3::Vertex dust_[DUST_COUNT] = {};
   g3::VertexBuffer dustBuffer_ = {};
 };
