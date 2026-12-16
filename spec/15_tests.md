@@ -193,6 +193,9 @@ The test includes the internal header for the helpers.
 - Watertight shared edges (no background pixel inside the silhouette of a subdivided
   plane or an icosphere) and exact coverage of a triangle with a vertex far beyond the
   guard band (float build).
+- Vertex colors that stay within the vertex values: a fan fading to black at its
+  rim, and a triangle whose reference pixel lies 7680 pixels beside the screen, whose
+  colors on the screen must match the exact interpolation within a step of RGB565.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
 

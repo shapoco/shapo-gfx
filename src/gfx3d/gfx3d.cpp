@@ -1773,15 +1773,27 @@ static inline uint32_t attrMask(bool depth, bool smooth, bool textured) {
 }
 
 // Colors of a smooth primitive in the record format (see PartSmooth); false
-// when a gradient does not fit
-static inline bool packSmooth(const PlaneSet &ps, PartSmooth &out) {
+// when a value or a gradient does not fit. `anchor`: the offset of a column
+// on the screen from the reference column (see storePrimitive()). The 8.8
+// gradients are rounded, by up to 1/512 a pixel, and the reference pixel of
+// a primitive that reaches far beyond the screen may lie thousands of pixels
+// away from it (a wall beside the camera), so the start value is chosen to
+// make the plane exact at the anchor rather than at the reference pixel: the
+// rounding then adds up over the screen's width at most.
+static inline bool packSmooth(const PlaneSet &ps, int anchor, PartSmooth &out) {
   auto fits = [](int32_t v) { return v >= INT16_MIN && v <= INT16_MAX; };
   for (int k = 0; k < 3; k++) {
     const Plane &p = ps.p[A_R + k];
-    const int32_t c0 = (p.a0 + (1 << 9)) >> 10;  // 8.16 -> 10.6
-    const int32_t dx = (p.dx + (1 << 7)) >> 8;   // 8.16 -> 8.8
+    const int32_t dx = (p.dx + (1 << 7)) >> 8;  // 8.16 -> 8.8
     const int32_t dy = (p.dy + (1 << 7)) >> 8;
-    if (!fits(c0) || !fits(dx) || !fits(dy)) return false;
+    // 8.16 at the anchor, back to the reference pixel by the rounded
+    // gradient, then 10.6 (the same as before for an anchor of 0). The
+    // rounding error of the gradient (+-128) times the anchor (+-32767)
+    // fits in 32 bits.
+    const int32_t drift = (p.dx - dx * 256) * anchor;
+    const int64_t c0 = ((int64_t)p.a0 + drift + (1 << 9)) >> 10;
+    if (c0 < INT16_MIN || c0 > INT16_MAX || !fits(dx) || !fits(dy))
+      return false;
     out.c0[k] = (int16_t)c0;
     out.dx[k] = (int16_t)dx;
     out.dy[k] = (int16_t)dy;
@@ -1827,7 +1839,11 @@ static inline void packDepth(const Plane &p, PartZ &out) {
 void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
                                 bool smooth, bool textured) {
   PartSmooth sm = {};
-  const bool flattened = smooth && !packSmooth(ps, sm);
+  // The anchor of the colors: the reference column, or the nearest column
+  // of the screen when it lies beyond (yMin is a row of the screen already)
+  const int anchor =
+      std::max(0, std::min((int)screenW_ - 1, (int)h.xa)) - h.xa;
+  const bool flattened = smooth && !packSmooth(ps, anchor, sm);
   if (flattened) smooth = false;
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
   uint8_t *rec = allocRecord(TRI_REC_SIZE[recIndex(depth, smooth, textured)]);

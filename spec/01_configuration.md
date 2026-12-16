@@ -130,8 +130,9 @@ value to 2^-14 NDC: surfaces that cross far from the camera may swap slightly
 earlier or later where they meet). Interpolated colors are 10.6 values and 8.8
 gradients (18 bytes, 20 with alignment); gradients beyond 127 levels per pixel (a sliver seen edge on)
 do not fit, and such a primitive is stored flat in the color of its first vertex.
-Over a span of 2000 pixels the 8.8 gradient drifts by at most 4 of 255 levels, less
-than a step of RGB565.
+The 8.8 gradients drift by at most 1 of 255 levels in 512 pixels; the start value is
+made exact on the screen (see [Rendering pipeline](12_rendering_pipeline.md)), so a
+primitive that reaches far beyond it drifts no more than one inside it.
 
 Turning a feature off removes the corresponding layouts and their code. A span
 is 16 bytes in every configuration -- its pixel range, its layer and pointers to

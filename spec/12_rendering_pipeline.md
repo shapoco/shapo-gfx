@@ -77,7 +77,10 @@ evaluated at a pixel as `a0 + dx * (x - xa) + dy * (y - yMin)` in wrapping
 32-bit arithmetic: at any pixel the primitive covers, the true value lies
 within the range of its vertex values, so the sum is right even where a
 product wraps. A plane whose gradients would exceed 2^30 in its format (a
-sliver seen edge on) is stored constant instead. The setup computes the records
+sliver seen edge on) is stored constant instead. The color value is chosen so that
+the plane with its rounded gradients is exact at the screen column nearest to `xa`
+rather than at `xa` itself, which may lie thousands of pixels off the screen (a wall
+beside the camera): the rounding then adds up over no more than the screen. The setup computes the records
 in float (or in fixed point, see "Fixed-point vertex stage" below) once per primitive; the float build
 first clips a triangle or a line that reaches beyond the guard band of the
 16.16 coordinates (+-8191 px, +-32767 px from 13 coordinate bits on) in screen

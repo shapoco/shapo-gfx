@@ -994,6 +994,98 @@ static void testSmoothFanRim() {
 }
 #endif
 
+#if SHAPOGFX3D_GOURAUD
+// A vertex-colored triangle that reaches thousands of pixels beyond the
+// screen (a wall beside the camera): the colors of a record are a plane with
+// rounded gradients, which must not drift over the distance from where the
+// plane is anchored to the pixels on the screen. The colors differ little
+// across the triangle, so a gradient rounded to 0 shifts them by up to the
+// whole difference (and differently in each channel: a tint).
+static void testSmoothFarReference() {
+  static const g3::Material M_V = {
+      {1, 1, 1, 1},
+      {1, 1, 1, 1},
+      nullptr,
+      g3::BlendMode::NONE,
+      0,
+      0,
+      0,
+      g3::MaterialFlags::VERTEX_COLOR | g3::MaterialFlags::DOUBLE_SIDED};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  r.setClearColor({0, 0, 0, 1});
+  const float ay = (float)H / W;
+  int worst = 0, tested = 0;
+  for (int side = 0; side < 2; side++) {
+    // Orthographic: x in [-1, 1] spans the width (48 pixels a unit). The
+    // long edge stands 160 units (7680 pixels) to one side.
+    const float far = side ? 160.0f : -160.0f;
+    const float px[3] = {far, side ? -0.9f : 0.9f, far}, py[3] = {100, 0, -100};
+    const int col[3][3] = {{100, 120, 100}, {116, 104, 116}, {100, 120, 100}};
+    r.setOrthographicProjection(-1, 1, -ay, ay, 0.1f, 10);
+    r.beginScene();
+    r.translate(0, 0, -2);
+    g3::Vertex v[3];
+    for (int i = 0; i < 3; i++) {
+      v[i] = {{px[i], py[i], 0},
+              {0, 0, 1},
+              {0, 0},
+              g2::makeColor(col[i][0], col[i][1], col[i][2])};
+    }
+    const g3::VertexBuffer vb = {3, v};
+    static const uint16_t idx[3] = {0, 1, 2};
+    r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &M_V});
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    // The exact colors, by barycentric weights in screen space
+    double sx[3], sy[3];
+    for (int i = 0; i < 3; i++) {
+      sx[i] = (px[i] * 0.5 + 0.5) * W;
+      sy[i] = (0.5 - py[i] / ay * 0.5) * H;
+    }
+    const double det =
+        (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+    const uint16_t *pix = (const uint16_t *)s.pixels();
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        const double cx = x + 0.5, cy = y + 0.5;
+        const double w1 =
+            ((cx - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (cy - sy[0])) /
+            det;
+        const double w2 =
+            ((sx[1] - sx[0]) * (cy - sy[0]) - (cx - sx[0]) * (sy[1] - sy[0])) /
+            det;
+        // Inside, a pixel or more from every edge
+        bool in = true;
+        for (int k = 0; k < 3; k++) {
+          const int j = (k + 1) % 3;
+          const double ex = sx[j] - sx[k], ey = sy[j] - sy[k];
+          const double e = ((cx - sx[k]) * ey - (cy - sy[k]) * ex) /
+                           std::sqrt(ex * ex + ey * ey);
+          in &= (det < 0 ? e : -e) > 1.0;
+        }
+        if (!in) continue;
+        tested++;
+        const uint16_t p = g2::bswap16(pix[y * W + x]);
+        const int got[3] = {(p >> 11) * 255 / 31, ((p >> 5) & 63) * 255 / 63,
+                            (p & 31) * 255 / 31};
+        for (int k = 0; k < 3; k++) {
+          const double want = col[0][k] + (col[1][k] - col[0][k]) * w1 +
+                              (col[2][k] - col[0][k]) * w2;
+          worst = std::max(worst, (int)std::fabs(got[k] - want));
+        }
+      }
+    }
+  }
+  // A 565 step is 8 levels of red and blue (it was 15 off before the fix)
+  CHECK(tested > W * H / 2);
+  CHECK(worst <= 6);
+}
+#endif
+
 // A triangle buffer beyond 256 KB: the record offsets switch to a wider unit,
 // so a scene whose records fill more than 256 KB is stored (no drops) and the
 // primitive stored last, at the lowest address, still draws where it should.
@@ -1193,6 +1285,7 @@ void testGfx3D() {
   testRenderContexts();
 #if SHAPOGFX3D_GOURAUD
   testSmoothFanRim();
+  testSmoothFarReference();
 #endif
 #if SHAPOGFX3D_TEXTURE && SHAPOGFX3D_BLEND
   testTextureAlpha();
