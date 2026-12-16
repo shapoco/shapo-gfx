@@ -15,7 +15,8 @@
 //            by formula from the place on the sill
 //   pot      the clay's texture by coordinates sent as colors, which makes
 //            its triangles no larger than plain shaded ones
-//   drops    a lens: a dark edge, the leaf lighter inside, the sun's image
+//   drops    added over the leaf on billboards: a glass ball, its ring, the
+//            sun's image and the light gathered opposite
 //   lace     the density of the cloth: its pattern from an array of 4 bits
 //            a texel (the smaller of three sizes the farther it hangs), its
 //            pleats from a table
@@ -47,6 +48,8 @@ class PlantByTheWindow : public Scene {
     vec3f tint = {};      // the color of the next plain primitive
     float leafTone = 0;   // the next leaflet's own shade, added
     float glint = 0;      // the next glint: its size in the view's units
+    vec3f dropAt = {};    // the next drop billboard: its middle (model space)
+    float dropSize = 0;   // and its radius in the view's units
     float potX = 0, potZ = 0;
     Blob blobs[UMBRELLA_MAX] = {};
     int blobCount = 0;

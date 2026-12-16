@@ -68,27 +68,25 @@ static_assert(UMBRELLA_COUNT <= PlantByTheWindow::UMBRELLA_MAX, "more umbrellas 
 constexpr float STALK_RADIUS = 0.0026f;
 
 // Drops of water on a leaflet, in its own space (the model's make_leaflet()):
-// round patches a little over the surface, which the drop shader paints
+// where they sit and how large they are. Each is a billboard over the leaf.
 struct DropPlace {
   float x, z, radius;
 };
 constexpr DropPlace DROP_PLACES[] = {{0.060f, 0.34f, 0.052f}, {-0.072f, 0.56f, 0.044f}, {0.035f, 0.78f, 0.036f},
                                      {-0.030f, 0.24f, 0.040f}};
 constexpr float leafletY(float z) { return -M::LEAFLET_SAG * z * z; }
-constexpr g3::Vertex dropCorner(const DropPlace &d, float su, float sv) {
-  return {{d.x + su * d.radius, leafletY(d.z) + 0.006f, d.z + sv * d.radius}, {0, 1, 0}, {su, sv}, g3::VERTEX_WHITE};
-}
-#define DEMO3D_DROP(k)                                                                    \
-  dropCorner(DROP_PLACES[k], -1, -1), dropCorner(DROP_PLACES[k], 1, -1), dropCorner(DROP_PLACES[k], 1, 1), \
-      dropCorner(DROP_PLACES[k], -1, 1)
-constexpr g3::Vertex DROPS[] = {DEMO3D_DROP(0), DEMO3D_DROP(1), DEMO3D_DROP(2), DEMO3D_DROP(3)};
-#undef DEMO3D_DROP
-constexpr g3::VertexBuffer DROP_BUFFER = {16, DROPS};
-constexpr uint16_t DROP_INDICES[4][6] = {
-    {0, 1, 2, 0, 2, 3}, {4, 5, 6, 4, 6, 7}, {8, 9, 10, 8, 10, 11}, {12, 13, 14, 12, 14, 15}};
-// Which of them a leaflet has (one in two has none)
-constexpr uint8_t DROP_SETS[][2] = {{0, 0}, {1, 0}, {0, 0}, {3, 0}, {0, 0}, {2, 0}, {1, 2}, {0, 0}};
-constexpr uint8_t DROP_COUNTS[] = {0, 1, 0, 1, 0, 1, 2, 0};
+// Which of them a leaflet has (most have none)
+constexpr uint8_t DROP_SETS[][2] = {{0, 0}, {1, 0}, {0, 0}, {3, 0}, {0, 0}, {0, 0},
+                                    {2, 0}, {0, 0}, {0, 0}, {1, 2}, {0, 0}, {0, 0}};
+constexpr uint8_t DROP_COUNTS[] = {0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0};
+constexpr int DROP_SET_COUNT = sizeof(DROP_COUNTS) / sizeof(DROP_COUNTS[0]);
+// A billboard: a square of radius 1 facing the viewer, uv -1..1
+constexpr g3::Vertex BILLBOARD[] = {{{-1, -1, 0}, {0, 0, 1}, {-1, -1}, g3::VERTEX_WHITE},
+                                    {{1, -1, 0}, {0, 0, 1}, {1, -1}, g3::VERTEX_WHITE},
+                                    {{1, 1, 0}, {0, 0, 1}, {1, 1}, g3::VERTEX_WHITE},
+                                    {{-1, 1, 0}, {0, 0, 1}, {-1, 1}, g3::VERTEX_WHITE}};
+constexpr g3::VertexBuffer BILLBOARD_BUFFER = {4, BILLBOARD};
+constexpr uint16_t BILLBOARD_INDICES[6] = {0, 1, 2, 0, 2, 3};
 // Two in five drops catch the sun now and then
 constexpr int GLINTING_IN_5 = 2;
 
@@ -428,45 +426,61 @@ void leafVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16
 }
 
 // ---------------------------------------------------------------------------
-// Drops of water on the leaves: a patch on the leaf that the span shader makes
-// round. A drop is a small lens: its edge turns the light away and is dark,
-// inside it the leaf shows lighter, most on the side away from the sun where
-// it gathers the light, and on the side towards it is the sun's image. The
-// vertex shader finds where that is (the half vector, in the patch's own
-// coordinates) and sends it in the color.
+// Drops of water on the leaves: billboards, a square that faces the viewer
+// over the drop's middle, brought forward by its radius so that its own leaf
+// does not cut it, added to what is behind (BlendMode::ADD). The span shader
+// paints a small glass ball, coarsely: a light ring around it, the sun's image
+// towards the half vector (in the view's own x and y) with a glow around it,
+// and the light gathered on the opposite side, inside the ring; the rest lets
+// the leaf through. The vertex shader sends where the image is and how much
+// sun the leaf gets in the color.
 
 void dropVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f p = ctx.viewPosition(in.position);
+  out.position = u.dropAt;
+  out.viewOffset = {in.position.x * u.dropSize, in.position.y * u.dropSize, u.dropSize};
+  const vec3f p = ctx.viewPosition(u.dropAt);
   const vec3f h = unit(u.sun + unit(-p));
   const float sun = clamp01(dot(ctx.viewNormal({0, 1, 0}), u.sun) * 1.6f + 0.25f);
-  out.color = {0.5f + 0.35f * dot(h, ctx.viewNormal({1, 0, 0})), 0.5f + 0.35f * dot(h, ctx.viewNormal({0, 0, 1})),
-               sun};
+  out.color = {0.5f + 0.35f * h.x, 0.5f + 0.35f * h.y, sun};
 }
 
 void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   constexpr uint32_t FIELDS = 0x07e0f81f;  // as in laceSpan()
-  // In 1/256 of the radius: the sun's image, and the light gathered opposite
-  const int32_t hx = (a.r >> 16) - 128, hy = (a.g >> 16) - 128;
+  // In 1/256 of the radius: the sun's image, up and to the right of the
+  // middle and moved by the half vector, and the light gathered opposite
+  const int32_t ix = 56 + (((a.r >> 16) - 128) >> 1), iy = 56 + (((a.g >> 16) - 128) >> 1);
+  const int32_t gx = -ix * 3 / 2, gy = -iy * 3 / 2;
   const uint32_t sun = (uint32_t)(a.b >> 16);  // 0..255
-  const uint32_t gather = 4 + (sun * 9 >> 8), image = 8 + (sun * 23 >> 8);  // of 32
+  // Of 32
+  const uint32_t ring = 10 + (sun * 10 >> 8), gather = 3 + (sun * 6 >> 8);
+  const uint32_t image = 14 + (sun * 18 >> 8), glow = 6 + (sun * 10 >> 8);
   Row16 row(a);
   int32_t x = a.u, y = a.v;
   for (int i = 0; i < a.n; i++, x += a.du, y += a.dv) {
     const int32_t px = x >> 8, py = y >> 8;
     const int32_t r2 = px * px + py * py;
     if (r2 >= 65536) continue;
+    const int32_t qx = px - ix, qy = py - iy, q2 = qx * qx + qy * qy;
+    uint32_t k;
+    if (q2 < 2500) {
+      k = image;  // the image itself
+    } else if (q2 < 10000) {
+      k = glow * (uint32_t)(10000 - q2) >> 13;  // fading around it
+    } else if (r2 > 36000) {
+      k = ring * (uint32_t)(r2 - 36000) >> 15;  // the ring, light at the edge
+    } else {
+      const int32_t cx = px - gx, cy = py - gy;
+      if (cx * cx + cy * cy >= 5000) continue;
+      k = gather;
+    }
+    if (k == 0) continue;
     uint32_t d = row.get(i);
     d = (d | d << 16) & FIELDS;
-    if (r2 > 40000) {
-      d = (d * 17 >> 5) & FIELDS;  // the edge
-    } else {
-      const int32_t qx = px - hx, qy = py - hy, cx = px + hx, cy = py + hy;
-      uint32_t k = 5;
-      if (qx * qx + qy * qy < 5000) k = image;
-      else if (cx * cx + cy * cy < 9000) k = gather + 5;
-      d = (d + (((FIELDS - d) * k) >> 5)) & FIELDS;
-    }
+    // Add white times k / 32, each field saturated
+    const uint32_t sum = d + ((FIELDS * k >> 5) & FIELDS);
+    const uint32_t cb = sum & 0x00010020, cg = sum & 0x08000000;
+    d = (sum | (cb - (cb >> 5)) | (cg - (cg >> 6))) & FIELDS;
     row.put(i, (uint16_t)(d | d >> 16));
   }
 }
@@ -619,7 +633,7 @@ void PlantByTheWindow::start(int width, int height, int take) {
   laceMat_ = {white, white, nullptr, BlendMode::ALPHA, 0, 0, 0, F::DOUBLE_SIDED, &laceShader_};
   spotMat_ = {white, white, nullptr, BlendMode::ADD, 0, 0, 0, F::DOUBLE_SIDED, &tintShader_};
   glintMat_ = {white, white, nullptr, BlendMode::ADD, 0, 0, 0, F::DOUBLE_SIDED, &glintShader_};
-  dropMat_ = {white, white, nullptr, BlendMode::ALPHA, 0, 0, 0, F::DOUBLE_SIDED, &dropShader_};
+  dropMat_ = {white, white, nullptr, BlendMode::ADD, 0, 0, 0, F::DOUBLE_SIDED, &dropShader_};
   // The midribs (lines, unlit): paler than the leaf in the same light
   for (int i = 0; i < MIDRIB_SHADES; i++) {
     const uint32_t c = mixRgb(u.leafRamp[std::min(63, i * 63 / (MIDRIB_SHADES - 1) + 8)], rgb(226, 238, 168), 0.35f);
@@ -711,10 +725,13 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
       // Drops of water on it, and the glints of the sun in some of them: each
       // has a direction of its own that the light comes back in, so they light
       // up one after another as the leaves and the camera move
-      const int set = (int)(h >> 12) & 7;
+      const int set = (int)((h >> 12) % DROP_SET_COUNT);
       for (int k = 0; k < DROP_COUNTS[set]; k++) {
         const int place = DROP_SETS[set][k];
-        const g3::Primitive drop = {g3::PrimitiveType::TRIANGLES, 0, 6, &DROP_BUFFER, DROP_INDICES[place], &dropMat_};
+        const DropPlace &at = DROP_PLACES[place];
+        u.dropAt = {at.x, leafletY(at.z) + 0.006f, at.z};
+        u.dropSize = at.radius * size;
+        const g3::Primitive drop = {g3::PrimitiveType::TRIANGLES, 0, 6, &BILLBOARD_BUFFER, BILLBOARD_INDICES, &dropMat_};
         r.putPrimitive(drop);
         const uint32_t g = g2::hash32(h + (uint32_t)k * 977u);
         if ((int)(g >> 28) % 5 >= GLINTING_IN_5 || glintCount_ >= GLINT_MAX || dot(normal, toEye) <= 0) continue;
@@ -724,7 +741,6 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
                              dot(towards, eye_) * 22.0f + flutter * 30.0f);
         if (s < 0.80f) continue;
         const float k1 = (s - 0.80f) * (1.0f / 0.20f);
-        const DropPlace &at = DROP_PLACES[place];
         glints_[glintCount_++] = {leaf.transformPoint({at.x, leafletY(at.z) + 0.012f, at.z}), k1 * k1};
       }
       r.setDepthBias(0);

@@ -79,10 +79,13 @@ and lines, 41 KB of constant data (11 KB of it the lace) and 56 KB of the arena.
   amplitude, periods of 16 s to 1 s); it reaches each stalk at its own time and pushes
   it by the square of its speed, and the stalks swing and the leaflets flutter more the
   stronger they are pushed.
-- Drops: a quad per drop on the leaflet (`ShaderFlags::UV`), which a span shader makes
-  a small lens: a dark edge, the leaf lighter inside, light gathered on the side away
-  from the sun and the sun's image on the side towards it (where, the vertex shader
-  sends in the color). Two in five drops glint now and then: additive four-pointed
+- Drops: one leaflet in three or so has one or two, each a billboard over the leaflet
+  (`VertexOut::viewOffset`, brought forward by its radius so that its own leaflet does not
+  cut it) drawn with `BlendMode::ADD` by a span shader (`ShaderFlags::UV`): a small glass
+  ball, coarsely, with a ring that is lightest at the edge, the sun's image up and to the
+  right with a glow around it, moved by the half vector that the vertex shader sends in
+  the color, and the light gathered opposite; the rest of the square lets the leaf
+  through. Two in five drops glint now and then: additive four-pointed
   stars that face the viewer (`VertexOut::viewOffset`), put in the last layer above
   everything (the scene makes the leaflets' matrices itself to know where).
 - Lace: two sheets of 3 x 4 quads that a vertex shader blows into the room, in a layer
