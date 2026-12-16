@@ -134,3 +134,29 @@ function(rp2common_code_in_ram target)
         pico_set_linker_script(${target} ${DIR}/${NAME})
     endif()
 endfunction()
+
+# The same for the read-only data of some object files:
+# rp2common_rodata_in_ram(<demo> <pattern>...) leaves it out of the flash
+# .rodata rule (default_rodata_excludes.incl), so the catch-all *(.rodata*)
+# of .data takes it. For tables and textures that are read for every pixel:
+# through the 16 KB XIP cache they push each other out. Pico SDK 2.3 or
+# later; with an older one nothing is done.
+function(rp2common_rodata_in_ram target)
+    string(JOIN " " PATTERNS ${ARGN})
+    set(RULE_START "*(EXCLUDE_FILE(*libgcc.a:")
+    set(DIR ${CMAKE_CURRENT_BINARY_DIR}/${target}_rodata_in_ram)
+    set(SRC ${PICO_SDK_PATH}/src/rp2_common/pico_standard_link/script_include/default_rodata_excludes.incl)
+    if(NOT EXISTS ${SRC})
+        message(WARNING "rp2common_rodata_in_ram: needs Pico SDK 2.3 or later; the data stays in flash")
+        return()
+    endif()
+    file(READ ${SRC} TEXT)
+    string(FIND "${TEXT}" "${RULE_START}" FOUND)
+    if(FOUND EQUAL -1)
+        message(FATAL_ERROR "rp2common_rodata_in_ram: ${SRC} has no ${RULE_START} rule")
+    endif()
+    string(REPLACE "${RULE_START}" "*(EXCLUDE_FILE(${PATTERNS} *libgcc.a:" TEXT "${TEXT}")
+    get_filename_component(NAME ${SRC} NAME)
+    file(WRITE ${DIR}/${NAME} "${TEXT}")
+    pico_add_linker_script_override_path(${target} ${DIR} FILES ${NAME})
+endfunction()

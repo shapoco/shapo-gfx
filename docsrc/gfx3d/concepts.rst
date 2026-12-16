@@ -181,8 +181,7 @@ Background
 ================================================================================
 
 Pixels not covered by any span are filled with the color set by ``setClearColor()``.
-Calling ``disableClear()`` leaves the contents of the destination unfilled, so 3D can be overlaid on a background drawn with ``Graphics2D``
-(demo3d draws its background this way).
+Calling ``disableClear()`` leaves the contents of the destination unfilled, so 3D can be overlaid on a background drawn with ``Graphics2D``.
 
 Perspective Correction
 ================================================================================

@@ -1,8 +1,8 @@
 # demo3d on the Waveshare RP2350-Touch-LCD-2 (320x240 landscape, two cores,
 # touch). See example/rp2350-touch-lcd-2/README.md.
 #
-#   ../build.sh            # cmake -B build && cmake --build build
-#   ../flash.sh [build/demo3d.uf2]
+#   ../build.sh demo3d     # cmake -B build && cmake --build build
+#   ../flash.sh demo3d
 
 cmake_minimum_required(VERSION 3.13)
 
@@ -13,38 +13,30 @@ project(demo3d C CXX ASM)
 set(CMAKE_CXX_STANDARD 17)
 pico_sdk_init()
 
-# -DDEMO3D_HOT=OFF leaves the rasterizer in flash (it runs from RAM by
-# default: SHAPOGFX3D_HOT_ATTR, see docsrc/intro/getting_started.rst)
-option(DEMO3D_HOT "Run the span rasterizer of gfx3d from RAM" ON)
-# Measurements on stdio every 2 seconds (main.cpp, "Profile")
-option(DEMO3D_PROFILE "Measure where a frame goes" OFF)
-# All the code of the 3D renderer (src/gfx3d/: gfx3d.cpp, scene.cpp,
-# shapes.cpp, and gfx2d's shapes.cpp, an archive member of the same name)
-# and of the demo's scene in RAM (rp2common_code_in_ram).
-# From flash through the 16 KB XIP cache the scene took 12.3 ms to build
-# instead of 5.4 (31 fps instead of 41, 2026-10-03); this costs about 62 KB
-# of RAM.
-option(DEMO3D_GFX3D_IN_RAM "Run the 3D renderer's code from RAM" ON)
+# The code of the renderer and of the scenes with their shaders in RAM
+# (rp2common_code_in_ram): through the 16 KB XIP cache they would push each
+# other out.
+option(DEMO3D_CODE_IN_RAM "Run the renderer's and the scenes' code from RAM" ON)
+# The scenes' models (meshes and textures, constant data made for flash) in
+# RAM too, about 95 KB: the shaders read the textures for every pixel, and
+# through the XIP cache the lace alone cost a quarter of the frame
+option(DEMO3D_MODELS_IN_RAM "Keep the scenes' meshes and textures in RAM" ON)
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../rp2common rp2common)
-if(DEMO3D_HOT)
-    target_compile_definitions(shapogfx PRIVATE
-        "SHAPOGFX3D_HOT_ATTR=__attribute__((section(\".time_critical.gfx3d\")))"
-        SHAPOGFX3D_HOT_INSTANTIATE=1)
-endif()
+# The custom shaders of gfx3d (off by default)
+target_compile_definitions(shapogfx PUBLIC SHAPOGFX3D_SHADER=1)
 
-# The scene: example/common/demo3d/ (shared with the WASM build)
+# The demo: example/common/demo3d/ (shared with the WASM and CYD builds)
 set(DEMO3D_COMMON ${CMAKE_CURRENT_LIST_DIR}/../../common/demo3d)
-add_executable(demo3d main.cpp ${DEMO3D_COMMON}/scene.cpp
-    ${DEMO3D_COMMON}/demo3d.cpp)
+file(GLOB DEMO3D_SOURCES ${DEMO3D_COMMON}/*.cpp)
+add_executable(demo3d main.cpp ${DEMO3D_SOURCES})
 target_include_directories(demo3d PRIVATE ${DEMO3D_COMMON})
 target_link_libraries(demo3d PRIVATE rp2common)
-if(DEMO3D_PROFILE)
-    target_compile_definitions(demo3d PRIVATE DEMO3D_PROFILE=1)
-endif()
-if(DEMO3D_GFX3D_IN_RAM)
+if(DEMO3D_CODE_IN_RAM)
     rp2common_code_in_ram(demo3d *libshapogfx.a:gfx3d.cpp.o
-        *libshapogfx.a:scene.cpp.o *libshapogfx.a:shapes.cpp.o
-        *common/demo3d/scene.cpp.o)
+        *libshapogfx.a:scene.cpp.o *common/demo3d/plant_by_the_window.cpp.o)
+endif()
+if(DEMO3D_MODELS_IN_RAM)
+    rp2common_rodata_in_ram(demo3d *common/demo3d/plant_by_the_window.cpp.o)
 endif()
 rp2common_setup(demo3d)

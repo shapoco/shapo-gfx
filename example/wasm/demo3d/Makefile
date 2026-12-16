@@ -3,28 +3,26 @@
 
 EMCC ?= emcc
 CXX ?= g++
+PYTHON ?= python3
 
 REPO_ROOT := ../../..
 OUT_DIR := $(REPO_ROOT)/docs/example/demo3d
 OUT := $(OUT_DIR)/demo3d.wasm
 
 COMMON := $(REPO_ROOT)/example/common/demo3d
+ASSETS := $(REPO_ROOT)/assets/3d
 
-SRCS := main.cpp $(COMMON)/scene.cpp $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx2d/font/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx3d/*.cpp)
+SRCS := main.cpp $(wildcard $(COMMON)/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx2d/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx2d/font/*.cpp) $(wildcard $(REPO_ROOT)/src/gfx3d/*.cpp)
 HDRS := $(wildcard $(REPO_ROOT)/include/shapoco/gfx2d/*.hpp) \
         $(wildcard $(REPO_ROOT)/include/shapoco/gfx3d/*.hpp) \
-        $(COMMON)/scene.hpp $(COMMON)/model/windmill.hpp
+        $(wildcard $(COMMON)/*.hpp) $(wildcard $(COMMON)/model/*.hpp)
 
-# Perspective correction level (0 = off, 1 = vertical only, 2 = full).
-# Leave empty to use the library default (1).
-SHAPOGFX3D_CORRECT_PERSPECTIVE ?=
+# SHAPOGFX3D_SHADER: the scenes paint with custom shaders
+CXXFLAGS := -O2 -std=c++17 -Wall -Wextra -DSHAPOGFX3D_SHADER=1 -I $(REPO_ROOT)/include -I $(COMMON)
 
-CXXFLAGS := -O2 -std=c++17 -Wall -Wextra -I $(REPO_ROOT)/include -I $(COMMON) \
-            $(if $(SHAPOGFX3D_CORRECT_PERSPECTIVE),-DSHAPOGFX3D_CORRECT_PERSPECTIVE=$(SHAPOGFX3D_CORRECT_PERSPECTIVE))
+EXPORTS := _demo3d_init,_demo3d_frame,_demo3d_get_fb,_demo3d_get_width,_demo3d_get_height,_demo3d_set_screen,_demo3d_pointer_down,_demo3d_pointer_move,_demo3d_pointer_up
 
-EXPORTS := _demo3d_init,_demo3d_frame,_demo3d_get_fb,_demo3d_get_width,_demo3d_get_height
-
-.PHONY: all clean serve native
+.PHONY: all clean serve native model
 
 all: $(OUT)
 
@@ -33,12 +31,21 @@ $(OUT): $(SRCS) $(HDRS) Makefile
 		-sEXPORTED_FUNCTIONS=$(EXPORTS) \
 		-o $@
 
-# Native build: renders one frame to demo3d.ppm
+# Native build: renders a frame to a PPM file (see main.cpp)
 native: $(SRCS) $(HDRS)
 	$(CXX) $(CXXFLAGS) $(SRCS) -o demo3d
 
+# The scenes' models: generate the glTF files and their textures in assets/3d/
+# (needs numpy, Pillow and pygltflib) and convert them to the headers in
+# example/common/demo3d/model/. Both are kept in the repository; this is for
+# after a change of a generator.
+model:
+	$(PYTHON) $(ASSETS)/plant_by_the_window/make_assets.py $(COMMON)/model/plant_by_the_window_constants.hpp
+	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace plant_by_the_window_model \
+		$(ASSETS)/plant_by_the_window/plant_by_the_window.glb $(COMMON)/model/plant_by_the_window.hpp
+
 clean:
-	rm -f $(OUT) demo3d demo3d.ppm
+	rm -f $(OUT) demo3d demo3d*.ppm
 
 # Serve docs/ over HTTP and open http://localhost:8000/example/demo3d/
 # (or use ./launch_web_server.sh in the repository root)

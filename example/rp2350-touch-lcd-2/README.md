@@ -9,7 +9,7 @@ on SPI, CST816D touch on I2C, 16 MB flash.
 | Project | Frame | Input |
 |---|---|---|
 | `demo2d/` | 320x240, the compact layout of the scene, frame rate at the bottom left | none |
-| `demo3d/` | 320x240, two render contexts (one per core), the 3D renderer's code in RAM | drag to turn the camera, (+) / (-) to move it closer / farther |
+| `demo3d/` | 320x240, two render contexts (one per core), the cores take 4 rows at a time, the renderer, the scenes and their models in RAM | touch to go on to the next scene |
 | `demorig/` | 320x240, the atlas model (`rgb_chan.hpp`) | zoom and (AA) buttons, swipe to scroll, the touched part of the character lights up |
 | `shader3d/` | 240x320 upright, the renderer and the shaders in RAM, the cores take 4 rows at a time, only the model's rows sent each frame | model and shader buttons, drag the model to turn it, the arrow to move the light |
 
@@ -64,7 +64,9 @@ each core, waiting for core1 and waiting for the panel.
 - `CMakeLists.txt`: `rp2common_code_in_ram(<demo> <pattern>...)` runs the code
   of the object files named from RAM, by a linker rule that leaves them out of
   flash (from Pico SDK 2.3 by overriding `default_text_excludes.incl`, before
-  by a copy of `memmap_default.ld`)
+  by a copy of `memmap_default.ld`); `rp2common_rodata_in_ram(<demo>
+  <pattern>...)` does the same for their read-only data (Pico SDK 2.3 or
+  later)
 
 Options (`./build.sh <demo> -- -D...`):
 
@@ -74,9 +76,8 @@ Options (`./build.sh <demo> -- -D...`):
 | `RP2COMMON_DUAL_CORE` | ON | OFF draws every strip on core0 alone, for comparison |
 | `RP2COMMON_LCD_FLIP` | OFF | turn the screen by 180 degrees |
 | `RP2COMMON_STDIO_UART` | OFF | log to UART0 (GP0 / GP1) instead of USB |
-| `DEMO3D_HOT` (demo3d) | ON | the span rasterizer in RAM (`SHAPOGFX3D_HOT_ATTR`) |
-| `DEMO3D_GFX3D_IN_RAM` (demo3d) | ON | all the code of `src/gfx3d/` and of the scene in RAM (`rp2common_code_in_ram`): building the scene from flash through the 16 KB XIP cache took 12.3 ms instead of 5.4, 31 fps instead of 41; costs about 62 KB of RAM |
-| `DEMO3D_PROFILE` (demo3d) | OFF | every 2 seconds: the time of each part of the scene's build, the sort, the backdrop / 3D / overlay of each core, the XIP cache hit rates and the scene's size |
+| `DEMO3D_CODE_IN_RAM` (demo3d) | ON | the code of `src/gfx3d/` and of the scenes in RAM (`rp2common_code_in_ram`) |
+| `DEMO3D_MODELS_IN_RAM` (demo3d) | ON | the scenes' meshes and textures in RAM, about 95 KB (`rp2common_rodata_in_ram`): read through the 16 KB XIP cache for every pixel, the lace texture alone took a quarter of the frame (30 fps instead of 33) |
 | `SHADER3D_CODE_IN_RAM` (shader3d) | ON | the code of `src/gfx3d/` and of the shaders in RAM |
 | `DEMORIG_ATLAS` (demorig) | ON | the atlas model (`rgb_chan.hpp`): a power-of-two stride, so the turned parts take the interpolator path, though more bytes are read from flash per frame; OFF for one texture per image (`rgb_chan_sep.hpp`, as on the M5Stack). The atlas was a little faster: 28.6 against 28.0 fps at zoom 1 |
 

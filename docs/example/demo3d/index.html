@@ -32,16 +32,18 @@
 <meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
 <link rel="stylesheet" href="../style.css">
 <style>
-  #screen { cursor: grab; }
-  #screen:active { cursor: grabbing; }
+  #screen { cursor: pointer; }
 </style>
 </head>
 <body>
 <h1>ShapoGFX demo3d (software 3D renderer for embedded systems, running in WebAssembly)</h1>
 <canvas id="screen"></canvas>
-<div id="fps"></div>
 <div class="help">
-  Drag / arrow keys: rotate camera &nbsp;|&nbsp; Wheel / PageUp, PageDown: zoom
+  Scenes of a few hundred triangles each, their meshes and textures constant data, much of the picture painted by
+  <a href="../../ref/gfx3d/shader.html">custom shaders</a> (reference manual, in Japanese). A scene shows for 20 seconds;
+  click or tap to go on at once.
+  <code>?screen=WxH</code> in the URL sets the frame buffer size (wider than high, default 480x320, e.g.
+  <a href="?screen=320x240">320x240</a>, <a href="?screen=960x640">960x640</a>).
 </div>
 <div id="status">Loading...</div>
 <div class="help">
@@ -53,12 +55,9 @@
 </div>
 <script src="../viewer.js"></script>
 <script>
-  // Camera limits match example/common/demo3d/scene.hpp
-  startDemoViewer({
-    wasm: 'demo3d.wasm',
-    prefix: 'demo3d',
-    camera: { yaw: 0.6, pitch: 0.35, dist: 7.0, pitchMin: -0.2, pitchMax: 1.4, distMin: 3.0, distMax: 20.0 },
-  });
+  startDemoViewer({ wasm: 'demo3d.wasm', prefix: 'demo3d',
+                    // (twice as large where the window has the room)
+                    scale: window.innerWidth >= 1100 ? 2 : 1, screenQuery: true, pointer: true });
 </script>
 </body>
 </html>

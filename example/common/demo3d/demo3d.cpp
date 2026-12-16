@@ -1,145 +1,165 @@
 #include "demo3d.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
+#include "plant_by_the_window.hpp"
 #include "shapoco/gfx2d/fonts.hpp"
 
 namespace demo3d {
 
-namespace g2 = shapoco::gfx2d;
-namespace g3 = shapoco::gfx3d;
+namespace {
 
-// Radians per pixel of a drag (the browser's 0.008, a little more for the
-// smaller screens this is made for)
-static constexpr float DRAG_RATE = 0.012f;
-// A button press multiplies the distance by 2^(+-ZOOM_STEP)
-static constexpr float ZOOM_STEP = 0.5f;
-// Rate of the zoom animation: the remaining distance (in log2) shrinks by
-// e^-ZOOM_RATE per second
-static constexpr float ZOOM_RATE = 14.0f;
+PlantByTheWindow g_plantByTheWindow;
+Scene *const SCENES[] = {&g_plantByTheWindow};
+constexpr int SCENE_COUNT = sizeof(SCENES) / sizeof(SCENES[0]);
 
-void Demo::init(int width, int height) {
-  width_ = width;
-  height_ = height;
-  sceneInit();
-  distLog2_ = distTarget_ = std::log2(CAM_DIST_INIT);
+// The letters: the frame rate a tenth of the screen's height, the rest half
+// of that. Two pairs of fonts, each enlarged by whole numbers, come close to
+// it on any screen.
+struct Letters {
+  const g2::GFXfont *rate, *status;
+  int capHeight;  // of the frame rate's
+};
+const Letters LETTERS[] = {
+    {&g2::ShapoSansP_s27c22a01w04, &g2::ShapoSansP_s12c09a01w02, 22},
+    {&g2::ShapoSansP_s21c16a01w03, &g2::ShapoSansP_s08c07, 16},
+};
+constexpr int MARGIN = 5;
 
-  // Buttons at the bottom of the right edge, (+) above (-), as in demorig
-  buttonR_ = std::max(24, height / 10);
-  const int margin = buttonR_ / 2;
-  zoomOutX_ = zoomInX_ = width - margin - buttonR_;
-  zoomOutY_ = height - margin - buttonR_;
-  zoomInY_ = zoomOutY_ - buttonR_ * 2 - margin;
-}
+}  // namespace
 
-Demo::Button Demo::buttonAt(int x, int y) const {
-  // A little larger than drawn
-  const int r = buttonR_ * 5 / 4;
-  auto inside = [&](int cx, int cy) {
-    const int dx = x - cx, dy = y - cy;
-    return dx * dx + dy * dy <= r * r;
-  };
-  if (inside(zoomInX_, zoomInY_)) return Button::ZOOM_IN;
-  if (inside(zoomOutX_, zoomOutY_)) return Button::ZOOM_OUT;
-  return Button::NONE;
-}
-
-void Demo::pointerDown(int x, int y) {
-  pressed_ = buttonAt(x, y);
-  const float lo = std::log2(CAM_DIST_MIN), hi = std::log2(CAM_DIST_MAX);
-  if (pressed_ == Button::ZOOM_IN) {
-    distTarget_ = std::max(distTarget_ - ZOOM_STEP, lo);
-  } else if (pressed_ == Button::ZOOM_OUT) {
-    distTarget_ = std::min(distTarget_ + ZOOM_STEP, hi);
-  } else {
-    dragging_ = true;
-    lastX_ = x;
-    lastY_ = y;
+bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int renderContexts) {
+  width_ = width, height_ = height;
+  g3::Config cfg = g3::defaultConfig((int16_t)width, (int16_t)height, arena, arenaBytes);
+  cfg.renderContexts = renderContexts;
+  // What the scenes need on a row, with room to spare (Stats::spanPeak); the
+  // rest of the arena is for their triangles
+  cfg.spanCapacity = 112;
+  g3d_.init(cfg);
+  if (!g3d_.isInitialized()) return false;
+  int best = 1 << 30;
+  for (const Letters &l : LETTERS) {
+    for (int k = 1; k <= 8; k++) {
+      const int off = std::abs(l.capHeight * k * 10 - height);
+      if (off < best) best = off, rateFont_ = l.rate, statusFont_ = l.status, scale_ = k;
+    }
   }
+  show(0, 0);
+  return true;
 }
 
-void Demo::pointerMove(int x, int y) {
-  if (!dragging_) return;
-  yaw_ += (x - lastX_) * DRAG_RATE;
-  pitch_ = std::clamp(pitch_ + (y - lastY_) * DRAG_RATE, CAM_PITCH_MIN,
-                      CAM_PITCH_MAX);
-  lastX_ = x;
-  lastY_ = y;
+int Demo::sceneCount() const { return SCENE_COUNT; }
+const char *Demo::sceneName() const { return SCENES[scene_]->name(); }
+
+void Demo::show(int index, int take, bool hold) {
+  scene_ = ((index % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
+  take_ = take;
+  hold_ = hold;
+  startedAt_ = time_;
+  fadeOutAt_ = SCENE_SECONDS - FADE_SECONDS;
+  tapped_ = false;
+  SCENES[scene_]->start(width_, height_, take_);
 }
 
-void Demo::pointerUp() {
-  pressed_ = Button::NONE;
-  dragging_ = false;
+void Demo::pointerDown(int, int) { tapped_ = true; }
+
+void Demo::finishFrame() {
+  if (!rendering_) return;
+  g3d_.endRender();
+  rendering_ = false;
+  stats_ = g3d_.getStats();
 }
 
-void Demo::update(float t, g3::Graphics3D &r) {
+void Demo::update(float t) {
+  finishFrame();
   if (!started_) {
     started_ = true;
-    lastT_ = fpsT0_ = t;
+    startedAt_ = countedFrom_ = t;
   }
-  const float dt = std::clamp(t - lastT_, 0.0f, 0.1f);
-  lastT_ = t;
-  t_ = t;
+  time_ = t;
 
-  const float diff = distTarget_ - distLog2_;
-  if (std::fabs(diff) < 0.002f) {
-    distLog2_ = distTarget_;
+  // The showing: a tap brings its end forward to now
+  float at = t - startedAt_;
+  if (hold_) {
+    fade_ = 0;
   } else {
-    distLog2_ += diff * (1.0f - std::exp(-dt * ZOOM_RATE));
+    if (tapped_ && at < fadeOutAt_) fadeOutAt_ = at;
+    if (at >= fadeOutAt_ + FADE_SECONDS) {
+      // The next scene; a scene alone is shown again as its next take
+      const int next = (scene_ + 1) % SCENE_COUNT;
+      show(next, next == 0 ? take_ + 1 : take_);
+      at = 0;
+    }
+    const float in = 1.0f - at / FADE_SECONDS, out = (at - fadeOutAt_) / FADE_SECONDS;
+    fade_ = (int)(clamp01(larger(in, out)) * 255.0f + 0.5f);
   }
+  tapped_ = false;
 
-  fpsFrames_++;
-  if (t - fpsT0_ >= 0.5f) {
-    fps_ = fpsFrames_ / (t - fpsT0_);
-    fpsFrames_ = 0;
-    fpsT0_ = t;
+  SCENES[scene_]->build(g3d_, at);
+  g3d_.beginRender();
+  rendering_ = true;
+
+  // The display, twice a second. (Tenths by hand: printf may lack floating
+  // point on the targets.)
+  frames_++;
+  if (t - countedFrom_ >= 0.5f) {
+    fps_ = (float)frames_ / (t - countedFrom_);
+    frames_ = 0;
+    countedFrom_ = t;
+    const int rate10 = (int)(fps_ * 10 + 0.5f);
+    std::snprintf(rate_, sizeof(rate_), "%d.%d fps", rate10 / 10, rate10 % 10);
+    const int used10 = (int)(stats_.arenaUsed * 10 / 1024), size10 = (int)(stats_.arenaSize * 10 / 1024);
+    std::snprintf(status_[0], sizeof(status_[0]), "arena %d.%d / %d.%d KB", used10 / 10, used10 % 10, size10 / 10,
+                  size10 % 10);
+    std::snprintf(status_[1], sizeof(status_[1]), "%d triangles, %d spans", stats_.triCount, stats_.spanPeak);
   }
-  // Tenths by hand: printf may lack floating point on the targets
-  const int fps10 = (int)(fps_ * 10 + 0.5f);
-  std::snprintf(label_, sizeof(label_), "%d.%d fps", fps10 / 10, fps10 % 10);
-
-  sceneBuild(r, t, yaw_, pitch_, std::exp2(distLog2_),
-             (float)width_ / height_);
 }
 
-void Demo::drawBackdrop(g2::Graphics2D &g, int bandY) const {
+void Demo::draw(g2::Graphics2D &g, int bandY, int renderContext) {
+  const g2::Surface &target = g.target();
+  if (!rendering_ || !target.pixels) return;
+  g3d_.render(renderContext, 0, (int16_t)bandY, (int16_t)width_, target.height, target, 0, 0);
   g.resetClipRect();
-  g.setTransform(g2::affine2f::translation(0.0f, (float)-bandY));
-  g.setBlend(g2::BlendMode::ALPHA, 255);
-  demo3d::drawBackdrop(g, width_, height_, t_);
+  g.resetTransform();
+  if (fade_ > 0) {
+    g.setBlend(g2::BlendMode::ALPHA, fade_);
+    g.fillRect(0, 0, target.width, target.height, g2::makeColor(255, 255, 255));
+  }
+  drawOverlay(g, bandY);
 }
 
-void Demo::drawButton(g2::Graphics2D &g, int cx, int cy, bool plus,
-                      bool down) const {
-  const int r = buttonR_;
-  g.fillCircle(cx, cy, r, down ? g2::makeColor(255, 255, 255, 110)
-                               : g2::makeColor(0, 0, 0, 110));
-  const g2::Color line = g2::makeColor(255, 255, 255, 220);
-  g.drawCircle(cx, cy, r, line);
-  const int arm = r / 2, th = std::max(2, r / 6);
-  g.fillRect(cx - arm, cy - th / 2, arm * 2, th, line);
-  if (plus) {
-    // In three pieces so that the middle is not blended twice
-    g.fillRect(cx - th / 2, cy - arm, th, arm - th / 2, line);
-    g.fillRect(cx - th / 2, cy - th / 2 + th, th, arm - th + th / 2, line);
-  }
+// White letters with a dark rim, to be read on any picture
+void Demo::drawLabel(g2::Graphics2D &g, int x, int y, const char *text) const {
+  g.setTextColor(g2::makeColor(20, 30, 40, 150));
+  static constexpr int8_t RIM[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  for (const auto &d : RIM) g.drawString(x + d[0], y + d[1], text);
+  g.setTextColor(g2::makeColor(255, 255, 255));
+  g.drawString(x, y, text);
 }
 
 void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {
-  g.resetClipRect();
-  g.setTransform(g2::affine2f::translation(0.0f, (float)-bandY));
+  // In units of the letters' scale, from the bottom of the screen up
+  const int h = (height_ + scale_ - 1) / scale_, w = width_ / scale_;
+  const int top = (h - rateFont_->yAdvance - MARGIN - 2) * scale_;
+  if (bandY + g.target().height <= top) return;
   g.setBlend(g2::BlendMode::ALPHA, 255);
-  drawButton(g, zoomInX_, zoomInY_, true, pressed_ == Button::ZOOM_IN);
-  drawButton(g, zoomOutX_, zoomOutY_, false, pressed_ == Button::ZOOM_OUT);
-  // Frame rate at the bottom left
-  g.setFont(&g2::ShapoSansP_s12c09a01w02);
-  const int y = height_ - 4 - g.textMetrics(label_).height;
-  g.setTextColor(g2::makeColor(0, 0, 0));
-  g.drawString(5, y + 1, label_);
-  g.setTextColor(g2::makeColor(255, 255, 255));
-  g.drawString(4, y, label_);
+  g.setTransform(g2::affine2f::translation(0.0f, (float)-bandY));
+  g.scale((float)scale_, (float)scale_);
+
+  g.setFont(rateFont_);
+  drawLabel(g, MARGIN, h - MARGIN - g.textMetrics(rate_).height, rate_);
+
+  g.setFont(statusFont_);
+  int y = h - MARGIN;
+  for (int i = 1; i >= 0; i--) {
+    const g2::TextMetrics m = g.textMetrics(status_[i]);
+    y -= m.height;
+    drawLabel(g, w - MARGIN - m.width, y, status_[i]);
+    y -= 2;
+  }
+  g.resetTransform();
 }
 
 }  // namespace demo3d

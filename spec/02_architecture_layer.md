@@ -90,9 +90,9 @@ cycles per pixel of the portable code and the kernel (ESP32-S3 / ESP32-P4):
 ARGB4444 sprite blend 57 / 15 and 56 / 15, one-color blend 24 / 6 and 23 / 7,
 Colors with alpha 55 / 15 and 49 / 15, mask fill 10 / 5 and 14 / 5, opaque RGB565
 texels 34 / 7 and 45 / 7, blended ARGB4444 texels 77 / 13 and 80 / 15. What a
-frame gains depends on how much of it is such rows: demo3d at 320x240 renders 5 to
-7% faster (the texel fetch and the per-span setup, which stay scalar, are most of
-its time), demorig is unchanged (its sprites are copies, which the kernels do not
+frame gains depends on how much of it is such rows: the demo3d of that time (a
+textured floor and standard materials) at 320x240 rendered 5 to 7% faster (the texel
+fetch and the per-span setup, which stay scalar, are most of its time), demorig is unchanged (its sprites are copies, which the kernels do not
 touch), and a frame of fills, text, ARGB4444 sprites or Colors with alpha gains in
 proportion. The S3's PIE registers are coprocessor 3 and the P4's a coprocessor of
 its own, saved and restored by ESP-IDF's FreeRTOS ports per task, so the kernels

@@ -168,9 +168,10 @@ example/m5*/demorig/     demorig on M5Stack CoreS3 / Tab5 (ESP-IDF projects)
 example/m5corep4x/grassland3d/  grassland3d on M5Stack CoreP4X (ESP-IDF project)
 example/m5cores3/grassland3d/   grassland3d on M5Stack CoreS3 (ESP-IDF project)
 example/m5common/        their shared ESP-IDF components (see its README)
-example/cyd/shader3d/    shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF project)
+example/cyd/             demo3d and shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF projects)
 example/rp2350-touch-lcd-2/  demo2d, demo3d, demorig, shader3d on the Waveshare RP2350-Touch-LCD-2 (Pico SDK, see its README)
 example/rp2common/       their shared RP2350 front end (panel, touch, dual-core frame loop)
+assets/                  sources of the demos' models and pictures, and the scripts that generate them
 docs/                    published site: demo pages and their WASM builds
 docsrc/                  Sphinx sources of the manual, deployed to /ref/ by CI
                          (`make -C docsrc preview` to read it locally)

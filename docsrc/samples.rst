@@ -7,9 +7,13 @@ Demos running in the browser
 - `demo2d <../example/demo2d/>`__: The main features of ``Graphics2D`` (background patterns, polygon stars, alpha and additive sprites,
   GRAY1 icons, RGB444 off-screen transfer with color key, scaled, mirrored and rotated images with a frame and text rotating along,
   shapes, pie charts, clipping, and multiple fonts scaled by the transform matrix). Uses only ``shapoco::gfx2d``.
-- `demo3d <../example/demo3d/>`__: A textured floor, an environment-mapped torus (``putTorus``), opaque, translucent and additive cubes,
-  and a vertex-colored windmill generated from glTF (``putScene`` and ``NodeVisitor``). The 3D is overlaid on a background drawn with ``Graphics2D``,
-  with background clearing disabled. Drag the mouse / arrow keys to rotate, wheel / PageUp and PageDown to zoom.
+- `demo3d <../example/demo3d/>`__: 3D scenes of a few hundred triangles on a landscape screen, shown for 20 seconds each with a fade
+  to white in between (click or tap to go on at once). The meshes and textures are constant data generated from glTF
+  (``gltf2cpp --vertex-format packed``), and much of the picture is painted by :doc:`custom shaders <gfx3d/shader>`.
+  The first scene, "plant by the window", is an umbrella plant on a window sill between lace curtains moving in a breeze:
+  the blurred garden, the sunlight and shadows on the sill, the terracotta and the lace are span shaders, the leaves' two-sided
+  lighting and the curtains' motion vertex shaders. The frame rate (bottom left) and the renderer's statistics
+  (arena use, triangles and spans; bottom right) are drawn on the screen.
 
 - `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
   Behind the character, two instances of an animated SVG (``assets/2d/pop_star.svg``, converted with ``svg2cpp``)
@@ -145,14 +149,14 @@ Sources
    "``example/wasm/demo2d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/wasm/demo3d/``", "Same as above"
    "``example/common/demo2d/``", "The demo2d scene (``scene.cpp``). Has 2 layouts, 480x320 and 320x240 (compact), and can be drawn in bands"
-   "``example/common/demo3d/``", "The demo3d scene and 2D background (``scene.cpp``), and camera control, buttons and FPS display for touch devices (``demo3d.cpp``). ``model/`` holds the windmill generation script, the ``.glb`` and the generated header"
+   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
    "``example/wasm/demorig/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/common/demorig/``", "The demorig scene (``scene.cpp``) and view, buttons and FPS display (``demorig.cpp``). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions. ``model/rgb_chan.hpp`` and ``model/pop_star.hpp`` are generated from ``assets/2d/`` with ``make -C example/wasm/demorig model``"
    "``example/wasm/grassland3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/common/grassland3d/``", "The grassland3d scene (``grassland3d.cpp`` and files for the terrain, grass, flowers/trees/rocks, sky, butterflies, cubes and director). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions"
    "``example/wasm/shader3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/common/shader3d/``", "The shader3d screen and controls (``shader3d.cpp``), shaders (``shaders.cpp``), and model meshes and formulas (``models.cpp``). Depends only on ShapoGFX"
-   "``example/cyd/shader3d/``", "ESP-IDF project for the Cheap Yellow Display version of shader3d (below). Demo and board components are in ``example/cyd/components/``"
+   "``example/cyd/demo3d/``, ``example/cyd/shader3d/``", "ESP-IDF projects for the Cheap Yellow Display versions of demo3d and shader3d (below). Demo and board components are in ``example/cyd/components/``"
    "``example/m5cores3/demorig/`` etc.", "ESP-IDF projects for the M5Stack versions of demorig (below)"
    "``example/m5corep4x/grassland3d/``", "ESP-IDF project for the M5Stack CoreP4X version of grassland3d (below)"
    "``example/m5cores3/grassland3d/``", "ESP-IDF project for the M5Stack CoreS3 version of grassland3d (below)"
@@ -199,15 +203,15 @@ Building for WASM
 It uses ``fetch()``, so it does not work from ``file://``. The WASM binaries are committed to the repository, so
 ``docs/`` can be published on GitHub Pages as it is.
 
-shader3d on the Cheap Yellow Display
+demo3d and shader3d on the Cheap Yellow Display
 ================================================================================
 
-shader3d also runs on the Cheap Yellow Display (ESP32-2432S028R, 240x320, resistive touch). It is an ESP-IDF 5.5
-project and uses no external components.
+demo3d and shader3d also run on the Cheap Yellow Display (ESP32-2432S028R, 240x320, resistive touch). They are ESP-IDF 5.5
+projects and use no external components.
 
 .. code-block:: sh
 
-   cd example/cyd/shader3d
+   cd example/cyd/shader3d   # or example/cyd/demo3d
    ./build.sh          # build (ESP-IDF from IDF_PATH, default ~/esp/esp-idf)
    ./run.sh [PORT]     # build and flash
    ./monitor.sh [PORT] # serial log (frame rate and processing times every 2 seconds)
@@ -218,6 +222,11 @@ Resetting while touching the screen redoes the calibration.
 The frame rate is 18 (grass) to 42 (no shader) fps with the sphere, and about 13 fps for grass on the heaviest model, the torus.
 Only the 174 rows containing the model are drawn and transferred every frame, and the buttons are redrawn only when the selection changes.
 Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
+
+demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 24-row strips the same way.
+Its RAM is the renderer's 72 KB arena and the two strips (15 KB each); the scenes' meshes and textures stay in flash.
+The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
+competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 19 to 24 fps.
 
 demorig on M5Stack
 ================================================================================
@@ -308,7 +317,7 @@ turned sideways at 320x240 except for shader3d (upright); all but demo2d are con
    :header: "Demo", "Project", "Controls"
 
    "demo2d", "``example/rp2350-touch-lcd-2/demo2d/``", "None (320x240 layout, FPS at the bottom left)"
-   "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "Drag to rotate the camera, (+) / (-) for distance"
+   "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "Touch to go on to the next scene"
    "demorig", "``example/rp2350-touch-lcd-2/demorig/``", "Buttons and swipes (same as the M5Stack version)"
    "shader3d", "``example/rp2350-touch-lcd-2/shader3d/``", "Buttons and drags (same as the browser version), 240x320 upright"
 
@@ -324,8 +333,9 @@ clk_sys / 3 (83 MHz) before raising the clock. Since the SDK switches clk_peri t
 USB PLL when the system clock changes, clk_peri is set back to clk_sys / 2 (125 MHz).
 After a reboot caused by a HardFault or hang, its details (PC, position of each core) are printed to serial at the next boot. As in the M5Stack versions, frames are drawn in 60-row strips,
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
-demo3d uses a render context per core (``Config::renderContexts = 2``) and places all 3D drawing code in RAM
-(executing from flash through the XIP cache takes 12.3 ms to build the scene for 31 fps; from RAM it takes 5.4 ms for 41 fps).
+demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of a 40-row strip at a time, and keeps
+the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
+for every pixel, the lace texture alone took a quarter of the frame). Measured (2026-12-16): 32 to 35 fps.
 shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
 since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
 Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).

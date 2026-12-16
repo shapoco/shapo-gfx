@@ -32,16 +32,58 @@ striped viewport moves with it), so two cores can draw one frame. The native bui
 takes the size and a band count on the command line.
 ### `example/wasm/demo3d/`
 
-Scene: `example/common/demo3d/`. A textured floor, an environment-mapped torus (`putTorus`),
-opaque, alpha-blended and additive cubes, and a vertex-colored windmill generated
-from `model/windmill.glb` (`model/make_windmill.py`) with `gltf2cpp` whose "Blades"
-node is rotated by a `NodeVisitor`. The frame is composed in two passes: a 2D
-backdrop (gradient, stars, caption) drawn with `Graphics2D`, then the 3D scene
-rendered in four bands with the clear disabled. Mouse and keyboard control the
-camera in the browser. `example/common/demo3d/demo3d.cpp` (`demo3d::Demo`) is the
-touch screen version of the controls for the device builds: a drag turns the
-camera, (+) / (-) buttons move it closer / farther (animated), and the frame rate
-is drawn at the bottom left; its backdrop and overlay draw any band of rows.
+Scenes: `example/common/demo3d/`, built with `SHAPOGFX3D_SHADER=1`. The screen is used
+in landscape (480 x 320 in the browser, `?screen=WxH` for another size that is wider
+than high). `demo3d::Demo` shows its scenes for 20 seconds each, one after the other; a
+showing fades in from white and out to white (0.6 s each), and a click or a touch
+starts the fade to the next one at once. While there is only one scene, each showing
+is another camera move ("take") of it. The frame rate stands at the bottom left in
+letters about a tenth of the screen's height, and at the bottom right, in letters
+half as high, two lines of the renderer's statistics (arena in use and its size;
+triangles and the most spans on a row). Any band of rows can be drawn, with a render
+context per core. The renderer's arena is 72 KB (`Demo::ARENA_BYTES`), with room for
+112 spans per row.
+
+A scene is a class (`scene.hpp`: `start(width, height, take)` and `build(renderer,
+t)`) with a model of its own: a glTF file and its textures, written by a Python script
+in `assets/3d/<scene>/` and converted with `gltf2cpp --vertex-format packed` into
+`example/common/demo3d/model/<scene>.hpp` (`make model` in `example/wasm/demo3d/`), so
+that meshes and textures are constant data that a device keeps in flash. What a
+picture would be large for is painted by span shaders instead.
+
+#### Plant by the window
+
+An umbrella plant in a terracotta pot on the sill of a white wooden window, between
+lace curtains that a breeze moves, the garden beyond out of focus, drops of water
+glittering on the leaves; the camera pans slowly (three takes). About 520 triangles,
+95 KB of constant data (64 KB of it the lace) and 50 KB of the arena.
+
+- Garden: a 64 x 32 texture on three large quads, enlarged by a span shader that
+  blends the texels every 8 pixels and dithers; spots of light out of focus are
+  additive hexagons, in the same depth-sorted layer as the room, so that the garden
+  costs nothing where the room hides it.
+- Sill: the sun and the shadows of the frame's bars, of the pot (a capsule) and of the
+  groups of leaves (round blots that move with them) are formulas of the place on the
+  sill, which the texture coordinates carry (`ShaderFlags::UV`); evaluated every 8
+  pixels in fixed columns, and for every pixel where that crosses the edge of a shadow.
+- Pot: the vertex shader sends the light and the texture coordinates as the three
+  channels of the color, so its triangles are stored as plain shaded ones, and the
+  span shader looks the clay up.
+- Leaves: lit from both sides by a vertex shader alone (the sun on the lit side, the
+  light that comes through on the other, a ramp of greens, a gloss for the sun's and
+  the sky's image), one strip of four triangles per leaflet, drawn by the standard
+  spans: there are many and they are small. The stalks sway with the gusts.
+- Drops and glints: points on the leaflets, and additive four-pointed stars that
+  face the viewer (`VertexOut::viewOffset`) and light up by a direction of their own
+  per drop as the leaves and the camera move.
+- Lace: two sheets of 3 x 4 quads that a vertex shader blows into the room, in a layer
+  without depth after everything else. The span shader blends white over what is
+  behind by the alpha of a 128 x 128 ARGB4444 picture of the lace times a table of the
+  pleats, and reads the picture from a copy of 64 or 32 texels where the cloth is
+  far away (the three are one 128 x 256 texture).
+- Wall and frame are the model's own materials (wallpaper texture, vertex colors);
+  dust in the sunlight is additive points.
+
 ### `example/wasm/demorig/`
 
 A DragonBones character, pop stars from an animated SVG
@@ -328,12 +370,25 @@ The demo takes 80 KB for the arena of the renderer and, at 240 x 320, 69 KB for 
 (pictures, mesh, tables), in up to four blocks (`Demo::addMemory()`).
 ## Device builds
 
+### `example/cyd/demo3d/`
+
+Demo3d on the Cheap Yellow Display (below), turned to landscape (320 x 240;
+`cyd::Board::init(stripH, true)`, which calibrates upright as ever and then sets
+MADCTL's MV; `Board::readTouch()` gives the touch in the turned picture). Strips of 24
+rows, both cores taking turns at 4 rows. In RAM are the renderer's arena (72 KB) and
+the two strips (15 KB each); the scenes' meshes and textures are read from flash. The
+code of the renderer and of the scenes runs from IRAM
+(`example/cyd/components/demo3d/linker.lf.in`, about 46 KB of the IRAM that is
+otherwise unused): from flash it shared the 32 KB cache with the textures, and a
+frame took half as long again (13 to 18 fps; the scene's build 24 ms instead of 10).
+Measured on 2026-12-16: 19 to 24 fps by the take, 177 KB of the heap left.
+
 ### `example/cyd/shader3d/`
 
 Shader3d on the Cheap Yellow Display (ESP32-2432S028R: ESP32 at
 240 MHz, no PSRAM, 240 x 320 SPI panel, resistive touch), an ESP-IDF 5.5 project with the
 components `shader3d` (the demo) and `cyd_board` (panel, touch) of
-`example/cyd/components/`. Orientation, touch and colors differ between units, so the
+`example/cyd/components/` (`demo3d` is the component of the other project). Orientation, touch and colors differ between units, so the
 first start (or one with a finger on the screen) asks for a calibration, kept in NVS.
 Strips of 32 rows go out by SPI DMA at 40 MHz while the next one is drawn, both cores
 taking turns at 4 rows of it; only the 174 rows with the model are drawn and sent every
@@ -401,10 +456,12 @@ clk_peri put back on clk_sys / 2 since the SDK moves it to the 48 MHz USB PLL, t
 panel's SPI at 62.5 MHz), post-mortem diagnostics (fault record and watchdog), the panel and touch drivers and the frame loop of the
 M5Stack builds (strips of 60 rows split between the cores, two strip buffers, DMA
 to the panel with one window per frame). demo2d uses the compact layout and shows
-the frame rate; demo3d renders with two render contexts (one per core) and runs the
-3D renderer's code from RAM (`SHAPOGFX3D_HOT_ATTR` for the rasterizer, and a
-linker script for the rest: the scene's build took 12.3 ms from flash through the
-16 KB XIP cache, 5.4 ms from RAM; 31 fps became 41); demorig draws from the atlas
+the frame rate; demo3d renders with two render contexts (one per core), the cores
+taking 4 rows of a strip of 40 at a time, and keeps in RAM both the code of the
+renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
+(`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
+cache for every pixel, the lace texture alone took a quarter of the frame), 32 to 35
+fps on 2026-12-16; demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

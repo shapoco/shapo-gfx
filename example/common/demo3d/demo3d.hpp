@@ -1,87 +1,83 @@
 #ifndef DEMO3D_DEMO3D_HPP
 #define DEMO3D_DEMO3D_HPP
 
-// demo3d on a touch screen: the scene (scene.hpp) behind a camera turned by
-// dragging, with zoom buttons and the frame rate drawn over it. The browser
-// build drives the camera from JavaScript instead (docs/example/viewer.js).
-// Depends on ShapoGFX only.
+// demo3d: a few 3D scenes (scene.hpp) shown in turn on a landscape screen,
+// 20 seconds each, with a fade through white between them; a tap goes to the
+// next one at once. The frame rate is drawn at the bottom left, and what the
+// renderer used at the bottom right. Depends on ShapoGFX only, built with
+// SHAPOGFX3D_SHADER=1.
 //
 //   Demo demo;
-//   demo.init(w, h);
+//   demo.init(w, h, arena, Demo::ARENA_BYTES, renderContexts);
 //   every frame:
-//     demo.pointerDown / pointerMove / pointerUp as the input arrives
-//     demo.update(seconds, g3d);          // builds the scene
-//     g3d.beginRender();
-//     for each band (on any core):
-//       demo.drawBackdrop(g, bandY);
-//       g3d.render(ctx, 0, bandY, w, rows, target, 0, 0);
-//       demo.drawOverlay(g, bandY);
-//     g3d.endRender();
+//     demo.pointerDown(x, y) when the screen is touched
+//     demo.update(seconds);
+//     demo.draw(g, 0);              // the whole screen, or
+//     demo.draw(gBand, bandY, ctx); // one band of rows per call; calls with
+//                                   // different render contexts may run at
+//                                   // the same time (one per core)
 //
-// Controls: a drag turns the camera about the scene (yaw and pitch), the (+)
-// / (-) buttons at the right edge move it closer / farther (animated).
+// The scenes keep their meshes and textures in constant data and need no
+// memory but the renderer's arena.
 
 #include "scene.hpp"
-#include "shapoco/gfx2d/graphics2d.hpp"
-#include "shapoco/gfx3d/gfx3d.hpp"
 
 namespace demo3d {
 
 class Demo {
  public:
-  // A screen of width x height pixels
-  void init(int width, int height);
+  // What the scenes need for the renderer with two render contexts
+  static constexpr size_t ARENA_BYTES = 72 * 1024;
+  static constexpr float SCENE_SECONDS = 20.0f;  // a showing, its fades included
+  static constexpr float FADE_SECONDS = 0.6f;    // to white, and from it
 
-  // Pointer input in screen pixels (one pointer)
+  // False when the arena is too small for the screen
+  bool init(int width, int height, void *arena, size_t arenaBytes, int renderContexts = 1);
+
+  // One pointer, in pixels of the screen: touching it goes to the next scene
   void pointerDown(int x, int y);
-  void pointerMove(int x, int y);
-  void pointerUp();
+  void pointerMove(int, int) {}
+  void pointerUp() {}
 
-  // Advance to time t (seconds, increasing): the camera, the frame rate, and
-  // the scene built into r (beginScene() .. endScene()). Call once per
-  // frame, before drawing.
-  void update(float t, shapoco::gfx3d::Graphics3D &r);
+  // Advance to time t (seconds, increasing) and build the frame
+  void update(float t);
+  // Draw the rows [bandY, bandY + height of g's target) of the screen. The
+  // target is RGB565_SWAPPED or RGB565.
+  void draw(g2::Graphics2D &g, int bandY, int renderContext = 0);
 
-  // Draw the backdrop / the overlay (buttons and frame rate) of the screen
-  // rows [bandY, bandY + g.target().height) into g. Const: several contexts
-  // may draw different bands of one frame at once.
-  void drawBackdrop(shapoco::gfx2d::Graphics2D &g, int bandY) const;
-  void drawOverlay(shapoco::gfx2d::Graphics2D &g, int bandY) const;
+  // Show scene `index` from its start, as its showing number `take`, and
+  // stay there when `hold` (for looking at one)
+  void show(int index, int take, bool hold = false);
 
-  int width() const { return width_; }
-  int height() const { return height_; }
+  int sceneCount() const;
+  const char *sceneName() const;
   float fps() const { return fps_; }
+  // Of the frame before the current one
+  const g3::Stats &stats() const { return stats_; }
 
  private:
-  enum class Button { NONE, ZOOM_IN, ZOOM_OUT };
+  void finishFrame();
+  void drawOverlay(g2::Graphics2D &g, int bandY) const;
+  void drawLabel(g2::Graphics2D &g, int x, int y, const char *text) const;
 
+  g3::Graphics3D g3d_;
   int width_ = 0, height_ = 0;
-  float t_ = 0.0f;
+  bool rendering_ = false;
 
-  // Camera: the distance as log2 (animated towards the target)
-  float yaw_ = CAM_YAW_INIT, pitch_ = CAM_PITCH_INIT;
-  float distLog2_ = 0.0f, distTarget_ = 0.0f;
+  // The showing: its scene, how often that one was shown, and when it began
+  int scene_ = 0, take_ = 0;
+  float startedAt_ = 0;
+  float fadeOutAt_ = SCENE_SECONDS - FADE_SECONDS;  // seconds into the showing
+  bool hold_ = false, tapped_ = false, started_ = false;
+  int fade_ = 0;  // how white the frame is, 0..255
 
-  // Pointer
-  Button pressed_ = Button::NONE;
-  bool dragging_ = false;
-  int lastX_ = 0, lastY_ = 0;
-
-  // Buttons: centers and radius in screen pixels
-  int buttonR_ = 0;
-  int zoomInX_ = 0, zoomInY_ = 0, zoomOutX_ = 0, zoomOutY_ = 0;
-
-  // Time and frame rate
-  bool started_ = false;
-  float lastT_ = 0.0f;
-  float fpsT0_ = 0.0f;
-  int fpsFrames_ = 0;
-  float fps_ = 0.0f;
-  char label_[24] = "";
-
-  Button buttonAt(int x, int y) const;
-  void drawButton(shapoco::gfx2d::Graphics2D &g, int cx, int cy, bool plus,
-                  bool down) const;
+  // The display
+  float time_ = 0, countedFrom_ = 0, fps_ = 0;
+  int frames_ = 0;
+  g3::Stats stats_ = {};
+  const g2::GFXfont *rateFont_ = nullptr, *statusFont_ = nullptr;
+  int scale_ = 1;  // of the letters
+  char rate_[24] = "", status_[2][40] = {"", ""};
 };
 
 }  // namespace demo3d

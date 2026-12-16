@@ -166,9 +166,10 @@ example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM �
 example/common/          各デモ (demo2d, demo3d, demorig, grassland3d, shader3d) のシーン (WASM 版と実機版で共用)
 example/m5*/demorig/     M5Stack CoreS3 / Tab5 版の demorig (ESP-IDF プロジェクト)
 example/m5common/        それらが共用する ESP-IDF コンポーネント (同ディレクトリの README 参照)
-example/cyd/shader3d/    Cheap Yellow Display (ESP32-2432S028R) 版の shader3d (ESP-IDF プロジェクト)
+example/cyd/             Cheap Yellow Display (ESP32-2432S028R) 版の demo3d, shader3d (ESP-IDF プロジェクト)
 example/rp2350-touch-lcd-2/  Waveshare RP2350-Touch-LCD-2 版の demo2d, demo3d, demorig, shader3d (Pico SDK、同ディレクトリの README 参照)
 example/rp2common/       それらが共用する RP2350 のフロントエンド (パネル、タッチ、2 コアのフレームループ)
+assets/                  デモのモデルや画像の元データと、それらを生成するスクリプト
 docs/                    公開サイト: デモページとその WASM ビルド
 docsrc/                  マニュアルの Sphinx ソース。CI で /ref/ にデプロイ
                          (ローカルで読むには `make -C docsrc preview`)

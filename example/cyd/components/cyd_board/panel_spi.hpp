@@ -4,7 +4,9 @@
 // The panel of the CYD (ILI9341, or the ST7789 of the CYD2USB; 240 x 320,
 // upright), written strip by strip by the DMA of spi_master from two
 // buffers. Orientation, inversion and color order differ between units: the
-// calibration (touch_calib.hpp) finds them out.
+// calibration (touch_calib.hpp) finds them out. The picture may be turned a
+// quarter (setLandscape(): 320 x 240, the upright picture's top on the
+// left).
 
 #include <driver/spi_master.h>
 
@@ -14,11 +16,17 @@ namespace cyd {
 
 class Panel {
  public:
-  static constexpr int WIDTH = 240, HEIGHT = 320;
+  static constexpr int WIDTH = 240, HEIGHT = 320;  // upright
 
-  // False when the strip buffers of `stripH` rows do not fit. Starts with the
+  // False when the strip buffers of `stripH` rows do not fit; `landscape`
+  // makes them wide enough for setLandscape(). Starts upright with the
   // settings of the common CYD: MADCTL_BASE, not inverted, BGR.
-  bool init(int stripH);
+  bool init(int stripH, bool landscape = false);
+
+  // Turn the picture a quarter: rows of 320 pixels, 240 of them
+  void setLandscape(bool on);
+  int width() const { return landscape_ ? HEIGHT : WIDTH; }
+  int height() const { return landscape_ ? WIDTH : HEIGHT; }
 
   // Mirrored against the base orientation (MX and MY of MADCTL)
   void setOrientation(bool flipX, bool flipY);
@@ -46,6 +54,7 @@ class Panel {
   int pending_ = 0, stripH_ = 0;
   bool invert_ = false, bgr_ = true;
   bool flipX_ = false, flipY_ = false;
+  bool landscape_ = false, wide_ = false;
 };
 
 }  // namespace cyd

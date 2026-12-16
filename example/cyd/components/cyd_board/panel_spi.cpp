@@ -23,6 +23,7 @@ constexpr int LCD_HZ = 40 * 1000 * 1000;
 
 // MADCTL: the base is the common CYD upright (MX)
 constexpr uint8_t MADCTL_BGR = 0x08;
+constexpr uint8_t MADCTL_MV = 0x20;
 constexpr uint8_t MADCTL_MX = 0x40;
 constexpr uint8_t MADCTL_MY = 0x80;
 constexpr uint8_t MADCTL_BASE = MADCTL_MX;
@@ -34,9 +35,10 @@ void IRAM_ATTR preTransfer(spi_transaction_t *t) {
 
 }  // namespace
 
-bool Panel::init(int stripH) {
+bool Panel::init(int stripH, bool landscape) {
   stripH_ = stripH;
-  const size_t bytes = (size_t)WIDTH * stripH * 2;
+  wide_ = landscape;
+  const size_t bytes = (size_t)(landscape ? HEIGHT : WIDTH) * stripH * 2;
 
   gpio_reset_pin((gpio_num_t)pins::LCD_DC);
   gpio_set_direction((gpio_num_t)pins::LCD_DC, GPIO_MODE_OUTPUT);
@@ -109,9 +111,16 @@ void Panel::setOrientation(bool flipX, bool flipY) {
   sendMadctl();
 }
 
+void Panel::setLandscape(bool on) {
+  landscape_ = on && wide_;
+  sendMadctl();
+}
+
 void Panel::sendMadctl() {
-  const uint8_t madctl = (MADCTL_BASE ^ (flipX_ ? MADCTL_MX : 0) ^ (flipY_ ? MADCTL_MY : 0)) |
-                         (bgr_ ? MADCTL_BGR : 0);
+  // (MX and MY mirror the panel's own axes, in either orientation; turned,
+  // the rows run along its long side, which takes MX the other way round)
+  const uint8_t upright = MADCTL_BASE ^ (flipX_ ? MADCTL_MX : 0) ^ (flipY_ ? MADCTL_MY : 0);
+  const uint8_t madctl = (landscape_ ? (upright ^ MADCTL_MX) | MADCTL_MV : upright) | (bgr_ ? MADCTL_BGR : 0);
   command(0x36, &madctl, 1);
 }
 
@@ -135,7 +144,7 @@ void Panel::command(uint8_t cmd, const uint8_t *data, int n) {
 void Panel::fillBlack() {
   const size_t bytes = (size_t)WIDTH * stripH_ * 2;
   std::memset(buf_[0], 0, bytes);
-  for (int y = 0; y < HEIGHT; y += stripH_) {
+  for (int y = 0; y < HEIGHT; y += stripH_) {  // (upright: before any setLandscape())
     const int rows = std::min(stripH_, HEIGHT - y);
     drain();
     submit(0, y, rows);
@@ -145,14 +154,15 @@ void Panel::fillBlack() {
 
 void Panel::submit(int i, int y, int rows) {
   const int y1 = y + rows - 1;
-  const uint8_t columns[] = {0, 0, (uint8_t)((WIDTH - 1) >> 8), (uint8_t)(WIDTH - 1)};
+  const int w = width();
+  const uint8_t columns[] = {0, 0, (uint8_t)((w - 1) >> 8), (uint8_t)(w - 1)};
   const uint8_t lines[] = {(uint8_t)(y >> 8), (uint8_t)y, (uint8_t)(y1 >> 8), (uint8_t)y1};
   command(0x2A, columns, 4);  // CASET
   command(0x2B, lines, 4);    // RASET
   command(0x2C);              // RAMWR
   spi_transaction_t &t = trans_[i];
   t = {};
-  t.length = (size_t)WIDTH * rows * 16;
+  t.length = (size_t)w * rows * 16;
   t.tx_buffer = buf_[i];
   t.user = (void *)1;
   spi_device_queue_trans(dev_, &t, portMAX_DELAY);

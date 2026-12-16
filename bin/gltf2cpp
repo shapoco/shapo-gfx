@@ -62,10 +62,11 @@ def clamp_int(v, lo, hi):
 
 
 def fmt_float(f):
+    # Six significant digits. A small value stays in exponent form
+    # (5.56962e-06f): rounding it to six decimals would leave one digit of it,
+    # which for the scale of packed positions moves the vertices.
     s = f"{f:.6g}"
-    if "e" in s or "E" in s:
-        s = f"{f:.6f}".rstrip("0").rstrip(".")
-    if "." not in s:
+    if "e" not in s and "." not in s and "n" not in s:
         s += ".0"
     return s + "f"
 

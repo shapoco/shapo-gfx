@@ -3,7 +3,8 @@
 
 // The Cheap Yellow Display (ESP32-2432S028R): panel and touch, ready to use.
 // The first start asks for a calibration (touch_calib.hpp) and keeps it in
-// NVS; so does a start with a finger on the screen.
+// NVS; so does a start with a finger on the screen. The calibration is done
+// upright and holds for the landscape picture as well.
 
 #include "panel_spi.hpp"
 #include "touch_xpt2046.hpp"
@@ -12,10 +13,14 @@ namespace cyd {
 
 class Board {
  public:
-  // False when the strip buffers do not fit
-  bool init(int stripH);
+  // False when the strip buffers do not fit. `landscape`: the screen is
+  // 320 x 240 after it (Panel::setLandscape()), else 240 x 320.
+  bool init(int stripH, bool landscape = false);
   Panel &panel() { return panel_; }
   Touch &touch() { return touch_; }
+  // True while the screen is touched, with the place in pixels of the
+  // picture, whichever way it is turned
+  bool readTouch(int &x, int &y);
 
  private:
   bool touchedAtStart();

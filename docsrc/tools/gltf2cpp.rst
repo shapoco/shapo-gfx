@@ -85,13 +85,15 @@ The tool writes the vertex count, index count, texture count, and approximate by
 Example Workflow
 ================================================================================
 
-The demo3d windmill is built as follows.
+The model of demo3d's "plant by the window" scene is built as follows (``make -C example/wasm/demo3d model``).
 
 .. code-block:: sh
 
-   python3 example/common/demo3d/model/make_windmill.py                 # generates windmill.glb (output from Blender etc. works the same)
-   bin/gltf2cpp --namespace windmill example/common/demo3d/model/windmill.glb \
-                example/common/demo3d/model/windmill.hpp
+   # generates plant_by_the_window.glb and its textures (output from Blender etc. works the same)
+   python3 assets/3d/plant_by_the_window/make_assets.py
+   bin/gltf2cpp --vertex-format packed --namespace plant_by_the_window_model \
+                assets/3d/plant_by_the_window/plant_by_the_window.glb \
+                example/common/demo3d/model/plant_by_the_window.hpp
 
 When exporting from Blender, use "glTF Binary (.glb)", embed the textures,
 and keep +Y up (the default).
