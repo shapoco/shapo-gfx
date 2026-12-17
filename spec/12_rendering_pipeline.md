@@ -72,7 +72,9 @@ the fixed-point one. Each attribute of a record is a plane: its value at the
 center of a reference pixel (column `xa` on the first row, next to the
 primitive) and its two per-pixel gradients, in the attribute's own format --
 depth 8.24 (NDC; with 16 bits a 2.14 value), color a 10.6 value with 8.8 gradients
-(0..255, evaluated in 8.8), texture coordinates 16.16 texels. It is
+(0..255, evaluated in 8.8), texture coordinates 16.16 texels (with
+`SHAPOGFX3D_COMPACT_RECORDS` the depth and texture gradients are 16-bit values
+with a per-plane shift, see [Record sizes](01_configuration.md#record-sizes)). It is
 evaluated at a pixel as `a0 + dx * (x - xa) + dy * (y - yMin)` in wrapping
 32-bit arithmetic: at any pixel the primitive covers, the true value lies
 within the range of its vertex values, so the sum is right even where a

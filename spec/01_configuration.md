@@ -37,6 +37,7 @@ defaulted inside `src/` (`src/gfx2d/internal.hpp`, `src/gfx3d/gfx3d.cpp`, the
 | `SHAPOGFX_ARCH_WORD_LOADS` | 1 on the ESP8266, else 0 | 1 reads the source pixels of a scaled or transformed `drawImage()` / `drawSilhouette()` (GRAY1 and the 16-bit formats) and the bits of `drawBitmap()` and of text as the aligned 32-bit word around them, for a core where an 8- or 16-bit load from constant data is slow (the ESP8266 emulates it in an exception handler when the data is in flash). Needs a little-endian CPU; same pixels either way (see [Architecture layer](02_architecture_layer.md)) |
 | `SHAPOGFX3D_FIXED_POINT` | 0 | Vertex stage and primitive setup in fixed point, for cores without an FPU (see [Fixed-point vertex stage](12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point)) |
 | `SHAPOGFX3D_DEPTH_BITS` | 32 | Depth resolution of the records: 32 (8.24) or 16 (a 2.14 value evaluated in 1.15, 4 bytes less per record with depth; see [Memory management](11_memory_management.md)) |
+| `SHAPOGFX3D_COMPACT_RECORDS` | 0 | Smaller primitive records (see [Record sizes](#record-sizes)): 1 stores the depth and texture-coordinate planes with 16-bit gradients, 2 also the edges of the header with 16-bit slopes; in the demo scenes 7 to 13% less triangle buffer at level 1 and 17 to 19% at level 2, for a 1 to 4% lower frame rate |
 | `SHAPOGFX3D_TEXTURE` | 1 | Texture and environment mapping |
 | `SHAPOGFX3D_GOURAUD` | 1 | Gouraud shading; 0 selects flat shading |
 | `SHAPOGFX3D_BLEND` | 1 | Translucency |
@@ -110,15 +111,17 @@ costs no more than one of a build without the feature. Bytes per record on a
 indexes it (8 bytes with one render context, see
 [Memory management](11_memory_management.md#triangle-buffer)):
 
-| Record | Bytes | Selected by |
-|---|---|---|
-| header and flat color | 44 | — |
-| + depth plane | 56 (52) | a layer without `LayerFlags::NO_DEPTH` |
-| + interpolated color | 72 (68) | three differing vertex colors (`SHAPOGFX3D_GOURAUD`) |
-| + texture coordinates | 100 (96) | a textured material (`SHAPOGFX3D_TEXTURE`) |
-| all of them | 116 (112) | |
+| Record | Bytes | `COMPACT_RECORDS` 1 | 2 | Selected by |
+|---|---|---|---|---|
+| header and flat color | 44 | 44 | 36 | — |
+| + depth plane | 56 (52) | 52 | 44 | a layer without `LayerFlags::NO_DEPTH` |
+| + interpolated color | 72 (68) | 68 | 60 | three differing vertex colors (`SHAPOGFX3D_GOURAUD`) |
+| + texture coordinates | 100 (96) | 84 | 76 | a textured material (`SHAPOGFX3D_TEXTURE`) |
+| all of them | 116 (112) | 100 | 92 | |
 
-In parentheses: with `SHAPOGFX3D_DEPTH_BITS=16`. The header (40 bytes) holds the
+In parentheses: with `SHAPOGFX3D_DEPTH_BITS=16` (with `SHAPOGFX3D_COMPACT_RECORDS`
+the depth plane is 8 bytes at either depth resolution). The header (40 bytes, 32 at
+`SHAPOGFX3D_COMPACT_RECORDS` level 2) holds the
 edges or end points, a 16-bit sort key, the row range, the reference column of the
 planes and the rasterizer index; the texture pointer lives in the texture part
 together with the logarithms of the texture's width, height and stride (computed
@@ -133,6 +136,35 @@ do not fit, and such a primitive is stored flat in the color of its first vertex
 The 8.8 gradients drift by at most 1 of 255 levels in 512 pixels; the start value is
 made exact on the screen (see [Rendering pipeline](12_rendering_pipeline.md)), so a
 primitive that reaches far beyond it drifts no more than one inside it.
+
+`SHAPOGFX3D_COMPACT_RECORDS` trades a little precision and setup time for
+smaller records; the pictures are practically the same (a pixel here and there
+where two surfaces meet at nearly the same depth, or at the end of a line):
+
+- Level 1 stores the depth plane (with 32-bit depth) as an 8.24 value and two
+  16-bit gradients, and each texture-coordinate plane as a 32-bit value and two
+  16-bit gradients. A plane's gradients share a scale (a shift of 0..15 bits,
+  chosen per plane and record so that the larger one fits); the depth plane keeps
+  its shift in the low 4 bits of the value, the texture part in two bytes, and the
+  logarithms of the texture's width and height share a byte (8 bytes less with
+  depth, 12 with texture coordinates). The rounding error of a gradient grows
+  linearly from the reference column of the record, where the value is exact on
+  the screen, by at most 2^-15 of the gradient per pixel: 512 pixels away a
+  texture coordinate is off by 1/64 of its step per pixel.
+- Level 2 also packs the header's geometry into 18 bytes instead of 26 (the edges
+  and the reference column; 8 bytes less in every record): each of the three edges of a triangle keeps its 16.16
+  x on its first row, whose 5 low bits (1/2048 px) hold the exponent of the
+  edge's slope, and a 16-bit mantissa of the slope. A slope is rounded to 15
+  significant bits of its magnitude (an edge of one pixel per row drifts by at
+  most 1/64 px over 512 rows), and it is
+  the same for both triangles that share an edge, because the edge's start, slope
+  and first row are computed from its two end points only: adjacent triangles
+  still meet without gaps or overlap. The reference column of the planes is the
+  integer part of the third edge's x; lines and points use the same 18 bytes in
+  their own way.
+
+Every level is a build option of `src/gfx3d/gfx3d.cpp` only, with the same API;
+`primitiveBytes()` and the statistics report the sizes of the build at hand.
 
 Turning a feature off removes the corresponding layouts and their code. A span
 is 16 bytes in every configuration -- its pixel range, its layer and pointers to

@@ -235,16 +235,23 @@ is the same size as in a build with both removed.
 Record sizes in bytes on a 32-bit target at the default perspective correction level (the record alone; each primitive also takes an entry of 8 bytes with one render context):
 
 .. csv-table::
-   :header: "Record", "Bytes", "Chosen when"
+   :header: "Record", "Bytes", "Compact 1", "Compact 2", "Chosen when"
 
-   "Header and solid color", "44", "—"
-   "+ Depth plane", "56 (52)", "Layer without ``LayerFlags::NO_DEPTH``"
-   "+ Interpolated color", "72 (68)", "The 3 vertex colors differ (``SHAPOGFX3D_GOURAUD``)"
-   "+ Texture coordinates", "100 (96)", "Textured material (``SHAPOGFX3D_TEXTURE``)"
-   "All", "116 (112)", ""
+   "Header and solid color", "44", "44", "36", "—"
+   "+ Depth plane", "56 (52)", "52", "44", "Layer without ``LayerFlags::NO_DEPTH``"
+   "+ Interpolated color", "72 (68)", "68", "60", "The 3 vertex colors differ (``SHAPOGFX3D_GOURAUD``)"
+   "+ Texture coordinates", "100 (96)", "84", "76", "Textured material (``SHAPOGFX3D_TEXTURE``)"
+   "All", "116 (112)", "100", "92", ""
 
 Values in parentheses are for ``SHAPOGFX3D_DEPTH_BITS=16``. 16-bit depth shrinks the depth plane from 12 bytes to 8 bytes,
 but the boundary of surfaces intersecting far away may shift slightly.
+
+The columns "Compact 1" and "Compact 2" are the sizes with ``SHAPOGFX3D_COMPACT_RECORDS``.
+Level 1 stores the gradients of the depth plane and of the texture coordinates as 16-bit values with a shift per plane
+(the depth plane becomes 8 bytes at either depth precision, the texture part 12 bytes smaller).
+Level 2 also stores the edge slopes of the header as 16-bit mantissas whose exponents sit in the low 5 bits of the edge x coordinates, making every record 8 bytes smaller.
+Adjacent triangles still meet without gaps or overlaps, and the picture is practically the same (a pixel here and there where surfaces meet at nearly the same depth, or at line ends).
+In the demo scenes the triangle buffer shrinks by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate (the setup packs the records, and the spans unpack them).
 Interpolated colors are held as 8.8 gradients, so steep color changes exceeding 127 levels per pixel (such as a thin triangle seen edge-on)
 are drawn in the solid color of the first vertex.
 
@@ -275,7 +282,7 @@ For example, with a 128 KB arena at 480x320, the triangle buffer is about 111 KB
 holding about 910 full records, or about 1410 typical records of lit meshes (depth + interpolated color).
 Note that records are referenced by 16-bit offsets, so the triangle buffer has an upper limit.
 ``init()`` chooses the offset unit from the region size: 4 bytes up to 256 KB (records need no padding),
-8 bytes up to 512 KB (44 / 60 / 100 / 116-byte records grow by 4 bytes), and 16 bytes up to 1 MB
+8 bytes up to 512 KB (44 / 60 / 100 / 116-byte records grow by 4 bytes; with ``SHAPOGFX3D_COMPACT_RECORDS`` every record does), and 16 bytes up to 1 MB
 (any arena beyond that is unused).
 
 The span pool can be set explicitly with ``Config::spanCapacity``. Overflowing spans are not drawn and leave holes in the image,

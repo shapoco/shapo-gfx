@@ -222,6 +222,15 @@ menu "ShapoGFX"
                 bool "16 bits (4 bytes less per record with depth)"
         endchoice
 
+        config SHAPOGFX3D_COMPACT_RECORDS
+            int "Compact primitive records (0, 1 or 2)"
+            range 0 2
+            default 0
+            help
+                Smaller records in the triangle buffer, at some cost in
+                speed. 1: 16-bit gradients for the depth and texture planes.
+                2: also the edges of the record header.
+
         config SHAPOGFX3D_STACK_DEPTH
             int "Levels of the matrix stack"
             range 1 256

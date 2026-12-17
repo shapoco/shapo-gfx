@@ -31,7 +31,8 @@ addressed by a 16-bit offset in units of 4, 8 or 16 bytes, the unit chosen by
 `init()` as the smallest that reaches the whole region: a region of 256 KB or
 less keeps the 4-byte unit (no record needs padding, every record size being a
 multiple of 4), up to 512 KB records are padded to 8 bytes (the 44-, 60-, 100- and
-116-byte records cost 4 bytes more) and up to 1 MB to 16 bytes; a larger arena leaves
+116-byte records cost 4 bytes more, and with `SHAPOGFX3D_COMPACT_RECORDS` every
+record does) and up to 1 MB to 16 bytes; a larger arena leaves
 the excess unused. `primitiveBytes(depth, smooth, textured)` returns what one
 primitive takes (its record and its entry) in the build and configuration at hand,
 for applications that size their arena from a scene budget.

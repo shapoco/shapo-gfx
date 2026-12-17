@@ -142,6 +142,22 @@
 static_assert(SHAPOGFX3D_DEPTH_BITS == 32 || SHAPOGFX3D_DEPTH_BITS == 16,
               "SHAPOGFX3D_DEPTH_BITS must be 32 or 16");
 
+// Compact primitive records: 0 (off), 1 or 2. At level 1 the gradients of
+// the depth plane (with 32-bit depth) and of the texture planes are stored
+// in 16 bits with a shift per record, which takes 4 bytes from a record with
+// depth and 12 from a textured one; the planes are made exact at a column of
+// the screen, so the rounding shifts a plane by a few hundredths of a pixel
+// at most.
+#ifndef SHAPOGFX3D_COMPACT_RECORDS
+#define SHAPOGFX3D_COMPACT_RECORDS 0
+#endif
+static_assert(SHAPOGFX3D_COMPACT_RECORDS >= 0 &&
+                  SHAPOGFX3D_COMPACT_RECORDS <= 2,
+              "SHAPOGFX3D_COMPACT_RECORDS must be 0, 1 or 2");
+#define SHAPOGFX3D_COMPACT_Z \
+  (SHAPOGFX3D_COMPACT_RECORDS >= 1 && SHAPOGFX3D_DEPTH_BITS == 32)
+#define SHAPOGFX3D_COMPACT_TEX (SHAPOGFX3D_COMPACT_RECORDS >= 1)
+
 // Attribute put on the rasterization side -- render() and everything it
 // calls per span -- so that a platform can place just that code somewhere
 // fast. About 14 KB on a Cortex-M0+. The Pico SDK keeps .time_critical.*
@@ -325,6 +341,22 @@ struct PointGeo {
   int32_t x0, size;
 };
 
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+// The same in 18 bytes (compact records, level 2), as the members gw (three
+// words) and gm (three 16-bit values) of the header -- not a struct, which
+// would be padded to 20 bytes. A slope or dxdy is a mantissa m << an exponent kept in
+// the 5 low bits of a word (below 2^-11 px of the x stored there), and the
+// 16 high bits of w[2] are always the reference column of the planes
+// (refColumn()):
+// - triangle: gw[k] = the x of edge k as in TriGeo with its exponent,
+//   gm[k] = its mantissa (TriGeo's slope, rounded to 16 significant bits)
+// - line: gw[0] = ax with the exponent of dxdy, gw[1] = bx, gm[0] = dxdy's
+//   mantissa, gm[1] and gm[2] = the rows of ay and by, and the 16 low bits
+//   of gw[2] their fractions in 1/256 px (ay in the low byte); xRef is
+//   computed from these when a span is built
+// - point: gw[0] = x0, gw[1] = size, gw[2] = x0 << 16
+#endif
+
 // A triangle, line or point after setup.
 //
 // Only the attributes a primitive actually has are stored, so a record is 44
@@ -334,15 +366,22 @@ struct PointGeo {
 // a fixed order and are reached through the record type, which the
 // rasterizer and fragNearer() recover from the header.
 struct TriHead {
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  int32_t gw[3];  // geometry, see above
+  int16_t gm[3];
+#else
   union {
     TriGeo tri;
     LineGeo line;
     PointGeo point;
   } geo;
+#endif
   int16_t sortKey;     // ascending = farther first (see sortKeyOf())
   coord_t yMin, yMax;  // range of scanlines crossed (inclusive), on screen
   coord_t yMid;        // triangles: first row of edge [1]
-  int16_t xa;          // column of the planes' reference pixel (row: yMin)
+#if SHAPOGFX3D_COMPACT_RECORDS < 2
+  int16_t xa;  // column of the planes' reference pixel (row: yMin)
+#endif
   uint8_t flags;       // TriFlags
   uint8_t alpha64;     // opacity (0..64)
   uint8_t rasterFn;    // index of the rasterizer (tex * 6 + blend * 2 + flat)
@@ -357,6 +396,32 @@ static_assert(sizeof(TriHead) == (offsetof(TriHead, shader) + 3) / 4 * 4,
               "the shader handle must not make the records larger");
 #endif
 
+// Column of the planes' reference pixel (row: yMin)
+static inline int refColumn(const TriHead &h) {
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  return h.gw[2] >> 16;
+#else
+  return h.xa;
+#endif
+}
+
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+// A slope or gradient s (16.16, any value) as mantissa << exponent: the
+// smallest exponent (0..17) that brings the rounded mantissa into 16 bits
+static inline int slopeExponent(int32_t s) {
+  const uint32_t m = s < 0 ? 0u - (uint32_t)s : (uint32_t)s;
+  if (m <= 32767u) return 0;
+  int e = 17 - __builtin_clz(m);
+  if (((m >> (e - 1)) + 1) >> 1 > 32767u) e++;
+  return e;
+}
+static inline int16_t slopeMantissa(int32_t s, int e) {
+  if (e == 0) return (int16_t)s;
+  const int32_t q = ((s >> (e - 1)) + 1) >> 1;
+  return (int16_t)(q > 32767 ? 32767 : q);  // INT32_MIN >> 17: fits
+}
+#endif
+
 // Optional parts of a record, in this order. The two "absent" types differ so
 // that a record can leave out both.
 struct PartNoZ {};
@@ -369,6 +434,12 @@ struct PartZ {
   // uses the 16 bits; evaluated in 1.15 (see depthAt())
   int16_t z0, zdx, zdy;
   uint8_t zsh;  // 0..14
+#elif SHAPOGFX3D_COMPACT_Z
+  // NDC depth 8.24: the value at the reference pixel with the shift of the
+  // gradients (0..15) in its 4 low bits, and the gradients >> that shift
+  // (see packDepth() and depthAt())
+  int32_t z0;
+  int16_t zdx, zdy;
 #else
   Plane z;  // NDC depth, 8.24
 #endif
@@ -389,16 +460,52 @@ struct PartFlat {
 // rounded down to a power of two, and log2s is the logarithm of the stride
 // where the SIO interpolator of the RP2 can walk the texture (a power of two
 // up to 2^16 bytes, at least 2 texels each way), else TEX_NO_INTERP.
+//
+// The planes are (u/w, v/w, 1/w) with perspective correction (see IW_NORM),
+// else (u, v) in 16.16 texels; texAt() and texDx() evaluate them in either
+// record format.
+static constexpr int TEX_PLANES = SHAPOGFX3D_PERSPECTIVE >= 1 ? 3 : 2;
 struct PartTex {
   const Texture *tex;
-#if SHAPOGFX3D_PERSPECTIVE >= 1
-  Plane uw, vw, iw;  // (u/w, v/w, 1/w), see IW_NORM
+#if SHAPOGFX3D_COMPACT_TEX
+  // The values at the reference pixel and the gradients >> a shift per
+  // plane (u in the low 4 bits of shUV, v in the high ones); the logarithms
+  // of width (low 4 bits) and height share log2wh
+  int32_t a0[TEX_PLANES];
+  int16_t dx[TEX_PLANES], dy[TEX_PLANES];
+  uint8_t log2wh, log2s;
+  uint8_t shUV, shW;
 #else
-  Plane u, v;  // texels, 16.16
-#endif
+  Plane p[TEX_PLANES];
   uint8_t log2w, log2h, log2s;
+#endif
 };
 static constexpr uint8_t TEX_NO_INTERP = 0xFF;
+
+#if SHAPOGFX3D_COMPACT_TEX
+static inline int texShift(const PartTex &t, int k) {
+  return k == 0 ? (t.shUV & 15) : (k == 1 ? (t.shUV >> 4) : t.shW);
+}
+static inline int texLog2W(const PartTex &t) { return t.log2wh & 15; }
+static inline int texLog2H(const PartTex &t) { return t.log2wh >> 4; }
+// Gradient along x of texture plane k
+static inline int32_t texDx(const PartTex &t, int k) {
+  return (int32_t)((uint32_t)(int32_t)t.dx[k] << texShift(t, k));
+}
+// Value of texture plane k at offset (ox, oy) from the reference pixel
+static inline int32_t texAt(const PartTex &t, int k, int ox, int oy) {
+  const uint32_t d = (uint32_t)(int32_t)t.dx[k] * (uint32_t)ox +
+                     (uint32_t)(int32_t)t.dy[k] * (uint32_t)oy;
+  return (int32_t)((uint32_t)t.a0[k] + (d << texShift(t, k)));
+}
+#else
+static inline int texLog2W(const PartTex &t) { return t.log2w; }
+static inline int texLog2H(const PartTex &t) { return t.log2h; }
+static inline int32_t texDx(const PartTex &t, int k) { return t.p[k].dx; }
+static inline int32_t texAt(const PartTex &t, int k, int ox, int oy) {
+  return t.p[k].at(ox, oy);
+}
+#endif
 
 // D: the layer has a depth plane, G: interpolated (Gouraud) color, T: textured
 template <bool D, bool G, bool T>
@@ -434,7 +541,7 @@ static constexpr size_t texPartOffset(bool depth) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
 #endif
-#if SHAPOGFX3D_DEPTH_BITS == 16
+#if SHAPOGFX3D_DEPTH_BITS == 16 || SHAPOGFX3D_COMPACT_Z
 #define SHAPOGFX3D_Z_FIRST z0
 #else
 #define SHAPOGFX3D_Z_FIRST z
@@ -1801,8 +1908,39 @@ static inline bool packSmooth(const PlaneSet &ps, int anchor, PartSmooth &out) {
   return true;
 }
 
-// The depth plane (8.24) in the record format
-static inline void packDepth(const Plane &p, PartZ &out) {
+#if SHAPOGFX3D_COMPACT_Z || SHAPOGFX3D_COMPACT_TEX
+// Gradients in 16 bits with a shift (compact records): the smallest shift
+// (0..15) that brings a gradient of magnitude m into 16 bits, the gradient
+// rounded at that shift, and the value at the reference pixel that makes the
+// rounded plane exact at the anchor (see storePrimitive()), so that the
+// rounding, at most 2^-16 of the larger gradient per pixel, adds up over the
+// screen at most and not over the distance of a reference pixel far beyond
+// it.
+static inline int gradShift(uint32_t m) {
+  if (m <= 32767u) return 0;
+  int sh = 17 - __builtin_clz(m);  // m >> sh is below 2^15
+  if (((m >> (sh - 1)) + 1) >> 1 > 32767u) sh++;  // rounded up to 2^15
+  return sh < 15 ? sh : 15;
+}
+static inline uint32_t absU(int32_t v) {
+  return v < 0 ? 0u - (uint32_t)v : (uint32_t)v;
+}
+static inline int16_t gradRound(int32_t v, int sh) {
+  // |v| <= GRAD_LIMIT: the rounding stays within 32 bits
+  const int32_t q = sh ? ((v >> (sh - 1)) + 1) >> 1 : v;
+  return (int16_t)(q < -32767 ? -32767 : (q > 32767 ? 32767 : q));
+}
+static inline int32_t anchoredValue(const Plane &p, int16_t dx, int sh,
+                                    int anchor) {
+  const uint32_t err = (uint32_t)p.dx - ((uint32_t)(int32_t)dx << sh);
+  return (int32_t)((uint32_t)p.a0 + err * (uint32_t)anchor);
+}
+#endif
+
+// The depth plane (8.24) in the record format. `anchor`: see
+// storePrimitive().
+static inline void packDepth(const Plane &p, int anchor, PartZ &out) {
+  (void)anchor;
 #if SHAPOGFX3D_DEPTH_BITS == 16
   auto clamp16 = [](int32_t v) {
     return (int16_t)(v < -32767 ? -32767 : (v > 32767 ? 32767 : v));
@@ -1828,10 +1966,46 @@ static inline void packDepth(const Plane &p, PartZ &out) {
     out.zdy = (int16_t)dy;
     out.zsh = (uint8_t)sh;
   }
+#elif SHAPOGFX3D_COMPACT_Z
+  const int sh = gradShift(std::max(absU(p.dx), absU(p.dy)));
+  out.zdx = gradRound(p.dx, sh);
+  out.zdy = gradRound(p.dy, sh);
+  // The low 4 bits (below 2^-20 NDC) carry the shift
+  const uint32_t z0 = (uint32_t)anchoredValue(p, out.zdx, sh, anchor) + 8u;
+  out.z0 = (int32_t)((z0 & ~15u) | (uint32_t)sh);
 #else
   out.z = p;
 #endif
 }
+
+#if SHAPOGFX3D_TEXTURE
+// The texture planes in the record format. `anchor`: see storePrimitive().
+static inline void packTex(const PlaneSet &ps, int anchor, PartTex &out) {
+  out.tex = ps.tex;
+  out.log2s = ps.log2s;
+#if SHAPOGFX3D_COMPACT_TEX
+  out.log2wh = (uint8_t)(ps.log2w | (ps.log2h << 4));  // sizes below 2^16
+  int sh[3] = {0, 0, 0};
+  for (int k = 0; k < TEX_PLANES; k++) {
+    const Plane &p = ps.p[A_T0 + k];
+    sh[k] = gradShift(std::max(absU(p.dx), absU(p.dy)));
+  }
+  out.shUV = (uint8_t)(sh[0] | (sh[1] << 4));
+  out.shW = (uint8_t)sh[2];
+  for (int k = 0; k < TEX_PLANES; k++) {
+    const Plane &p = ps.p[A_T0 + k];
+    out.dx[k] = gradRound(p.dx, sh[k]);
+    out.dy[k] = gradRound(p.dy, sh[k]);
+    out.a0[k] = anchoredValue(p, out.dx[k], sh[k], anchor);
+  }
+#else
+  (void)anchor;
+  out.log2w = ps.log2w;
+  out.log2h = ps.log2h;
+  for (int k = 0; k < TEX_PLANES; k++) out.p[k] = ps.p[A_T0 + k];
+#endif
+}
+#endif
 
 // Write the record of a primitive whose header and planes are complete. A
 // smooth primitive whose color gradients do not fit the record is stored
@@ -1839,10 +2013,11 @@ static inline void packDepth(const Plane &p, PartZ &out) {
 void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
                                 bool smooth, bool textured) {
   PartSmooth sm = {};
-  // The anchor of the colors: the reference column, or the nearest column
-  // of the screen when it lies beyond (yMin is a row of the screen already)
+  // The anchor of the planes stored with rounded gradients: the reference
+  // column, or the nearest column of the screen when it lies beyond (yMin is
+  // a row of the screen already)
   const int anchor =
-      std::max(0, std::min((int)screenW_ - 1, (int)h.xa)) - h.xa;
+      std::max(0, std::min((int)screenW_ - 1, refColumn(h))) - refColumn(h);
   const bool flattened = smooth && !packSmooth(ps, anchor, sm);
   if (flattened) smooth = false;
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
@@ -1857,7 +2032,7 @@ void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
       t.flags |= TriFlags::FLAT;
       t.rasterFn |= 1;
     }
-    if constexpr (R::HAS_DEPTH) packDepth(ps.p[A_Z], t);
+    if constexpr (R::HAS_DEPTH) packDepth(ps.p[A_Z], anchor, t);
     if constexpr (R::SMOOTH) {
       static_cast<PartSmooth &>(t) = sm;
     } else {
@@ -1865,20 +2040,7 @@ void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
       t.g = ps.fg;
       t.b = ps.fb;
     }
-    if constexpr (R::TEXTURED) {
-      t.tex = ps.tex;
-      t.log2w = ps.log2w;
-      t.log2h = ps.log2h;
-      t.log2s = ps.log2s;
-#if SHAPOGFX3D_PERSPECTIVE >= 1
-      t.uw = ps.p[A_T0];
-      t.vw = ps.p[A_T1];
-      t.iw = ps.p[A_T2];
-#else
-      t.u = ps.p[A_T0];
-      t.v = ps.p[A_T1];
-#endif
-    }
+    if constexpr (R::TEXTURED) packTex(ps, anchor, t);
   });
   triCount_++;
 }
@@ -2004,16 +2166,40 @@ __attribute__((noinline)) static bool triangleGeometry(const int32_t *x,
   h.yMax = (coord_t)yMax;
   h.yMid = (coord_t)yMid;
 
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  // The slopes rounded to 16 significant bits first, and the edges from
+  // those. An edge depends on its end points only and starts on the same
+  // row in every triangle that has it (the row of its upper end, or row 0
+  // above the screen), so the rounding leaves no gap between two triangles.
+  TriHead &g = h;
+  int32_t sl[3];
+  int ex[3];
+  for (int k = 0; k < 3; k++) {
+    ex[k] = slopeExponent(slopes[k]);
+    g.gm[k] = slopeMantissa(slopes[k], ex[k]);
+    sl[k] = (int32_t)((uint32_t)(int32_t)g.gm[k] << ex[k]);
+  }
+  const int32_t ex0 = edgeX(x[0], y[0], sl[0], yMin);
+  const int32_t ex1 = edgeX(x[1], y[1], sl[1], yMid);
+  const int32_t ex2 = edgeX(x[0], y[0], sl[2], yMin);
+  // The exponents take the 5 low bits; the column (x >> 16) is unchanged
+  g.gw[0] = (int32_t)(((uint32_t)ex0 & ~31u) | (uint32_t)ex[0]);
+  g.gw[1] = (int32_t)(((uint32_t)ex1 & ~31u) | (uint32_t)ex[1]);
+  g.gw[2] = (int32_t)(((uint32_t)ex2 & ~31u) | (uint32_t)ex[2]);
+  const int32_t longSlope = sl[2];
+#else
   TriGeo &g = h.geo.tri;
   for (int k = 0; k < 3; k++) g.slope[k] = slopes[k];
   g.x[0] = edgeX(x[0], y[0], g.slope[0], yMin);
   g.x[1] = edgeX(x[1], y[1], g.slope[1], yMid);
   g.x[2] = edgeX(x[0], y[0], g.slope[2], yMin);
+  h.xa = referenceColumn(g.x[2]);
+  const int32_t longSlope = g.slope[2];
+#endif
   // The long edge is on the left when the middle vertex lies to its right
-  if (x[0] + (mulFit(g.slope[2], (int64_t)y[1] - y[0]) >> FP_SHIFT) < x[1]) {
+  if (x[0] + (mulFit(longSlope, (int64_t)y[1] - y[0]) >> FP_SHIFT) < x[1]) {
     h.flags |= TriFlags::LEFT_LONG;
   }
-  h.xa = referenceColumn(g.x[2]);
   return true;
 }
 
@@ -2078,7 +2264,7 @@ __attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
                              x20,
                              y20,
                              1.0f / det,
-                             (float)h.xa + 0.5f - p0->x,
+                             (float)refColumn(h) + 0.5f - p0->x,
                              (float)h.yMin + 0.5f - p0->y};
   for (int k = 0; k < A_COUNT; k++) {
     if (attrs & (1u << k)) ps.p[k] = solve(p0->a[k], p1->a[k], p2->a[k]);
@@ -2126,6 +2312,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
                       (c.sv.sx - a.sv.sx) * (b.sv.sy - a.sv.sy);
   if (area2 == 0.0f) return;
   if (area2 > 0.0f && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
+
 
   // A vertex beyond the guard band takes the clipping variant
   auto inside = [](const CachedVertex &v) {
@@ -2358,7 +2545,7 @@ __attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
   int32_t slopes[3];
   edgeSlopes(x, y, slopes);
   if (!triangleGeometry(x, y, slopes, screenH, h)) return false;
-  solve.rx = ((int64_t)h.xa * (1 << FP_SHIFT) + FP_HALF) - x[0];
+  solve.rx = ((int64_t)refColumn(h) * (1 << FP_SHIFT) + FP_HALF) - x[0];
   solve.ry = (((int64_t)h.yMin << FP_SHIFT) + FP_HALF) - y[0];
   for (int k = 0; k < A_COUNT; k++) {
     if (attrs & (1u << k)) ps.p[k] = solve(p0->a[k], p1->a[k], p2->a[k]);
@@ -2378,6 +2565,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
                         mulFit(d(c.sv.sx, a.sv.sx), d(b.sv.sy, a.sv.sy));
   if (area2 == 0) return;
   if (area2 > 0 && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
+
 
     // Interpolated color only where the three vertex colors differ; the record
     // of a flat triangle holds one color instead of three planes
@@ -2562,12 +2750,7 @@ __attribute__((noinline)) static bool setupLine(const LineEnd &e0,
   const int64_t dx = (int64_t)q.x - p.x, dy = (int64_t)q.y - p.y;  // dy >= 0
   const bool steep = dy >= (dx < 0 ? -dx : dx);
   if (steep) h.flags |= TriFlags::STEEP;
-  LineGeo &g = h.geo.line;
-  g.ax = p.x;
-  g.ay = p.y;
-  g.bx = q.x;
-  g.by = q.y;
-  g.dxdy = dy > 0 ? divQ(dx, dy, FP_SHIFT, SLOPE_MAX) : 0;
+  const int32_t dxdy = dy > 0 ? divQ(dx, dy, FP_SHIFT, SLOPE_MAX) : 0;
   // x of the line at y (16.16), exactly from the end points
   auto xAt = [&](int64_t y) -> int32_t {
     if (dy <= 0) return p.x;
@@ -2575,14 +2758,32 @@ __attribute__((noinline)) static bool setupLine(const LineEnd &e0,
                                         dy >> LINE_DROP, 0, INT32_MAX),
                     SCREEN_MAX);
   };
+  // Reference pixel: on the segment, in row yMin
+  const int64_t yRef = ((int64_t)yMin << FP_SHIFT) + FP_HALF;
+  const int xa =
+      referenceColumn(xAt(yRef < p.y ? p.y : (yRef > q.y ? q.y : yRef)));
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  const int e = slopeExponent(dxdy);
+  h.gm[0] = slopeMantissa(dxdy, e);
+  h.gw[0] = (int32_t)(((uint32_t)p.x & ~31u) | (uint32_t)e);
+  h.gw[1] = q.x;
+  h.gm[1] = (int16_t)(p.y >> FP_SHIFT);
+  h.gm[2] = (int16_t)(q.y >> FP_SHIFT);
+  h.gw[2] = (int32_t)(((uint32_t)xa << 16) | (((uint32_t)q.y >> 8) & 0xFF) << 8 |
+                     (((uint32_t)p.y >> 8) & 0xFF));
+#else
+  LineGeo &g = h.geo.line;
+  g.ax = p.x;
+  g.ay = p.y;
+  g.bx = q.x;
+  g.by = q.y;
+  g.dxdy = dxdy;
   const int64_t r0 = p.y >> FP_SHIFT;  // floor(ay)
   g.xRef = steep ? xAt(r0 * (1 << FP_SHIFT) + FP_HALF)
                  : xAt((r0 + 1) * (1 << FP_SHIFT));
-
-  // Reference pixel: on the segment, in row yMin
-  const int64_t yRef = ((int64_t)yMin << FP_SHIFT) + FP_HALF;
-  h.xa = referenceColumn(xAt(yRef < p.y ? p.y : (yRef > q.y ? q.y : yRef)));
-  const int64_t ox = ((int64_t)h.xa * (1 << FP_SHIFT) + FP_HALF) - p.x;
+  h.xa = (int16_t)xa;
+#endif
+  const int64_t ox = ((int64_t)xa * (1 << FP_SHIFT) + FP_HALF) - p.x;
   const int64_t oy = yRef - p.y;
 
   // Attributes vary along the major axis: per row for steep lines, per
@@ -2772,13 +2973,22 @@ void Graphics3D::emitPoint(const UnlitVertex &a, const Material *mat) {
 
   TriHead h;
   unlitHeader(h, mat, TriFlags::POINT, false);
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  h.gw[0] = x0;
+  h.gw[1] = size;
+  h.gw[2] = (int32_t)((uint32_t)x0 << 16);
+  h.gm[0] = h.gm[1] = h.gm[2] = 0;
+#else
   h.geo.point.x0 = x0;
   h.geo.point.size = size;
+#endif
   h.sortKey = sortKey;
   h.yMin = (coord_t)yMin;
   h.yMax = (coord_t)yMax;
   h.yMid = h.yMin;
+#if SHAPOGFX3D_COMPACT_RECORDS < 2
   h.xa = (int16_t)x0;
+#endif
   h.layer = layerByte();
   PlaneSet ps;
   ps.p[A_Z] = {z, 0, 0};
@@ -3370,11 +3580,15 @@ static inline void spanAdvance(Span &sp, int n) {
 // layout (TriRec<true, G, T>).
 static inline int32_t depthAt(const TriHead &h, int x, int yi) {
   const PartZ &z = static_cast<const TriRec<true, false, false> &>(h);
-  const int ox = x - h.xa, oy = yi - h.yMin;
+  const int ox = x - refColumn(h), oy = yi - h.yMin;
 #if SHAPOGFX3D_DEPTH_BITS == 16
   const int32_t d = (int32_t)((uint32_t)(int32_t)z.zdx * (uint32_t)ox +
                               (uint32_t)(int32_t)z.zdy * (uint32_t)oy);
   return (int32_t)z.z0 * 2 + (d >> z.zsh);
+#elif SHAPOGFX3D_COMPACT_Z
+  const uint32_t d = (uint32_t)(int32_t)z.zdx * (uint32_t)ox +
+                     (uint32_t)(int32_t)z.zdy * (uint32_t)oy;
+  return (int32_t)((uint32_t)z.z0 + (d << (z.z0 & 15)));
 #else
   return z.z.at(ox, oy);
 #endif
@@ -3559,11 +3773,19 @@ static SHAPOGFX3D_HOT_ATTR void clipTranslucent(RenderContext &rc, int capacity,
 // middle->bottom edge the rows from yMid on)
 static inline bool makeTriSpan(const TriHead &t, int yi, int rx0, int rx1,
                                Span &out) {
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  auto edge = [&](int k, int row0) {
+    const int32_t w = t.gw[k];
+    const uint32_t s = (uint32_t)(int32_t)t.gm[k] << (w & 31);
+    return (int32_t)((uint32_t)w + s * (uint32_t)(yi - row0));
+  };
+#else
   const TriGeo &g = t.geo.tri;
   auto edge = [&](int k, int row0) {
     return (int32_t)((uint32_t)g.x[k] +
                      (uint32_t)g.slope[k] * (uint32_t)(yi - row0));
   };
+#endif
   const int32_t xLong = edge(2, t.yMin);
   const int32_t xShort = (yi < t.yMid) ? edge(0, t.yMin) : edge(1, t.yMid);
   const bool leftLong = (t.flags & TriFlags::LEFT_LONG) != 0;
@@ -3586,7 +3808,27 @@ static inline bool makeTriSpan(const TriHead &t, int yi, int rx0, int rx1,
 // matches a Bresenham line. Both end points are drawn.
 static bool makeLineSpan(const TriHead &t, int yi, int rx0, int rx1,
                          Span &out) {
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  struct {
+    int32_t ax, ay, bx, by, dxdy, xRef;
+  } g;
+  g.ax = t.gw[0];
+  g.bx = t.gw[1];
+  g.ay = (int32_t)(((uint32_t)(int32_t)t.gm[1] << 16) |
+                   (((uint32_t)t.gw[2] & 0xFF) << 8));
+  g.by = (int32_t)(((uint32_t)(int32_t)t.gm[2] << 16) |
+                   ((uint32_t)t.gw[2] & 0xFF00));
+  g.dxdy = (int32_t)((uint32_t)(int32_t)t.gm[0] << (t.gw[0] & 31));
+  {
+    // x at the center of row floor(ay) (steep) or at y = floor(ay) + 1
+    const int32_t y = (int32_t)((uint32_t)(int32_t)t.gm[1] << 16) +
+                      ((t.flags & TriFlags::STEEP) ? FP_HALF : (1 << 16));
+    g.xRef = (int32_t)((uint32_t)g.ax +
+                       (uint32_t)(((int64_t)g.dxdy * (y - g.ay)) >> FP_SHIFT));
+  }
+#else
   const LineGeo &g = t.geo.line;
+#endif
   const int r0 = g.ay >> FP_SHIFT;  // row of a
   auto xAtRow = [&](int k) {        // x at row (r0 + k) of xRef's kind
     return (int32_t)((uint32_t)g.xRef + (uint32_t)g.dxdy * (uint32_t)k);
@@ -3642,8 +3884,13 @@ static bool makeLineSpan(const TriHead &t, int yi, int rx0, int rx1,
 // Point: a square with its leftmost column at x0
 static inline bool makePointSpan(const TriHead &t, int rx0, int rx1,
                                  Span &out) {
-  const int c0 = std::max((int)t.geo.point.x0, rx0);
-  const int c1 = std::min((int)t.geo.point.x0 + (int)t.geo.point.size, rx1);
+#if SHAPOGFX3D_COMPACT_RECORDS >= 2
+  const int x0 = t.gw[0], size = t.gw[1];
+#else
+  const int x0 = t.geo.point.x0, size = t.geo.point.size;
+#endif
+  const int c0 = std::max(x0, rx0);
+  const int c1 = std::min(x0 + size, rx1);
   if (c0 >= c1) return false;
   out.x0 = (coord_t)c0;
   out.x1 = (coord_t)c1;
@@ -3940,17 +4187,17 @@ struct PerspDiv {
 static inline void spanTexAffine(const PartTex &t, int ox, int oy, int n,
                                  int32_t &u, int32_t &v, int32_t &du,
                                  int32_t &dv) {
-  const int32_t uw = t.uw.at(ox, oy), vw = t.vw.at(ox, oy);
-  const int32_t iw = t.iw.at(ox, oy);
+  const int32_t uw = texAt(t, 0, ox, oy), vw = texAt(t, 1, ox, oy);
+  const int32_t iw = texAt(t, 2, ox, oy);
   const PerspDiv d0(iw);
   u = d0(uw);
   v = d0(vw);
   du = dv = 0;
   if (n > 1) {
     const int k = n - 1;
-    const PerspDiv d1(addWrap(iw, mulWrap(t.iw.dx, k)));
-    du = (d1(addWrap(uw, mulWrap(t.uw.dx, k))) - u) / k;
-    dv = (d1(addWrap(vw, mulWrap(t.vw.dx, k))) - v) / k;
+    const PerspDiv d1(addWrap(iw, mulWrap(texDx(t, 2), k)));
+    du = (d1(addWrap(uw, mulWrap(texDx(t, 0), k))) - u) / k;
+    dv = (d1(addWrap(vw, mulWrap(texDx(t, 1), k))) - v) / k;
   }
 }
 #endif
@@ -4005,16 +4252,16 @@ static SHAPOGFX3D_HOT_ATTR void spanAttrs(const TriHead &h, int ox, int oy,
   if constexpr (T) {
     const PartTex &t = *(const PartTex *)(rec + texPartOffset<G>(depth));
     st.tex = t.tex;
-    st.log2w = t.log2w;
-    st.log2h = t.log2h;
+    st.log2w = (uint8_t)texLog2W(t);
+    st.log2h = (uint8_t)texLog2H(t);
     st.log2s = t.log2s;
 #if SHAPOGFX3D_PERSPECTIVE == 2
-    st.uw = t.uw.at(ox, oy);
-    st.vw = t.vw.at(ox, oy);
-    st.iw = t.iw.at(ox, oy);
-    st.duw = t.uw.dx;
-    st.dvw = t.vw.dx;
-    st.diw = t.iw.dx;
+    st.uw = texAt(t, 0, ox, oy);
+    st.vw = texAt(t, 1, ox, oy);
+    st.iw = texAt(t, 2, ox, oy);
+    st.duw = texDx(t, 0);
+    st.dvw = texDx(t, 1);
+    st.diw = texDx(t, 2);
     const PerspDiv d(st.iw);
     st.u = d(st.uw);
     st.v = d(st.vw);
@@ -4026,10 +4273,10 @@ static SHAPOGFX3D_HOT_ATTR void spanAttrs(const TriHead &h, int ox, int oy,
     // pixel and interpolated affinely in between
     spanTexAffine(t, ox, oy, n, st.u, st.v, st.du, st.dv);
 #else
-    st.u = t.u.at(ox, oy);
-    st.v = t.v.at(ox, oy);
-    st.du = t.u.dx;
-    st.dv = t.v.dx;
+    st.u = texAt(t, 0, ox, oy);
+    st.v = texAt(t, 1, ox, oy);
+    st.du = texDx(t, 0);
+    st.dv = texDx(t, 1);
 #endif
   }
 }
@@ -4341,7 +4588,8 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
   {
     const TriHead &h = *sp.tri;
     a64 = h.alpha64;
-    spanAttrs<!FLAT, TEX>(h, sp.x0 - h.xa, yi - h.yMin, n, col, st);
+    spanAttrs<!FLAT, TEX>(h, sp.x0 - refColumn(h), yi - h.yMin, n, col,
+                          st);
   }
   rasterAttrsT<B, T, FLAT, OUT>(line, x, n, a64, col, st);
 }
@@ -4558,7 +4806,7 @@ static inline const RasterFn *rasterTable(PixelFormat f) {
 static SHAPOGFX3D_HOT_ATTR void spanAttrsOf(const Span &sp, int yi, int n,
                                             SpanColor &col, SpanTex &st) {
   const TriHead &h = *sp.tri;
-  const int ox = sp.x0 - h.xa, oy = yi - h.yMin;
+  const int ox = sp.x0 - refColumn(h), oy = yi - h.yMin;
 #if SHAPOGFX3D_TEXTURE
   if (h.flags & TriFlags::TEX) {
 #if SHAPOGFX3D_GOURAUD
@@ -4614,7 +4862,8 @@ static SHAPOGFX3D_HOT_ATTR void shadeSpan(const SpanShaderContext &sc,
     const bool depth = !(h.layer & LayerId::NO_DEPTH);
     const size_t ofs = (h.flags & TriFlags::FLAT) ? texPartOffset<false>(depth)
                                                   : texPartOffset<true>(depth);
-    spanTexAffine(*(const PartTex *)((const uint8_t *)&h + ofs), sp.x0 - h.xa,
+    spanTexAffine(*(const PartTex *)((const uint8_t *)&h + ofs),
+                  sp.x0 - refColumn(h),
                   yi - h.yMin, n, args.u, args.v, args.du, args.dv);
 #else
     args.u = st.u, args.v = st.v, args.du = st.du, args.dv = st.dv;
@@ -4630,6 +4879,9 @@ static SHAPOGFX3D_HOT_ATTR void shadeSpan(const SpanShaderContext &sc,
 #if SHAPOGFX3D_DEPTH_BITS == 16
     args.z = (int32_t)((uint32_t)depthAt(h, sp.x0, yi) << (Z_SHIFT - 15));
     args.dz = (int32_t)z.zdx * (1 << (Z_SHIFT - 15)) / (1 << z.zsh);
+#elif SHAPOGFX3D_COMPACT_Z
+    args.z = depthAt(h, sp.x0, yi);
+    args.dz = (int32_t)((uint32_t)(int32_t)z.zdx << (z.z0 & 15));
 #else
     args.z = depthAt(h, sp.x0, yi);
     args.dz = z.z.dx;
