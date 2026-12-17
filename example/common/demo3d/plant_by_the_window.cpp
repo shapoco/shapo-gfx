@@ -72,8 +72,8 @@ constexpr float STALK_RADIUS = 0.0026f;
 struct DropPlace {
   float x, z, radius;
 };
-constexpr DropPlace DROP_PLACES[] = {{0.060f, 0.34f, 0.052f}, {-0.072f, 0.56f, 0.044f}, {0.035f, 0.78f, 0.036f},
-                                     {-0.030f, 0.24f, 0.040f}};
+constexpr DropPlace DROP_PLACES[] = {{0.060f, 0.34f, 0.026f}, {-0.072f, 0.56f, 0.022f}, {0.035f, 0.78f, 0.018f},
+                                     {-0.030f, 0.24f, 0.020f}};
 constexpr float leafletY(float z) { return -M::LEAFLET_SAG * z * z; }
 // Which of them a leaflet has (most have none)
 constexpr uint8_t DROP_SETS[][2] = {{0, 0}, {1, 0}, {0, 0}, {3, 0}, {0, 0}, {0, 0},
@@ -447,6 +447,9 @@ void dropVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16
 
 void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   constexpr uint32_t FIELDS = 0x07e0f81f;  // as in laceSpan()
+  // The ring is as wide in pixels as on drops of twice the size: from 0.48
+  // of the radius out (squared, in 1/256 of the radius)
+  constexpr int32_t RING_IN2 = 15250;
   // In 1/256 of the radius: the sun's image, up and to the right of the
   // middle and moved by the half vector, and the light gathered opposite
   const int32_t ix = 56 + (((a.r >> 16) - 128) >> 1), iy = 56 + (((a.g >> 16) - 128) >> 1);
@@ -465,10 +468,10 @@ void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
     uint32_t k;
     if (q2 < 2500) {
       k = image;  // the image itself
+    } else if (r2 > RING_IN2) {
+      k = ring * (uint32_t)(r2 - RING_IN2) * 19 >> 20;  // the ring, light at the edge
     } else if (q2 < 10000) {
       k = glow * (uint32_t)(10000 - q2) >> 13;  // fading around it
-    } else if (r2 > 36000) {
-      k = ring * (uint32_t)(r2 - 36000) >> 15;  // the ring, light at the edge
     } else {
       const int32_t cx = px - gx, cy = py - gy;
       if (cx * cx + cy * cy >= 5000) continue;
