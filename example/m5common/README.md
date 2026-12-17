@@ -82,14 +82,15 @@ waiting for the panel. `idf.py -DM5DEMORIG_DUAL_CORE=0 build` draws on core0
 alone for comparison (`-DM5DEMORIG_DUAL_CORE=1` switches back).
 
 Sending a whole frame takes about 31 ms on the CoreS3 (SPI at 40 MHz), which caps
-it at about 32 fps. Measured at zoom 1 (2026-09-27): CoreS3 24 fps, Tab5 42 fps
+it at about 32 fps. Measured at zoom 1 (2026-09-27), all parts in ARGB4444: CoreS3 24 fps, Tab5 42 fps
 with the per-image textures (Tab5 was 30 fps with the atlas, whose footprint does
 not fit its 256 KB L2 cache while the dense textures do; the CoreS3's 64 KB cache
 holds neither, so it did not change). Whether the parts fit the cache matters as
 much as the drawing instructions: they are read once per frame, from flash when
 they do not fit. `dbones2cpp --out-format auto` (the parts that are translucent
 only along their edges copied with a key color instead of blended) gave 27 and
-56 fps but hard edges, and is not used; see docsrc/tools/dbones2cpp.rst.
+56 fps at the cost of hard edges on those parts, and is used by demorig; see
+docsrc/tools/dbones2cpp.rst.
 
 Where grassland3d's time goes on the CoreP4X: the grass, which a span shader draws by
 following the ray of each pair of pixels through the layers of a height map, takes about

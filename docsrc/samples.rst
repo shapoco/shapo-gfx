@@ -273,10 +273,11 @@ The parts are read from flash through the cache, and without padding in the rows
 (3464 versus 5133 64-byte lines for rgb_chan). ``scene.cpp`` uses the header given by ``DEMORIG_MODEL_HEADER`` if it is defined.
 
 The CoreS3 takes about 31 ms to send the full screen at SPI 40 MHz, so the frame rate is capped at about 32 fps.
-Measured at 1x: CoreS3 24 fps, Tab5 42 fps (2026-09-27, ``--scale 0.4 --fit-rotate`` applied to the double-resolution
-assets, and ``--atlas-width 0`` for the M5Stack versions). History: before ``--hull``, CoreS3 23 fps / Tab5 26 fps;
-with the atlas model, Tab5 30 fps. ``--out-format auto`` (key color for everything except tie and bracelet) gave
-CoreS3 27 fps / Tab5 56 fps, but degrades edge quality too much, so demorig does not use it.
+The character is converted with ``--scale 0.4 --fit-rotate --out-format auto`` from the double-resolution assets
+(``--atlas-width 0`` added for the M5Stack versions); ``--out-format auto`` turns every part except the tie and the bracelets
+into key-colored RGB565, which is copied instead of blended, at the cost of hard edges on those parts.
+Measured at 1x: CoreS3 27 fps, Tab5 56 fps with ``--out-format auto``, 24 fps / 42 fps with all parts in ARGB4444.
+History (all ARGB4444): before ``--hull``, CoreS3 23 fps / Tab5 26 fps; with the atlas model, Tab5 30 fps.
 The Tab5's large gain is determined by whether all the parts fit in the L2 cache (256 KB).
 For how the options work, see "Choosing Options for Performance" in :doc:`../tools/dbones2cpp`. Zooming in on the character makes drawing heavier because the drawn area of overlapping parts grows
 (320x240, x86-64 instructions executed: about 3.8 million at 1x versus about 8.4 million at 2x or more).

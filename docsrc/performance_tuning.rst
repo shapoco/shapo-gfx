@@ -1,0 +1,267 @@
+Performance Tuning
+################################################################################
+
+This page lists what to try when a program is too slow or runs out of memory, grouped by symptom.
+Each measure is explained in a sentence or two; follow the links for the details.
+The figures were measured with the samples (:doc:`samples`) and are examples only: the effect depends on the content and the target.
+
+Finding the Bottleneck
+================================================================================
+
+- **Split the frame time** into scene update, drawing per core, and waiting for the panel transfer before changing anything.
+  The device versions of the samples log these every 2 seconds (:doc:`samples`).
+- **Know the transfer limit.** A 320x240 frame takes about 31 ms over SPI at 40 MHz (M5Stack CoreS3: at most about 32 fps)
+  and 19.7 ms at 62.5 MHz (RP2350-Touch-LCD-2: about 50 fps). Near that limit, faster drawing no longer shows in the frame rate.
+- **Measure on the device**, with the camera held on the scenes that matter and a few frames each.
+  Instruction counts on a PC do not show flash cache misses, which often dominate on microcontrollers.
+- **3D: check** ``getStats()`` **first.** Dropped triangles (``triDropped``) and spans (``spanDropped``) mean the arena is too small,
+  not that the renderer is slow ("Checking Statistics" in :doc:`gfx3d/graphics3d`).
+
+Common to 2D and 3D
+================================================================================
+
+The frame rate is capped by the panel transfer
+--------------------------------------------------------------------------------
+
+- **Draw in strips and transfer by DMA.** Draw the next strip into a second buffer while the previous one is sent,
+  so drawing and transfer overlap (all device samples do this; "Rendering Flow" in :doc:`gfx3d/concepts`).
+- **Make the strips taller.** Fewer strips leave less of the frame's transfer to wait for at the end and fewer per-call overheads.
+  demo3d gained 1-10% on the RP2350 (40 → 80 rows) and 4-12% on the CYD (24 → 80 rows), with the renderer's arena reduced to 104 KB to make room
+  (:doc:`samples`).
+- **Keep a strip within what the driver sends in one go.** M5GFX's ``writePixelsDMA`` splits transfers at 32 KB and busy-waits for the first part:
+  80-row strips of 320 RGB565 pixels waited about 5 ms per frame on the CoreS3. 64 rows (32 KB) removed the wait, but more strips cost drawing time,
+  so it gained only in some scenes.
+- **Send only what changed.** shader3d draws and sends only the rows that contain the model, and redraws its buttons only when the selection changes.
+
+Drawing is slow on an ESP32 with code and data in flash
+--------------------------------------------------------------------------------
+
+On ESP32-family chips, code, textures and other constant data are read from flash through a small cache, and the misses often cost more than the pixel loops.
+
+- **Read the flash in QIO mode** (``CONFIG_ESPTOOLPY_FLASHMODE_QIO=y``). The ESP-IDF default (DIO) reads with half the bandwidth.
+  A 2D game on the CoreS3: drawing 25.5 → 16.9 ms per frame; on the M5Stack Tab5: 36.6 → 44.0 fps.
+  An existing ``sdkconfig`` overrides changes to ``sdkconfig.defaults``; delete it after changing the defaults.
+- **ESP32-S3: enlarge the instruction cache to 32 KB** (``CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y``, uses 16 KB more internal RAM).
+  The same game: 16.9 → 13.2 ms.
+- **ESP32-P4: execute from PSRAM** (``CONFIG_SPIRAM_XIP_FROM_PSRAM=y``). Code and constant data are copied to PSRAM, which is read through the 256 KB L2 cache.
+  Tab5: 44.0 → 52.8 fps.
+- **Run the hot code from internal RAM** (IRAM on the ESP32, through a linker fragment). On the CYD (ESP32, 32 KB flash cache), the renderer and scene code in flash
+  competed with the textures for the cache and cost a third of the frame rate (``example/cyd/components/demo3d/linker.lf.in``, :doc:`samples`).
+  Place only what runs per pixel or per span: putting a whole source file of shaders in IRAM was about 10% slower than placing the shader functions and their tables.
+- **Suspect cache conflicts when a loop is inexplicably slow after an unrelated change.** One shader of shader3d ran at 3.5 fps instead of 25
+  because its code and its tables fell on the same lines of the 2-way cache; placing them in internal RAM fixed it.
+
+Drawing is slow on an RP2040 / RP2350 with code and data in flash
+--------------------------------------------------------------------------------
+
+- **Put the rasterization side in RAM** with ``SHAPOGFX3D_HOT_ATTR`` and ``SHAPOGFX3D_HOT_INSTANTIATE=1``, or place whole objects in RAM by the linker script.
+  An earlier version of demo3d on the RP2350 went from 31 to 41.7 fps by running the renderer's code from RAM (scene build 12.3 → 5.4 ms; "Platform-specific settings" in
+  :doc:`intro/getting_started`, `Placing the rasterization side <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#placing-the-rasterization-side>`__).
+- **Copy small, often read textures and meshes to RAM.** Everything in flash is read through the 16 KB XIP cache;
+  in demo3d, a texture read for every pixel took a quarter of the frame until the scenes' data moved to RAM (:doc:`samples`).
+- **Disable unused output formats** when the code runs from RAM: each 3D output format is about 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) of pixel loops
+  (``SHAPOGFX_FORMAT_*``, :doc:`intro/getting_started`).
+
+One core does all the work
+--------------------------------------------------------------------------------
+
+- **Draw on both cores.** 2D: each core draws its own part of the strip with its own ``Graphics2D`` (demorig).
+  3D: ``Config::renderContexts = 2`` and one ``render()`` per core ("Example: Dual Core" in :doc:`gfx3d/graphics3d`).
+- **Take rows in turns when the load is uneven.** A fixed split leaves one core waiting when the model fills one half more than the other.
+  shader3d on the RP2350: halves 27.6 fps (core 1 waiting 5.4 ms), 4-row turns 29.3 fps.
+- For 3D, see also "Pipeline the update and the drawing" under :ref:`perf-3d-update`.
+
+Slow on a core without an FPU
+--------------------------------------------------------------------------------
+
+On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float operation is a library call of 50 to 100 cycles.
+
+- **2D:** ``SHAPOGFX2D_FIXED_POINT`` (automatically 1 without an FPU) does the setup of transformed images and the matrices of ``rig`` in fixed point.
+  A frame of rig drawing: 10.0M → 2.1M instructions on a Cortex-M3 (:doc:`intro/getting_started`, "Performance Guide" in :doc:`gfx2d/rig`).
+- **3D:** ``SHAPOGFX3D_FIXED_POINT=1`` makes the vertex stage and the triangle setup integer; the API stays float
+  (`Fixed-point vertex stage <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point>`__).
+  Vertex shaders keep a float interface, so materials with one are slower there (:doc:`gfx3d/shader`).
+- ``SHAPOGFX_ARCH_SPLIT_MUL64`` (automatic on Cortex-M0/M0+ and the ESP8266) builds 64-bit products without a library call.
+- **ESP8266:** ``SHAPOGFX_ARCH_WORD_LOADS`` (automatic) reads source pixels, bitmaps and glyphs from flash as 32-bit words; 8 and 16-bit loads from flash
+  trap and are emulated (about 0.9 µs versus 0.09 µs).
+  (`Word loads <https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#word-loads-shapogfx_arch_word_loads>`__).
+
+The application's own code is slow
+--------------------------------------------------------------------------------
+
+- **Wrap time-driven arguments of** ``sinf()`` **/** ``cosf()``. newlib's ``sinf()`` on the ESP32-P4 takes about 210 cycles up to \|x\| ≈ 200 and about 2400 above;
+  wrapping the argument saved 2.5 ms per frame in grassland3d. Tables (as ``rig`` uses) are cheaper still.
+- **Avoid library calls in per-pixel code.** ``fmaxf()`` / ``fminf()`` / ``floorf()`` can be library calls (they were on the ESP32 and the ESP32-S3),
+  and ``memcpy()`` is a ROM call in ESP-IDF builds. Write them inline; on the ESP32, approximate reciprocals and square roots with a couple of Newton steps
+  (shader3d).
+- **Spread expensive updates over frames.** grassland3d refills its sphere map every other row per frame (14.8 → 3.5 ms) and redraws cached tree crowns
+  4096 texels per frame.
+
+The code does not fit
+--------------------------------------------------------------------------------
+
+- **Disable what you do not use.** Pixel formats (``SHAPOGFX_FORMAT_*``), the 2D transform (``SHAPOGFX2D_TRANSFORM=0``), blending, color key, antialiasing, rig, and the 3D features (``SHAPOGFX3D_TEXTURE`` etc.).
+  The API stays, so the application compiles unchanged (:doc:`intro/getting_started`, "Optional Features" in :doc:`gfx3d/concepts`).
+- Code that is not called is not linked: the silhouette, vector, rig and shader code cost nothing in programs that do not use them
+  ("Code Size and Performance Guide" in :doc:`gfx2d/vg`).
+
+gfx2d
+================================================================================
+
+Sprites and images are slow
+--------------------------------------------------------------------------------
+
+Image drawing costs about "pixels walked × cost per pixel". Counted on x86-64 for rotated drawing: about 25 instructions for a transparent pixel,
+50 for an opaque one and 70 for a translucent one (ARGB4444), about 20 for a key-colored copy.
+
+- **Use a key color instead of alpha.** An RGB565 image with a color key is copied instead of blended.
+  demorig's character: −30% instructions per frame (CoreS3 24 → 27 fps, Tab5 42 → 56 fps), at the cost of hard edges.
+  ``img2cpp --out-key``, ``dbones2cpp --out-format auto`` (key color only for images whose translucency is limited to their edges)
+  ("Choosing Options for Performance" in :doc:`tools/dbones2cpp`, "Blending and color key" in :doc:`gfx2d/graphics2d`).
+- **Store images in the target's format.** An unscaled, untransformed image of the target's 16-bit format, drawn without blending, is copied with ``memcpy`` per row;
+  other combinations convert each pixel ("Images" in :doc:`gfx2d/graphics2d`).
+- **Use the simplest transform.** Translation draws like no transform, scaling stays an axis-aligned DDA, and only rotation or shear steps through the source per pixel
+  ("Transform matrix" in :doc:`gfx2d/graphics2d`). Reset the transform for sprites that are not rotated.
+- **Skip transparent margins** with the polygon overload of ``drawImage()``: only the inside of a convex polygon around the opaque part is scanned.
+  ``dbones2cpp --hull`` (default) makes the polygons for rig parts: −5.5% at 320x240, −10% at 2x zoom.
+  On cores without an FPU the polygon's per-row bounds can cost more than they save (on a Cortex-M3, demorig's character took 2.10M instructions
+  with polygons and 1.79M without); measure there
+  ("Margin Reduction" in :doc:`tools/dbones2cpp`).
+- **Give rotated 16-bit images a power-of-two stride on the RP2040 / RP2350** (16, 32, 64 pixels wide, or an atlas) so that ``SHAPOGFX2D_RP2_INTERP``
+  looks up their pixels with the interpolator (:doc:`intro/getting_started`).
+- **Leave antialiasing off for images.** With ``setAntialias(true)`` transformed images are sampled bilinearly, 5 to 7 times the cost of a plain blit;
+  a demorig frame costs about 7 times as much. The flag is part of the state, so it can be on for shapes and off for images (:doc:`gfx2d/vg`).
+- **ESP32-S3 / P4:** keep ``SHAPOGFX_PIE`` on (default). Fills, blends, ARGB4444 sprites and masks run at 1/3 to 1/7 of the cycles per pixel
+  (`PIE SIMD kernels <https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#pie-simd-kernels-shapogfx_pie>`__).
+  Key-colored affine copies are not vectorized, so this does not speed up rig parts.
+
+Images in flash are slow on the device
+--------------------------------------------------------------------------------
+
+- **Make the images drawn per frame fit the cache.** Each image is read once per frame; if their total exceeds the cache in front of flash,
+  all of it is read from flash again every frame. On the Tab5 (256 KB L2), demorig ran at 30 fps with 321 KB of atlas rows and at 42 fps with 216 KB of
+  per-image textures (``dbones2cpp --atlas-width 0``). On the CoreS3 (64 KB cache) neither fits and nothing changed.
+  The order of the images in flash does not matter; padding at the row ends does.
+- **Shrink the images:** ``--scale`` (area), ``--fit-rotate`` (margins of diagonal parts, atlas −13%) and ``--atlas-width 0`` (row padding)
+  ("Choosing Options for Performance" in :doc:`tools/dbones2cpp`, "Performance Guide" in :doc:`gfx2d/rig`).
+
+Shapes, paths and text are slow
+--------------------------------------------------------------------------------
+
+- **Leave antialiasing off where it does not show.** Antialiased fills and thin lines cost about twice as much as aliased ones (:doc:`gfx2d/vg`).
+- **Give** ``Graphics2D`` **an arena.** Without scratch memory, polygons of more than 12 edges recompute all edges on every row, and paths are drawn with coarser curves or in parts
+  ("Memory and state" in :doc:`gfx2d/graphics2d`).
+- **Draw static vector pictures once** into a ``Surface`` and draw that with ``drawImage()`` ("Code Size and Performance Guide" in :doc:`gfx2d/vg`).
+- **Use uncompressed fonts for text drawn every frame.** Glyphs of compressed LVGL fonts (and scaled or rotated glyphs of 2 bits or more) are expanded into the arena before drawing
+  (:doc:`gfx2d/fonts`).
+
+Not enough RAM for a frame buffer
+--------------------------------------------------------------------------------
+
+- **Draw the 2D scene in strips.** Set the clip rectangle (and a translation) to a strip buffer and repeat the frame's drawing calls per strip,
+  as demo2d and demorig do. Calls outside the clip return early: rig drawing split into 8 bands costs 1.03 times drawing at once
+  ("Performance Guide" in :doc:`gfx2d/rig`).
+- ``Graphics2D`` itself needs only the target and an optional arena; ``Graphics2D::arenaBytes()`` gives the size for the state stack plus scratch.
+
+Image data does not fit in flash
+--------------------------------------------------------------------------------
+
+- **Choose a smaller format:** RGB444 (12 bits), GRAY1 masks drawn with ``drawBitmap()`` in any color, or key-colored RGB565 instead of ARGB4444 when only the edges are translucent
+  (:doc:`tools/img2cpp`).
+- **Shrink rig assets** with ``--scale``, ``--fit-rotate`` and ``--atlas-width 0`` (:doc:`tools/dbones2cpp`).
+- **Compressed LVGL fonts** are smaller (DejaVu Sans 16: 11.0 KB versus 13.1 KB) but slower to draw (:doc:`gfx2d/fonts`).
+
+gfx3d
+================================================================================
+
+Triangles or spans are dropped, or the arena does not fit in RAM
+--------------------------------------------------------------------------------
+
+The arena holds fixed parts, the span pools and the triangle buffer; the triangle buffer gets whatever is left
+("Memory" in :doc:`gfx3d/concepts`).
+
+- **Size the span pool by measurement.** Set ``Config::spanCapacity`` to ``Stats::spanPeak`` of the worst frame plus a margin; whatever it saves goes to the triangle buffer.
+- **Do not submit what is never seen.** The span pool is a per-row bump allocator, so hidden spans count too.
+  Cutting the parts of far towers that are never visible saved pool entries and about 2 ms per frame on the CYD (demo3d).
+  Triangles entirely beside, above or below the screen are dropped before they take a record.
+- **Let records stay small.** A primitive's record holds only what it needs: 44 bytes for a solid color, 116 with depth, interpolated colors and texture coordinates.
+  Uniform vertex colors drop the color planes, and a layer with ``LayerFlags::NO_DEPTH`` (for backgrounds submitted back to front) drops the depth plane
+  ("Optional Features" and "Layers" in :doc:`gfx3d/concepts`). ``ShaderFlags::UV`` makes a record as large as a textured one (:doc:`gfx3d/shader`).
+- **Compact the records** with ``SHAPOGFX3D_COMPACT_RECORDS``: level 1 shrinks the triangle buffer of the demo scenes by 7-13%, level 2 by 17-19%, for 1-4% lower frame rates.
+  It buys arena margin, not speed.
+- ``SHAPOGFX3D_DEPTH_BITS=16`` saves 4 bytes per record with depth; the boundary of surfaces intersecting far away may shift slightly.
+- **Remove unused features** (``SHAPOGFX3D_TEXTURE``, ``GOURAUD``, ``BLEND``, ``LINES``, ``POINTS``) and shrink the fixed parts
+  (``SHAPOGFX3D_VCACHE_SIZE``, ``STACK_DEPTH``, ``LAYER_MAX``; a smaller vertex cache changes only the speed).
+- **Mind the cost of extra render contexts:** each adds a span pool, 4 bytes per screen row and 2 bytes per primitive.
+  Arenas above 256 KB address records in 8-byte units and pad some records by 4 bytes.
+- **Estimate** with ``primitiveBytes()`` and the triangle counts of the shapes ("Implementation and Cost" in :doc:`gfx3d/shapes`).
+
+Model data does not fit in flash
+--------------------------------------------------------------------------------
+
+- **Packed vertices** (``gltf2cpp --vertex-format packed``): 16 bytes instead of 36 per vertex, decoded once per vertex ("Vertex / VertexBuffer" in :doc:`gfx3d/graphics3d`).
+- **Smaller textures:** ``--max-texture-size``, RGB565 instead of ARGB4444 where no alpha is needed (``--texformat auto`` does this) (:doc:`tools/gltf2cpp`).
+- **Compute instead of storing.** demo3d's lace curtain became a 4-bit array read by a span shader instead of a 64 KB ARGB4444 texture: 11 KB,
+  and faster on the CYD (15.0 → 12.0 ms of core time) because less is read from flash (:doc:`gfx3d/shader`).
+- **Reduce mesh detail where the camera cannot see the difference.** demo3d's snowy mountain is a heightfield meshed finely only where outlines, light or snow change as seen from its camera positions.
+
+.. _perf-3d-update:
+
+Building the scene (update) is slow
+--------------------------------------------------------------------------------
+
+Every submitted triangle is transformed, lit, projected and set up into a record; on the CYD each costs about 12-18 µs of update whatever the mesh,
+and a 1-pixel line costs as much as a quad.
+
+- **Submit fewer triangles.** Coarser meshes far away, culling by the view before submitting, and pictures (billboards) of distant objects.
+  grassland3d on the CoreS3: a terrain with a quarter of the triangles gained 4 fps in the slow scenes, and culling cells by the exact view planes removed 23% of the triangles.
+- **Share vertices through the vertex cache.** Indexed primitives reuse the shaded vertex for repeated indices within the cache (64 entries);
+  strips and separate triangles shade shared vertices again (``SHAPOGFX3D_VCACHE_SIZE``, "Memory" in :doc:`gfx3d/concepts`).
+- **Pipeline the update and the drawing.** With two ``Graphics3D`` instances (two arenas), one core builds frame N+1 while the other draws frame N and then joins in.
+  grassland3d on the CoreP4X: 33-38 → 41-49 fps; touch input shows one frame later (:doc:`samples`).
+- **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
+  that are redrawn only when the view has moved by about a pixel.
+- **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above).
+
+render() is slow: many small or hidden spans
+--------------------------------------------------------------------------------
+
+``render()`` cuts every triangle into spans per row and resolves their overlaps before filling pixels, so per-span costs add up when spans are short or hidden.
+
+- **Avoid many tiny triangles.** On the ESP32-P4, flat spans of 3.8 pixels on average cost 17 cycles per pixel, mostly per-span overhead; small terrain triangles
+  that break rows into short spans multiplied the per-span setup of the grass shader on the CoreS3.
+- **Cut away what is behind opaque geometry.** Hidden opaque spans are still inserted and cut, and every translucent span is composited.
+- **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
+  and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.
+- **ESP32-S3: place the arena in internal RAM**, not PSRAM: the span lists are walked for every row. grassland3d on the CoreS3 keeps its two 96 KB arenas there.
+  On the ESP32-P4 with its 256 KB L2 cache, arenas in PSRAM were as fast as in internal RAM.
+- **Use textures in the output format with white, opaque materials** so spans copy texels (see the next section).
+
+Textured pixels are slow
+--------------------------------------------------------------------------------
+
+- **Keep textured spans on the copy path.** Opaque, flat, white spans whose texture is in the output format copy texels without expansion or color multiplication
+  ("Perspective Correction" in :doc:`gfx3d/concepts`). On the ESP32-P4 textured ground cost 20-25 cycles per pixel this way and 45-60 when tinted;
+  grassland3d keeps 16 pre-tinted copies of its ground textures for the cloud-shadow levels so that shadowed ground stays on the copy path.
+- **Use alpha textures only where needed.** ARGB4444 textures with alpha cost about 55 cycles per pixel on the ESP32-P4; keep cut-out cards tight.
+- **Choose the perspective correction level by the content.** Level 1 (default) costs two divisions per span, level 2 one per 16 textured pixels and disables the copy path;
+  level 0 costs nothing but warps large polygons.
+- ``SHAPOGFX3D_GOURAUD_STEP=4`` (default on RP2) updates the color multiplied into texels every 4 pixels.
+- **Keep often read textures in RAM** on chips with a small flash cache (RP2040 / RP2350, see above). On the ESP32-P4 with the 256 KB L2, textures in PSRAM were as fast as in internal RAM.
+- **Accelerators:** ``SHAPOGFX3D_RP2_INTERP`` (RP2, default on) computes texel addresses with the interpolator; ``SHAPOGFX_PIE`` (ESP32-S3 / P4, default on)
+  vectorizes 16-bit texture spans (demo3d render 5-7% faster).
+- Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction, skipping alpha-0 texels early.
+
+Custom shaders are slow
+--------------------------------------------------------------------------------
+
+Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache misses and expensive functions evaluated every pixel (:doc:`gfx3d/shader`).
+
+- **Compute expensive values every few pixels and interpolate.** shader3d evaluates its 3D noise every 4 pixels; grassland3d computes the water's slope every 8 pixels
+  and moved a noise lookup per 32 pixels (8 ms per frame on the P4) to a coarse grid.
+- **Reuse neighbors' results.** grassland3d's grass search starts near the hits of the left neighbor and the row above, and two pixels share one search (about 1.5 lookups per pixel).
+- **Cache results in pictures.** grassland3d's crowns cost about 500 cycles per traced texel but 21 cycles per pixel to show from a cached picture.
+- **Write per-pixel code directly to the row** (``(uint16_t *)args.row + args.x``) rather than through ``writePixel()``, which checks the format for every pixel.
+- **Pass values through vertex colors** rather than UVs where 8 bits are enough: ``ShaderFlags::UV`` makes the record as large as a textured one.
+- **Place shaders and their tables in RAM** (``__not_in_flash_func`` on RP2, IRAM on the ESP32; see the cache notes above).
+- **Lower the quality when the frame is late.** grassland3d reduces the grass shader's layers when the frame time exceeds its target.

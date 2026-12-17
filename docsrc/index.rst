@@ -51,4 +51,5 @@ nor a Z buffer, and a 2D drawing API with bitmap fonts.
    :maxdepth: 1
    :caption: Miscellaneous
 
+   performance_tuning.rst
    samples.rst
