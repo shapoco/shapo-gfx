@@ -25,7 +25,13 @@ Demos running in the browser
   walls); the towers' floors and windows, the overcast, the lights and the grey grain of the wet asphalt are span
   shaders, and the water in the street's sunken middle, its shore ragged by noise, mirrors a 4-bit picture of the
   towers and streaks of the lights. Red warning lights fade in and out on the towers, and aircraft fly
-  slowly past them. The frame rate (bottom left) and the renderer's statistics (arena use, triangles and spans; bottom
+  slowly past them. The fourth, "arowana tank", is a tank with glass all round in the middle of a dark pillar, lit by its
+  ceiling, with sand, rocks, swaying water plants and bubbles, and an arowana swimming slowly round: a vertex shader bends
+  the fish along its spine and beats its fins, and a span shader lights its skin with a normal map
+  (``Material::normalMap`` and the tangents from gltf2cpp) and a gloss that shimmers from violet to gold; caustics drift
+  over the sand, the rocks and the fish, the surface seen from below lets the ceiling's light through its waves more
+  the nearer it is, and the rows of lights in the room's ceiling are mirrored on the front glass. No camera goes behind the
+  tank, so the faces that look only backwards are left out of the model. The frame rate (bottom left) and the renderer's statistics (arena use, triangles and spans; bottom
   right) are drawn on the screen, and the logo at the top left.
 
 - `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
@@ -162,7 +168,7 @@ Sources
    "``example/wasm/demo2d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/wasm/demo3d/``", "Same as above"
    "``example/common/demo2d/``", "The demo2d scene (``scene.cpp``). Has 2 layouts, 480x320 and 320x240 (compact), and can be drawn in bands"
-   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``, ``snowy_mountain.cpp``, ``nightmare_city.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
+   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``, ``snowy_mountain.cpp``, ``nightmare_city.cpp``, ``arowana_tank.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
    "``example/wasm/demorig/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
    "``example/common/demorig/``", "The demorig scene (``scene.cpp``) and view, buttons and FPS display (``demorig.cpp``). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions. ``model/rgb_chan.hpp`` and ``model/pop_star.hpp`` are generated from ``assets/2d/`` with ``make -C example/wasm/demorig model``"
    "``example/wasm/grassland3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
@@ -242,6 +248,7 @@ Its RAM is the renderer's 104 KB arena and the two strips (50 KB each); the scen
 The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
 competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-17, at two moments
 of each scene): 19.5 to 21.5 fps (plant by the window), 20 to 21 fps (snowy mountain), 18 to 19.5 fps (nightmare city).
+The arowana tank's code stays in flash, since the IRAM is full: 23 to 26 fps (2026-12-17).
 
 demorig on M5Stack
 ================================================================================
@@ -352,7 +359,10 @@ with core 0 drawing the upper half and core 1 the lower half simultaneously, and
 demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of an 80-row strip at a time, and keeps
 the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
 for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-17, at two moments of each scene):
-32 to 33 fps (plant by the window), 31 to 33 fps (snowy mountain), 28 to 30 fps (nightmare city).
+32 to 33 fps (plant by the window), 31 to 33 fps (snowy mountain), 28 to 30 fps (nightmare city), 31 to 35 fps (arowana tank).
+The arowana tank's code runs from RAM too, but its 115 KB of constant data stays in flash: in RAM it left 40 KB of heap,
+too little for the two 50 KB strips, and the board reset over and over. For the same reason only the scene shown is alive:
+the scenes share one block of storage and each is constructed anew when it is shown.
 shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
 since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
 Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).

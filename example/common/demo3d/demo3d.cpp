@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <new>
 
+#include "arowana_tank.hpp"
 #include "model/watermark.hpp"
 #include "nightmare_city.hpp"
 #include "plant_by_the_window.hpp"
@@ -14,11 +16,26 @@ namespace demo3d {
 
 namespace {
 
-PlantByTheWindow g_plantByTheWindow;
-SnowyMountain g_snowyMountain;
-NightmareCity g_nightmareCity;
-Scene *const SCENES[] = {&g_plantByTheWindow, &g_snowyMountain, &g_nightmareCity};
-constexpr int SCENE_COUNT = sizeof(SCENES) / sizeof(SCENES[0]);
+// Only the scene shown is alive: the scenes share one room, and each is made
+// anew there when it is shown. (All of them at once would cost a board with
+// little RAM the strips it draws into.)
+constexpr int SCENE_COUNT = 4;
+constexpr size_t SCENE_BYTES =
+    std::max({sizeof(PlantByTheWindow), sizeof(SnowyMountain), sizeof(NightmareCity), sizeof(ArowanaTank)});
+constexpr size_t SCENE_ALIGN =
+    std::max({alignof(PlantByTheWindow), alignof(SnowyMountain), alignof(NightmareCity), alignof(ArowanaTank)});
+alignas(SCENE_ALIGN) uint8_t g_sceneRoom[SCENE_BYTES];
+Scene *g_scene = nullptr;
+
+Scene *makeScene(int index) {
+  if (g_scene) g_scene->~Scene();
+  switch (index) {
+    case 0: return g_scene = new (g_sceneRoom) PlantByTheWindow();
+    case 1: return g_scene = new (g_sceneRoom) SnowyMountain();
+    case 2: return g_scene = new (g_sceneRoom) NightmareCity();
+    default: return g_scene = new (g_sceneRoom) ArowanaTank();
+  }
+}
 
 // The letters: the frame rate a tenth of the screen's height, the rest half
 // of that. Two pairs of fonts, each enlarged by whole numbers, come close to
@@ -71,16 +88,17 @@ bool Demo::init(int width, int height, void *arena, size_t arenaBytes, int rende
 }
 
 int Demo::sceneCount() const { return SCENE_COUNT; }
-const char *Demo::sceneName() const { return SCENES[scene_]->name(); }
+const char *Demo::sceneName() const { return g_scene->name(); }
 
 void Demo::show(int index, int take, bool hold) {
+  finishFrame();  // (the frame drawn may still read the scene replaced)
   scene_ = ((index % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
   take_ = take;
   hold_ = hold;
   startedAt_ = time_;
   fadeOutAt_ = SCENE_SECONDS - FADE_SECONDS;
   tapped_ = false;
-  SCENES[scene_]->start(width_, height_, take_);
+  makeScene(scene_)->start(width_, height_, take_);
 }
 
 void Demo::pointerDown(int, int) { tapped_ = true; }
@@ -117,7 +135,7 @@ void Demo::update(float t) {
   }
   tapped_ = false;
 
-  SCENES[scene_]->build(g3d_, at);
+  g_scene->build(g3d_, at);
   g3d_.beginRender();
   rendering_ = true;
 

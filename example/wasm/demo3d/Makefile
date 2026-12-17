@@ -49,6 +49,12 @@ model:
 	$(PYTHON) $(ASSETS)/nightmare_city/make_assets.py $(COMMON)/model/nightmare_city_constants.hpp
 	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace nightmare_city_model \
 		$(ASSETS)/nightmare_city/nightmare_city.glb $(COMMON)/model/nightmare_city.hpp
+	$(PYTHON) $(ASSETS)/arowana/make_assets.py
+	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace arowana_model \
+		$(ASSETS)/arowana/arowana.glb $(COMMON)/model/arowana.hpp
+	$(PYTHON) $(ASSETS)/arowana_tank/make_assets.py $(COMMON)/model/arowana_tank_constants.hpp
+	$(PYTHON) $(REPO_ROOT)/bin/gltf2cpp --vertex-format packed --namespace arowana_tank_model \
+		$(ASSETS)/arowana_tank/arowana_tank.glb $(COMMON)/model/arowana_tank.hpp
 	$(PYTHON) $(REPO_ROOT)/bin/img2cpp --name watermark --namespace demo3d_model \
 		$(REPO_ROOT)/assets/2d/watermark_dark_100.png $(COMMON)/model/watermark.hpp
 

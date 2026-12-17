@@ -50,7 +50,10 @@ t)`) with a model of its own: a glTF file and its textures, written by a Python 
 in `assets/3d/<scene>/` and converted with `gltf2cpp --vertex-format packed` into
 `example/common/demo3d/model/<scene>.hpp` (`make model` in `example/wasm/demo3d/`), so
 that meshes and textures are constant data that a device keeps in flash. What a
-picture would be large for is painted by span shaders instead.
+picture would be large for is painted by span shaders instead. Only the scene shown
+is alive: the scenes share one block of static storage, and each is constructed anew
+there when it is shown (all of them at once left the RP2350 too little heap for its
+strips).
 
 #### Plant by the window
 
@@ -215,6 +218,60 @@ them lines and points), 39 KB of constant data and 54 to 84 KB of the arena.
   additive lines 0.68 m long falling at 15 m/s down a column through the light, each
   placed by a hash, out from the wall, in the light's color, brightest by it and fading
   with the distance from it (at each end of the line).
+
+#### Arowana tank
+
+A dark square pillar in a dark room, its middle a tank with glass all round and its
+whole ceiling lit: sand that rises to the back, three rocks with moss, water plants
+that sway, bubbles, caustics drifting over the sand, the rocks and the fish, and an
+arowana that swims slowly round; the rows of lights in the ceiling of the room behind
+the camera are mirrored on the front glass. The camera looks from the front and closes in, looks up
+at the tank from low to one side and zooms in slowly, or circles before it without
+ever seeing the pillar's back (three takes, mirrored left to right every other round).
+About 630 to 750 triangles (some of them lines), 124 KB of constant data (64 KB of it
+the fish's skin) and 66 to 81 KB of the arena.
+
+- No camera goes behind the tank, so the asset script drops every face that faces
+  away from all of them (the back faces of the pillar, the rocks, the sand's edges)
+  and the parts of the rocks under the sand.
+- Glass 16 mm thick: the water, the sand and the ceiling light end that far inside the
+  pillar's faces, and bands of the pillar's grey close the gaps above and below the
+  glass. Each corner has two upright lines in a dark light blue, at its outer and its
+  inner corner, with the ends of the panes between them.
+- Sand and rocks: one span shader. The vertices carry, in the color, the light from
+  above, the kind (sand, rock, moss) and how much of the caustics reaches the face,
+  and in the texture coordinates the place where the caustics fall. The caustics are
+  the lesser of two 64 x 64 tiles that drift apart, and the sand has a grain of its
+  own (a 64 x 64 tile).
+- Water: the back and side walls are the water before the dark room, a table by the
+  height with shafts of light. The surface seen from below mirrors the dark water at a
+  glance and lets more of the lit ceiling through the steeper the eye looks up at it
+  (the vertex shader works out how steep, so it is brighter nearer the camera); the
+  span shader tilts that by the slope of the waves, from three layers of one 64 x 64
+  tile of slopes at sizes that do not divide each other (0.44, 0.24 and 0.13 m, the
+  last turned a quarter), each drifting its own way, so that the pattern does not show
+  where it repeats.
+- Fish: the model of its own (`assets/3d/arowana/`, about 240 triangles, the normal
+  map and tangents from gltf2cpp). The vertex shader bends it along a spine of 17
+  points that follows its way round (a stadium) and beats the paired fins, turns
+  the normal and the tangent with the spine, and sends the half vector between the
+  light and the eye in the tangent space (red and green) and the light (blue). The
+  skin is 256 x 128 texels of 16 bits: the normal's x and y in 5 bits each and the
+  color as an index into a palette of 64, with a copy of half the size for where more
+  than a texel and a half pass a pixel (the scales would flicker). The span shader
+  lights the bumps against the flat skin, adds the caustics and a gloss from a table
+  that runs from violet over green to gold, which makes the scales shimmer as they
+  turn.
+- Plants: stems with pairs of round leaves at the sides, and in the middle rosettes
+  of long, pointed leaves (like sword plants), the young ones standing up and the old
+  ones leaning out and drooping at their tips, each leaf a strip of 7 triangles whose
+  edges' normals turn out a little, as if folded along the midrib. Swayed by a vertex
+  shader (the height above the root and a phase in the texture coordinates); the
+  stems are lines moved on the CPU.
+- Bubbles and the mirrored lights: additive quads facing the viewer; the lights are
+  the room's lamps (a grid of 3 rows of 4 panels in its ceiling, apart so that their
+  images do not touch) mirrored in the plane of the front glass and clipped to it, in
+  a layer without depth after the rest.
 
 ### `example/wasm/demorig/`
 
@@ -516,7 +573,8 @@ frame, `start()`, `build()` and `lights()`, stays in flash): from flash it share
 32 KB cache with the textures, and a frame took half as long again (13 to 18 fps; the
 scene's build 24 ms instead of 10).
 Measured on 2026-12-16: 19 to 23 fps (plant by the window), 16 to 19 fps (snowy
-mountain), 17 to 18.5 fps (nightmare city), 90 KB of the heap left.
+mountain), 17 to 18.5 fps (nightmare city), 90 KB of the heap left. The arowana tank's
+code stays in flash (the IRAM is full): 23 to 26 fps on 2026-12-17.
 
 ### `example/cyd/shader3d/`
 
@@ -597,7 +655,9 @@ renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
 (`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
 cache for every pixel, the lace, then a texture, took a quarter of the frame), 31 to
 33 fps (plant by the window), 26 to 28 fps (snowy mountain) and 27 to 29 fps (nightmare
-city) on 2026-12-16; demorig draws from the atlas
+city) on 2026-12-16, 31 to 35 fps (arowana tank) on 2026-12-17 (its code runs from RAM
+but its 115 KB of constant data stays in flash: in RAM it left the heap 40 KB, too
+little for the two strips, and the board reset over and over); demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

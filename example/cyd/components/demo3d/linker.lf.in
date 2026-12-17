@@ -3,7 +3,8 @@
 # textures and meshes are read through it for every pixel and vertex: code
 # from flash would share it with them, and each would push the other out.
 # About 70 KB of the 72 KB of IRAM that the ESP-IDF leaves unused, which is
-# no part of the heap.
+# no part of the heap. The arowana tank finds no room and runs from flash
+# (23 to 26 fps).
 [mapping:demo3d]
 archive: libdemo3d.a
 entries:

@@ -59,6 +59,11 @@ Drawing is slow on an RP2040 / RP2350 with code and data in flash
   :doc:`intro/getting_started`, `Placing the rasterization side <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#placing-the-rasterization-side>`__).
 - **Copy small, often read textures and meshes to RAM.** Everything in flash is read through the 16 KB XIP cache;
   in demo3d, a texture read for every pixel took a quarter of the frame until the scenes' data moved to RAM (:doc:`samples`).
+  Count the heap that is left, though: the arowana tank's 115 KB of constant data in RAM left 40 KB of heap on the RP2350,
+  the two 50 KB strip buffers no longer fit, and the board reset over and over (the runner waits for the watchdog when they do not).
+  Kept in flash, with only its code in RAM, the scene still runs at 31 to 35 fps, so measure before moving data that is read per vertex or rarely.
+- **Let objects that are never used at the same time share storage.** demo3d constructs only the scene shown, in one block for all of them,
+  instead of keeping four scene objects (up to 25 KB each) alive: 15 KB of RAM back on the RP2350.
 - **Disable unused output formats** when the code runs from RAM: each 3D output format is about 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) of pixel loops
   (``SHAPOGFX_FORMAT_*``, :doc:`intro/getting_started`).
 
@@ -204,6 +209,10 @@ Model data does not fit in flash
 - **Compute instead of storing.** demo3d's lace curtain became a 4-bit array read by a span shader instead of a 64 KB ARGB4444 texture: 11 KB,
   and faster on the CYD (15.0 → 12.0 ms of core time) because less is read from flash (:doc:`gfx3d/shader`).
 - **Reduce mesh detail where the camera cannot see the difference.** demo3d's snowy mountain is a heightfield meshed finely only where outlines, light or snow change as seen from its camera positions.
+- **Drop what no camera sees.** The arowana tank's cameras never go behind the tank, so its asset script drops every face that faces away from all of them
+  and the parts of the rocks under the sand; this also saves the triangles' cost in the update.
+- **Pack a normal map with the colors.** The arowana's skin is 16 bits a texel: the normal's x and y in 5 bits each (z follows from them) and a 6-bit index
+  into a palette of 64 colors, 64 KB for 256 x 128 texels where a normal map and an RGB565 texture would take 128 KB, and one read per pixel instead of two.
 
 .. _perf-3d-update:
 
@@ -264,4 +273,12 @@ Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache m
 - **Write per-pixel code directly to the row** (``(uint16_t *)args.row + args.x``) rather than through ``writePixel()``, which checks the format for every pixel.
 - **Pass values through vertex colors** rather than UVs where 8 bits are enough: ``ShaderFlags::UV`` makes the record as large as a textured one.
 - **Place shaders and their tables in RAM** (``__not_in_flash_func`` on RP2, IRAM on the ESP32; see the cache notes above).
+  Not every shader needs it: the arowana tank's shaders run from flash on the CYD (IRAM full) at 23 to 26 fps,
+  since its tables are small and the 64 KB skin is read only where the fish is.
+- **Layer one small tile at sizes that do not divide each other** instead of storing a larger one. The arowana tank's water surface
+  reads one 64 x 64 tile of wave slopes (8 KB) three times, at 0.44, 0.24 and 0.13 m and one layer turned a quarter, each drifting
+  its own way; a single layer showed its repeats, the sum does not. Together with the other changes of that round (12 mirrored lights
+instead of 5, the glass's thickness) it cost about 1 fps on the CYD and 2 on the RP2350.
+- **Read a smaller copy of a texture where it is minified.** The arowana's span shader switches to a half-size skin where more than about
+  1.5 texels pass a pixel, which stops the scales flickering and reads less from flash.
 - **Lower the quality when the frame is late.** grassland3d reduces the grass shader's layers when the frame time exceeds its target.
