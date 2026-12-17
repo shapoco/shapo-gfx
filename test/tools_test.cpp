@@ -246,7 +246,7 @@ static void testGltf2cpp() {
         std::abs(m.m[12] + 0.8f) < 0.001f);
   // Members reserved for later features: the node table in glTF order, the
   // TRS each transform was composed from, zeros elsewhere
-  CHECK_EQ(test_model::scene.nodeCount, 5);
+  CHECK_EQ(test_model::scene.nodeCount, 6);
   CHECK(test_model::scene.nodes[0] == &test_model::node_Root);
   CHECK(test_model::scene.nodes[1] == &test_model::node_Cube);
   CHECK(test_model::scene.nodes[3] == &test_model::node_Tip_Pyramid);
@@ -277,6 +277,44 @@ static void testGltf2cpp() {
     CHECK(same);
   }
   CHECK(std::abs(test_model::node_Pyramid.trs->scale.x - 1.5f) < 1e-6f);
+  // Normal maps: the material's normalTexture, the tangents as given (the
+  // cube) or made from the uv (the quad: u along +X, v down, so the
+  // bitangent cross(normal, tangent) is +Y and w positive)
+  CHECK(g3::MODEL_FORMAT_VERSION >= 3);
+  CHECK(cube.material->normalMap != nullptr);
+  CHECK(cube.material->normalMap != cube.material->texture);
+  CHECK_EQ(cube.material->normalMap->width, 8);
+  CHECK(cube.material->shader == nullptr);
+  CHECK(cube.vertexBuffer->tangents != nullptr);
+  for (const g3::Primitive *p : {&cube, &test_model_packed::node_Cube.mesh->primitives[0]}) {
+    const g3::PackedTangent *t = p->vertexBuffer->tangents;
+    CHECK(t != nullptr);
+    if (!t) continue;
+    // The first face is the +X one, whose u runs to -Z
+    CHECK_EQ(t[0].xyz[0], 0);
+    CHECK_EQ(t[0].xyz[2], -127);
+    CHECK_EQ(t[0].w, 127);
+  }
+  CHECK(pyr.material->normalMap == nullptr);
+  CHECK(pyr.vertexBuffer->tangents == nullptr);
+  CHECK(axes.vertexBuffer->tangents == nullptr);
+  const g3::Primitive &quad = test_model::node_Quad.mesh->primitives[0];
+  CHECK(quad.material->normalMap == cube.material->normalMap);
+  CHECK(quad.vertexBuffer->tangents != nullptr);
+  if (quad.vertexBuffer->tangents) {
+    for (int i = 0; i < quad.vertexBuffer->vertexCount; i++) {
+      const g3::PackedTangent &t = quad.vertexBuffer->tangents[i];
+      CHECK(t.xyz[0] == 127 && t.xyz[1] == 0 && t.xyz[2] == 0 && t.w == 127);
+    }
+  }
+  CHECK_EQ(test_model::scene1.rootCount, 1);
+  CHECK(test_model::scene1.roots[0] == &test_model::node_Quad);
+  // Hand-written buffers and materials leave them out
+  static const g3::Vertex oneVertex[1] = {};
+  static const g3::VertexBuffer handBuffer = {1, oneVertex};
+  static const g3::Material handMaterial = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0};
+  CHECK(handBuffer.tangents == nullptr);
+  CHECK(handMaterial.normalMap == nullptr);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
   // Hand-written data from before the reserved members: compiles, and the

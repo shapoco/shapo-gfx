@@ -11,10 +11,36 @@ namespace test_model {
 namespace g2 = shapoco::gfx2d;
 namespace g3 = shapoco::gfx3d;
 
-static_assert(g3::MODEL_FORMAT_VERSION >= 1,
+static_assert(g3::MODEL_FORMAT_VERSION >= 3,
               "this header needs a newer ShapoGFX (gfx3d.hpp MODEL_FORMAT_VERSION)");
 
 // mesh 0 primitive 0: 24 vertices, 36 indices
+static const g3::PackedTangent mesh0Prim0Tangents[] = {
+  {{0, 0, -127}, 127},
+  {{0, 0, -127}, 127},
+  {{0, 0, -127}, 127},
+  {{0, 0, -127}, 127},
+  {{0, 0, 127}, 127},
+  {{0, 0, 127}, 127},
+  {{0, 0, 127}, 127},
+  {{0, 0, 127}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{-127, 0, 0}, 127},
+  {{-127, 0, 0}, 127},
+  {{-127, 0, 0}, 127},
+  {{-127, 0, 0}, 127},
+};
 static const g3::Vertex mesh0Prim0Vertices[] = {
   {{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f}, 0xFFFF8080u},
   {{0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}, {1.0f, 1.0f}, 0xFFFF8080u},
@@ -41,7 +67,8 @@ static const g3::Vertex mesh0Prim0Vertices[] = {
   {{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}, 0xFF8080FFu},
   {{0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}, 0xFF8080FFu},
 };
-static const g3::VertexBuffer mesh0Prim0Vb = {24, mesh0Prim0Vertices};
+static const g3::VertexBuffer mesh0Prim0Vb = {24, mesh0Prim0Vertices, nullptr, nullptr,
+    {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f}, mesh0Prim0Tangents};
 static const uint16_t mesh0Prim0Indices[] = {
   0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8,
   10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18, 19, 20, 21,
@@ -87,9 +114,25 @@ static const shapoco::gfx2d::Texture tex0 = {
   shapoco::gfx2d::PixelFormat::RGB565_SWAPPED, 16, 16, 32, tex0Data,
 };
 
+// texture: image 1 8x8 rgb565_swapped
+alignas(4) static const uint16_t tex1Data[] = {
+  0x1BDC, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+  0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84, 0x1F84,
+};
+static const shapoco::gfx2d::Texture tex1 = {
+  shapoco::gfx2d::PixelFormat::RGB565_SWAPPED, 8, 8, 16, tex1Data,
+};
+
 static const g3::Material mat0Vc = {
   {1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f}, &tex0,
   g3::BlendMode::NONE, 0, 0, 0, g3::MaterialFlags::TEXTURE | g3::MaterialFlags::VERTEX_COLOR,
+  nullptr, &tex1,  // shader, normal map
 };
 
 static const g3::Primitive mesh0Prims[] = {
@@ -144,6 +187,36 @@ static const g3::Primitive mesh2Prims[] = {
   {g3::PrimitiveType::LINES, 0, 6, &mesh2Prim0Vb, mesh2Prim0Indices, &matDefaultVc},
 };
 static const g3::Mesh mesh2 = {mesh2Prims, 1, 0};
+
+// mesh 3 primitive 0: 4 vertices, 6 indices
+static const g3::PackedTangent mesh3Prim0Tangents[] = {
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+  {{127, 0, 0}, 127},
+};
+static const g3::Vertex mesh3Prim0Vertices[] = {
+  {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, 0xFFFFFFFFu},
+  {{0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, 0xFFFFFFFFu},
+  {{0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, 0xFFFFFFFFu},
+  {{-0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, 0xFFFFFFFFu},
+};
+static const g3::VertexBuffer mesh3Prim0Vb = {4, mesh3Prim0Vertices, nullptr, nullptr,
+    {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f}, mesh3Prim0Tangents};
+static const uint16_t mesh3Prim0Indices[] = {
+  0, 1, 2, 0, 2, 3,
+};
+
+static const g3::Material mat2 = {
+  {1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f}, nullptr,
+  g3::BlendMode::NONE, 0, 0, 0, 0,
+  nullptr, &tex1,  // shader, normal map
+};
+
+static const g3::Primitive mesh3Prims[] = {
+  {g3::PrimitiveType::TRIANGLES, 0, 6, &mesh3Prim0Vb, mesh3Prim0Indices, &mat2},
+};
+static const g3::Mesh mesh3 = {mesh3Prims, 1, 0};
 
 static const g3::NodeTRS node_CubeTrs = {{-0.8f, 0.0f, 0.0f}, {0.0f, 0.382683f, 0.0f, 0.92388f}, {1.0f, 1.0f, 1.0f}};
 static const g3::Node node_Cube = {
@@ -207,15 +280,30 @@ static const g3::Node node_Root = {
   0, &node_RootTrs,  // flags (reserved), TRS
 };
 
+static const g3::NodeTRS node_QuadTrs = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+static const g3::Node node_Quad = {
+  "Quad",
+  {{1.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 1.0f}},
+  &mesh3,
+  nullptr, 0,
+  0, &node_QuadTrs,  // flags (reserved), TRS
+};
+
 // All nodes in the order of the file (glTF node indices)
-static const g3::Node *const nodes[] = {&node_Root, &node_Cube, &node_Pyramid, &node_Tip_Pyramid, &node_Axes};
+static const g3::Node *const nodes[] = {&node_Root, &node_Cube, &node_Pyramid, &node_Tip_Pyramid, &node_Axes, &node_Quad};
 
 static const g3::Node *const scene0Roots[] = {&node_Root};
-static const g3::Scene scene0 = {scene0Roots, 1, 5, nodes};
+static const g3::Scene scene0 = {scene0Roots, 1, 6, nodes};
+
+static const g3::Node *const scene1Roots[] = {&node_Quad};
+static const g3::Scene scene1 = {scene1Roots, 1, 6, nodes};
 
 static const g3::Scene &scene = scene0;  // default scene
 
-// 35 vertices, 60 indices, 1 textures, about 1892 bytes
+// 39 vertices, 66 indices, 2 textures, about 2288 bytes
 
 }  // namespace test_model
 

@@ -27,6 +27,13 @@ Vertex / VertexBuffer
      uint8_t color[3];     // R, G, B
    };
 
+   // Tangent for normal maps (glTF TANGENT). xyz: direction in which u grows, model space, 1/127 units.
+   // w: handedness +127 / -127; bitangent = cross(normal, xyz) * w (the direction in which v shrinks)
+   struct PackedTangent {
+     int8_t xyz[3];
+     int8_t w;
+   };
+
    struct VertexBuffer {
      uint16_t vertexCount;
      const Vertex *vertices;                // if nullptr, packed is used
@@ -34,6 +41,7 @@ Vertex / VertexBuffer
      const FixedVertex *fixed = nullptr;    // 28-byte fixed-point vertices, if both above are nullptr
      vec3f scale = {1, 1, 1};               // coordinate scale of packed
      vec3f bias = {0, 0, 0};                // coordinate offset of packed
+     const PackedTangent *tangents = nullptr;  // one per vertex, or nullptr. For vertex shaders only
    };
 
 A ``VertexBuffer`` can hold either 36-byte ``Vertex`` or 16-byte ``PackedVertex`` elements.
@@ -43,9 +51,9 @@ Decoding happens only once per vertex (absorbed by the vertex cache), so the ben
 ``bin/gltf2cpp --vertex-format packed`` outputs this format
 (:doc:`../tools/gltf2cpp`).
 
-Whichever format a ``VertexBuffer`` points to, it carries ``packed``, ``fixed`` and the scale and offset,
-so it is 40 bytes on a 32-bit target (8 bytes for just a pointer and a count).
-Buffers using ``Vertex`` pay these extra 32 bytes,
+Whichever format a ``VertexBuffer`` points to, it carries ``packed``, ``fixed``, the scale and offset and ``tangents``,
+so it is 44 bytes on a 32-bit target (8 bytes for just a pointer and a count).
+Buffers using ``Vertex`` pay these extra 36 bytes,
 and packed vertices save 20 bytes per vertex.
 With 2 or more vertices per primitive packing is smaller,
 but the gain is small for models with many primitives of only a few vertices.
@@ -78,10 +86,17 @@ Material
      uint8_t shininess;       // reserved (specular exponent). 0 for now
      uint32_t flags;          // combination of MaterialFlags
      const Shader *shader = nullptr;  // custom shader (optional, see the "Custom Shaders" chapter)
+     const Texture *normalMap = nullptr;  // tangent-space normal map (optional). For custom shaders only
    };
 
 ``alphaCutoff`` / ``wrap`` / ``shininess`` occupy what used to be padding, and the renderer does not read them
 ("Reserved for Future Extensions" in :doc:`scene`).
+
+``normalMap`` is glTF's ``normalTexture`` (x along the tangent, y along the bitangent, z out of the surface,
+each -1 to 1 stored as 0 to 255). Together with ``VertexBuffer::tangents`` it is passed through for
+:doc:`shader`; the renderer itself ignores both, because per-pixel lighting does not fit the span stage of
+the targets. A shader decides how much of the map it uses: a vertex shader reads the tangent with
+``ctx.tangent()``, and a span shader samples the map or a texture of its own.
 
 .. code-block:: cpp
 

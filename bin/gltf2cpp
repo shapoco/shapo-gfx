@@ -10,8 +10,10 @@ index arrays, meshes, nodes, scenes) that live in flash and are drawn with
 Graphics3D::putScene() / putNode() / putMesh(). Nothing is allocated at run time.
 
 Supported: triangle, line and point primitives (all glTF modes) with POSITION,
-NORMAL (generated when missing), TEXCOORD_0 and COLOR_0; pbrMetallicRoughness
-baseColorFactor / baseColorTexture; alphaMode; doubleSided; node TRS or matrix
+NORMAL (generated when missing), TANGENT, TEXCOORD_0 and COLOR_0; pbrMetallicRoughness
+baseColorFactor / baseColorTexture; normalTexture (Material::normalMap, with the
+tangents in VertexBuffer::tangents, generated when missing; for custom shaders,
+the renderer does not read them); alphaMode; doubleSided; node TRS or matrix
 transforms; scenes. Indices must fit in 16 bits.
 
 Example:
@@ -150,6 +152,38 @@ def compute_normals(positions, indices, mode):
     return normals / lengths[:, None]
 
 
+def compute_tangents(positions, normals, uvs, indices, mode):
+    """Per-vertex tangents (x, y, z, w) from the triangles, as glTF wants them
+    when a normal map has none: xyz the direction of +u, orthogonal to the
+    normal, and w the handedness, the bitangent cross(normal, xyz) * w pointing
+    where v shrinks (up in the picture)."""
+    tan = np.zeros_like(positions)
+    bit = np.zeros_like(positions)
+    for a, b, c in triangles(indices, mode):
+        e1, e2 = positions[b] - positions[a], positions[c] - positions[a]
+        (u1, v1), (u2, v2) = uvs[b] - uvs[a], uvs[c] - uvs[a]
+        v1, v2 = -v1, -v2
+        det = u1 * v2 - u2 * v1
+        if abs(det) < 1e-12:
+            continue
+        t = (e1 * v2 - e2 * v1) / det
+        s = (e2 * u1 - e1 * u2) / det
+        for i in (a, b, c):
+            tan[i] += t / (np.linalg.norm(t) or 1.0)
+            bit[i] += s / (np.linalg.norm(s) or 1.0)
+    out = np.zeros((len(positions), 4))
+    for i in range(len(positions)):
+        n = normals[i]
+        t = tan[i] - n * (n @ tan[i])
+        if np.linalg.norm(t) < 1e-9:
+            t = np.cross(n, [0.0, 1.0, 0.0])
+            if np.linalg.norm(t) < 1e-9:
+                t = np.array([1.0, 0.0, 0.0])
+        out[i, :3] = t / np.linalg.norm(t)
+        out[i, 3] = -1.0 if np.cross(n, out[i, :3]) @ bit[i] < 0.0 else 1.0
+    return out
+
+
 def triangles(indices, mode):
     n = len(indices)
     if mode == 4:
@@ -180,6 +214,7 @@ class Generator:
         self.mesh_vars = {}      # mesh index -> var name
         self.node_vars = {}      # node index -> var name
         self.stats = {"textures": 0, "vertices": 0, "indices": 0, "bytes": 0}
+        self.format_version = 1  # the MODEL_FORMAT_VERSION the output needs
 
     def w(self, line=""):
         self.out.append(line)
@@ -234,6 +269,7 @@ class Generator:
             name += "Vc"
         base = [1.0, 1.0, 1.0, 1.0]
         tex = None
+        normal_map = None
         double_sided = False
         blend = "NONE"
         if material_index is not None:
@@ -247,6 +283,14 @@ class Generator:
                         tex = self.texture(pbr.baseColorTexture.index, m.alphaMode in ("BLEND", "MASK"))
                     except Exception as e:  # noqa: BLE001
                         warn(f"material {material_index}: texture skipped ({e})")
+            nt = m.normalTexture
+            if nt is not None and nt.index is not None:
+                try:
+                    normal_map = self.texture(nt.index, False)
+                except Exception as e:  # noqa: BLE001
+                    warn(f"material {material_index}: normal map skipped ({e})")
+                if normal_map and nt.scale is not None and abs(nt.scale - 1.0) > 1e-6:
+                    warn(f"material {material_index}: the normal map's scale {nt.scale} is ignored")
             double_sided = bool(m.doubleSided)
             if m.alphaMode == "BLEND":
                 blend = "ALPHA"
@@ -265,11 +309,20 @@ class Generator:
         self.w(f"  {{{col}}}, {{{col}}}, {('&' + tex[0]) if tex else 'nullptr'},")
         # 0, 0, 0: alphaCutoff, wrap, shininess (reserved)
         self.w(f"  g3::BlendMode::{blend}, 0, 0, 0, {' | '.join(flags) if flags else '0'},")
+        if normal_map:
+            self.w(f"  nullptr, &{normal_map[0]},  // shader, normal map")
+            self.format_version = max(self.format_version, 3)
         self.w("};")
         self.materials[key] = name
         return name
 
     # --- meshes ---------------------------------------------------------------
+
+    def has_normal_map(self, material_index):
+        if material_index is None:
+            return False
+        nt = self.gltf.materials[material_index].normalTexture
+        return nt is not None and nt.index is not None
 
     def mesh(self, mesh_index):
         mesh = self.gltf.meshes[mesh_index]
@@ -306,6 +359,18 @@ class Generator:
             uv = None
             if attrs.TEXCOORD_0 is not None:
                 uv, _ = read_accessor(self.gltf, attrs.TEXCOORD_0)
+            # Tangents: as given, or for a normal map made from the uv
+            tangents = None
+            if attrs.TANGENT is not None and mode in TRIANGLE_MODES:
+                tangents, _ = read_accessor(self.gltf, attrs.TANGENT)
+                if tangents.shape[1] != 4:
+                    warn(f"mesh {mesh_index} primitive {pi}: TANGENT is not VEC4, ignored")
+                    tangents = None
+            elif self.has_normal_map(prim.material) and mode in TRIANGLE_MODES:
+                if uv is None:
+                    warn(f"mesh {mesh_index} primitive {pi}: a normal map without TEXCOORD_0, no tangents")
+                else:
+                    tangents = compute_tangents(pos, nrm, uv, indices, mode)
             colors = None
             if attrs.COLOR_0 is not None:
                 colors, acc = read_accessor(self.gltf, attrs.COLOR_0)
@@ -315,7 +380,17 @@ class Generator:
             self.w()
             self.w(f"// mesh {mesh_index} primitive {pi}: {count} vertices, {len(indices)} indices")
             packed = self.args.vertex_format == "packed"
-            vertex_bytes = 16 if packed else 36
+            vertex_bytes = (16 if packed else 36) + (4 if tangents is not None else 0)
+            tangent_ref = ""
+            if tangents is not None:
+                self.w(f"static const g3::PackedTangent {pname}Tangents[] = {{")
+                for i in range(count):
+                    t = tangents[i]
+                    q = [clamp_int(round(v * 127), -127, 127) for v in t[:3]]
+                    self.w(f"  {{{{{q[0]}, {q[1]}, {q[2]}}}, {-127 if t[3] < 0 else 127}}},")
+                self.w("};")
+                tangent_ref = f", {pname}Tangents"
+                self.format_version = max(self.format_version, 3)
             if packed:
                 qpos, pscale, pbias = quantize_positions(pos)
                 uv_clamped = False
@@ -344,7 +419,7 @@ class Generator:
                 self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, nullptr, {pname}Vertices, nullptr,")
                 self.w(
                     f"    {{{fmt_float(pscale[0])}, {fmt_float(pscale[1])}, {fmt_float(pscale[2])}}},"
-                    + f" {{{fmt_float(pbias[0])}, {fmt_float(pbias[1])}, {fmt_float(pbias[2])}}}}};"
+                    + f" {{{fmt_float(pbias[0])}, {fmt_float(pbias[1])}, {fmt_float(pbias[2])}}}{tangent_ref}}};"
                 )
             else:
                 self.w(f"static const g3::Vertex {pname}Vertices[] = {{")
@@ -366,7 +441,11 @@ class Generator:
                         + f"{{{fmt_float(t[0])}, {fmt_float(t[1])}}}, {color}}},"
                     )
                 self.w("};")
-                self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, {pname}Vertices}};")
+                if tangents is not None:
+                    self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, {pname}Vertices, nullptr, nullptr,")
+                    self.w(f"    {{1.0f, 1.0f, 1.0f}}, {{0.0f, 0.0f, 0.0f}}{tangent_ref}}};")
+                else:
+                    self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, {pname}Vertices}};")
             self.w(f"static const uint16_t {pname}Indices[] = {{")
             for i in range(0, len(indices), 16):
                 self.w("  " + ", ".join(str(v) for v in indices[i : i + 16]) + ",")
@@ -458,7 +537,9 @@ class Generator:
         self.w("namespace g2 = shapoco::gfx2d;")
         self.w("namespace g3 = shapoco::gfx3d;")
         self.w()
-        # The members this output initializes exist from model format 1 on
+        # The members this output initializes exist from this model format on
+        # (filled in at the end)
+        version_line = len(self.out)
         self.w("static_assert(g3::MODEL_FORMAT_VERSION >= 1,")
         self.w('              "this header needs a newer ShapoGFX (gfx3d.hpp MODEL_FORMAT_VERSION)");')
         for mi in range(len(g.meshes or [])):
@@ -491,6 +572,7 @@ class Generator:
         self.w()
         st = self.stats
         self.w(f"// {st['vertices']} vertices, {st['indices']} indices, {st['textures']} textures, about {st['bytes']} bytes")
+        self.out[version_line] = f"static_assert(g3::MODEL_FORMAT_VERSION >= {self.format_version},"
         self.w()
         self.w(f"}}  // namespace {namespace}")
         self.w()

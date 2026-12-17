@@ -23,6 +23,7 @@ class VertexShaderContext {
   const Material &material; const mat4f &modelView; void *const user;
   vec3f shade(const Vertex &) const; vec2f environmentUV(const Vertex &) const;
   vec3f viewPosition(const vec3f &) const; vec3f viewNormal(const vec3f &) const;
+  vec3f tangent(uint16_t index, float *handedness = nullptr) const;  // VertexBuffer::tangents
   colorf parallelLight() const; vec3f parallelLightDir() const;  // view space, the way the light travels
   colorf environmentLight() const;
 };
@@ -64,7 +65,11 @@ for them: `ctx.shade(in)` returns what the standard stage would have stored and
 `ctx.environmentUV(in)` the coordinates of an environment-mapped vertex (the correction
 of triangles on the zenith applies to what the shader returns). The context also has the
 current matrix (`modelView`), the material, `viewPosition()`, `viewNormal()` and the
-lights. The interface is in floats in both builds: with `SHAPOGFX3D_FIXED_POINT` the
+lights. `ctx.tangent(index, &w)` decodes the vertex's entry of the buffer's
+`tangents` (model space, unit length to about 1%; the handedness +1 or -1 in `w`),
+or returns {0, 0, 0} and +1 when the buffer has none: with the normal it gives the
+tangent frame of a [normal map](08_graphics3d.md#data-structures), which the shader
+may hand to its span shader through the color or uv (below). The interface is in floats in both builds: with `SHAPOGFX3D_FIXED_POINT` the
 vertices of materials with a vertex shader are converted on the way in and out, which is
 a library call per operation on a core without an FPU; other materials keep the
 integer stage.

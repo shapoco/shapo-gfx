@@ -1711,11 +1711,12 @@ void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
 // Shaders see floats in both builds: the fixed-point one converts what they
 // return, and reads the buffer's vertices as floats (fetchVertex())
 void Graphics3D::shadeVertexCustom(const Vertex &in, uint16_t index,
+                                   const VertexBuffer &vb,
                                    const PrimSetup &ps,
                                    CachedVertex &out) const {
   out.ok = false;
   const Shader &shader = *ps.mat->shader;
-  const VertexShaderContext ctx(*this, ps, *ps.mat, cur_, shader.user);
+  const VertexShaderContext ctx(*this, ps, *ps.mat, cur_, shader.user, vb);
   VertexOut vo = {in.position, {0, 0, 0}, {1, 1, 1}, in.uv};
   shader.vertex(ctx, in, index, vo);
 
@@ -3107,7 +3108,7 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
 #if SHAPOGFX3D_SHADER
     if (ps.mat->shader && ps.mat->shader->vertex) {
       Vertex in;
-      shadeVertexCustom(vertexAt(vb, vi, in), vi, ps, cv);
+      shadeVertexCustom(vertexAt(vb, vi, in), vi, vb, ps, cv);
       cv.tag = vi;
       return cv;
     }

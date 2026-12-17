@@ -55,6 +55,20 @@ class VertexShaderContext {
     return normalize(modelView.transformDir(n));
   }
 
+  // The tangent of the vertex `index` of the buffer being drawn
+  // (VertexBuffer::tangents), in model space, unit length to about 1%; its
+  // handedness (+1 or -1) in `*handedness` when that is given. Without
+  // tangents, or past their end: {0, 0, 0} and +1.
+  vec3f tangent(uint16_t index, float *handedness = nullptr) const {
+    const PackedTangent *t = buffer_.tangents;
+    const bool has = t && index < buffer_.vertexCount;
+    if (handedness) *handedness = has && t[index].w < 0 ? -1.0f : 1.0f;
+    if (!has) return {0, 0, 0};
+    return {(float)t[index].xyz[0] * PACKED_NORMAL_SCALE,
+            (float)t[index].xyz[1] * PACKED_NORMAL_SCALE,
+            (float)t[index].xyz[2] * PACKED_NORMAL_SCALE};
+  }
+
   // The lights as set on the renderer; black while disabled
   colorf parallelLight() const;
   vec3f parallelLightDir() const;  // view space, the way the light travels
@@ -63,10 +77,17 @@ class VertexShaderContext {
  private:
   friend class Graphics3D;
   VertexShaderContext(const Graphics3D &gfx, const detail::PrimSetup &setup,
-                      const Material &mat, const mat4f &mv, void *u)
-      : material(mat), modelView(mv), user(u), gfx_(gfx), setup_(setup) {}
+                      const Material &mat, const mat4f &mv, void *u,
+                      const VertexBuffer &vb)
+      : material(mat),
+        modelView(mv),
+        user(u),
+        gfx_(gfx),
+        setup_(setup),
+        buffer_(vb) {}
   const Graphics3D &gfx_;
   const detail::PrimSetup &setup_;
+  const VertexBuffer &buffer_;
 };
 
 // `index` is the index of the vertex in its VertexBuffer. (The shapes of

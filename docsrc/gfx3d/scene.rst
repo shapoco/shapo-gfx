@@ -64,7 +64,8 @@ can be added later. Generated headers use positional initialization, so since ``
 members are **only ever appended at the end**. In headers generated before a member was added, that member is 0, and every added member
 means "0 = unused". gltf2cpp output does a ``static_assert`` on the required generation, so using a new generated header with an old library
 stops at compile time. The renderer does not read reserved members
-(``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`).
+(``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`.
+``Material::normalMap`` and ``VertexBuffer::tangents``, added in generation 3, are read only by custom shaders).
 
 - In what used to be padding (no cost): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
   ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``, ``Scene::nodeCount``.
@@ -75,7 +76,7 @@ stops at compile time. The renderer does not read reserved members
 
 Skins, morph targets and the animations themselves are expected to be appended as arrays at the end when needed, with run-time state
 held by separate objects. The padding in ``VertexBuffer`` and ``FixedVertex`` is in the middle; inserting members there would
-break the hand-written ``{count, vertices}`` form and there is no apparent use for it, so it is left as is.
+break the hand-written ``{count, vertices}`` form, so it is left as is (``VertexBuffer::tangents`` is appended after ``bias``).
 
 ``mat4f`` is an aggregate, so it can also be initialized with ``{{16 floats}}`` (column-major). gltf2cpp outputs this form.
 

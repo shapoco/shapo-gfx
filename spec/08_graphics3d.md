@@ -44,6 +44,10 @@ struct FixedVertex {       // what the fixed-point vertex stage reads as it is
 };
 constexpr gfx2d::Color VERTEX_WHITE = 0xFFFFFFFFu;
 constexpr float PACKED_UV_SCALE = 1.0f / 1024.0f, PACKED_NORMAL_SCALE = 1.0f / 127.0f;
+struct PackedTangent {     // per vertex, for normal maps (glTF TANGENT)
+  int8_t xyz[3];          // direction in which u grows, model space, 1/127 units
+  int8_t w;               // handedness +127 / -127: bitangent = cross(normal, xyz) * w
+};
 struct VertexBuffer {
   uint16_t vertexCount;
   const Vertex *vertices;                // nullptr: the buffer is packed
@@ -51,6 +55,7 @@ struct VertexBuffer {
   const FixedVertex *fixed = nullptr;    // used when both above are nullptr
   vec3f scale = {1, 1, 1};               // packed position scale
   vec3f bias = {0, 0, 0};                // packed position offset
+  const PackedTangent *tangents = nullptr;  // one per vertex or nullptr; for vertex shaders only
 };
 
 namespace MaterialFlags {
@@ -68,6 +73,7 @@ struct Material {
   uint8_t alphaCutoff, wrap, shininess;  // reserved (were padding); 0
   uint32_t flags;          // MaterialFlags
   const Shader *shader = nullptr;  // custom shader (shader.hpp, see Custom shaders)
+  const Texture *normalMap = nullptr;  // tangent-space normal map; for custom shaders only
 };
 
 enum class PrimitiveType : uint8_t {
@@ -108,7 +114,7 @@ struct Stats {
 };
 
 // Static scene description (see Static scenes)
-constexpr uint16_t MODEL_FORMAT_VERSION = 2;  // members added so far (see "Room for later features" in Static scenes)
+constexpr uint16_t MODEL_FORMAT_VERSION = 3;  // members added so far (see "Room for later features" in Static scenes)
 struct Mesh  { const Primitive *primitives; uint16_t primitiveCount; uint16_t flags; };
 struct NodeTRS { vec3f translation; float rotation[4]; vec3f scale; };  // T * R * S = transform
 struct Node  { const char *name; mat4f transform; const Mesh *mesh;
@@ -132,12 +138,21 @@ are well below the resolution of the output formats. A packed vertex is decoded
 once per vertex and primitive (the vertex cache absorbs the cost), so the saving
 is in flash: `bin/gltf2cpp --vertex-format packed` emits this form.
 
-`VertexBuffer` itself carries the packed pointer and the scale and bias whichever
-form it points at, which makes it 40 bytes on a 32-bit target instead of the 8 a
-pointer and a count would need. A buffer of plain `Vertex` therefore pays 32
-bytes it did not before, while packing saves 20 bytes per vertex; packing wins
+`VertexBuffer` itself carries the packed pointer, the scale and bias and the
+tangent pointer whichever form it points at, which makes it 44 bytes on a 32-bit
+target instead of the 8 a pointer and a count would need. A buffer of plain
+`Vertex` therefore pays 36 bytes it did not before, while packing saves 20 bytes per vertex; packing wins
 from the second vertex of a primitive on, but a model split into many primitives
 of very few vertices each gains little.
+
+Normal maps: `Material::normalMap` (glTF's `normalTexture`: x along the
+tangent, y along the bitangent, z out of the surface, each -1..1 stored as
+0..255) and `VertexBuffer::tangents` (glTF's `TANGENT`, 4 bytes per vertex) are
+carried for [custom shaders](10_custom_shaders.md) and ignored by the renderer:
+lighting per pixel does not fit the span stage of the targets, so a shader
+decides how much of the map it uses (a vertex shader reads the tangent with
+`VertexShaderContext::tangent()`, a span shader samples the map or a texture
+of its own). Either may be set without the other.
 
 Translucency: a triangle is translucent when its material's blend mode is not
 `NONE` or when its texture is ARGB4444. Translucent spans do not remove spans behind

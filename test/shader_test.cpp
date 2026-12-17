@@ -408,6 +408,52 @@ static void testVertexShader() {
   }
 }
 
+// The tangents of the buffer being drawn (VertexBuffer::tangents), and none
+// for a buffer without them; the color shows them
+static g3::vec3f gotTangent[4];
+static float gotHandedness[4];
+static void vsTangent(const g3::VertexShaderContext &ctx, const g3::Vertex &,
+                      uint16_t index, g3::VertexOut &out) {
+  if (index < 4) gotTangent[index] = ctx.tangent(index, &gotHandedness[index]);
+  const g3::vec3f t = ctx.tangent(index);
+  out.color = {0.5f + 0.5f * t.x, 0.5f + 0.5f * t.y, 0.5f + 0.5f * t.z};
+}
+static void testTangents() {
+  static const g3::Shader s = {vsTangent, nullptr, nullptr};
+  const g3::Material m = material(&s);
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  g2::OwnedSurface out = g2::createSurface(TARGET, W, H);
+  g2::Graphics2D g(out.surface());
+  static const g3::PackedTangent tangents[4] = {
+      {{127, 0, 0}, 127}, {{0, 127, 0}, -127}, {{0, 0, -127}, 127}, {{-127, 0, 0}, -127}};
+  for (int withTangents = 0; withTangents < 2; withTangents++) {
+    g3::Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+      const float x = (i == 1 || i == 2) ? W : 0, y = i >= 2 ? H : 0;
+      v[i] = {{x, -y, -5}, {0, 0, 1}, {x / W, y / H}, g3::VERTEX_WHITE};
+    }
+    static const uint16_t idx[4] = {0, 3, 2, 1};
+    g3::VertexBuffer vb = {4, v};
+    if (withTangents) vb.tangents = tangents;
+    beginScreen(r);
+    std::memset(gotTangent, 0x7f, sizeof(gotTangent));
+    r.putPrimitive({g3::PrimitiveType::TRIANGLE_FAN, 0, 4, &vb, idx, &m});
+    draw(r, out);
+    for (int i = 0; i < 4; i++) {
+      const g3::vec3f want = withTangents ? g3::vec3f{tangents[i].xyz[0] / 127.0f, tangents[i].xyz[1] / 127.0f,
+                                                      tangents[i].xyz[2] / 127.0f}
+                                          : g3::vec3f{0, 0, 0};
+      CHECK(gotTangent[i].x == want.x && gotTangent[i].y == want.y && gotTangent[i].z == want.z);
+      CHECK_EQ(gotHandedness[i], withTangents && tangents[i].w < 0 ? -1.0f : 1.0f);
+    }
+    // Without tangents the color is mid grey all over; with them it runs
+    // from vertex to vertex
+    const g2::Color mid = g.getPixel(W / 2, H / 2);
+    CHECK_EQ(withTangents ? 1 : 0, g.getPixel(1, 1) != mid ? 1 : 0);
+  }
+}
+
 // Depth as passed to the shader, and a layer without it
 static void fsDepth(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   const bool depth = *(const bool *)a.user;
@@ -554,6 +600,7 @@ void testShader() {
   testCoverage();
   testContexts();
   testVertexShader();
+  testTangents();
   testDepth();
   testHandles();
   testBuffer();

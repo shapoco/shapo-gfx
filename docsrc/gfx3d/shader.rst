@@ -63,6 +63,11 @@ Lighting is not applied automatically. The standard color is available from ``ct
 ``modelView`` (the current matrix), ``material``, ``user``, ``viewPosition()``, ``viewNormal()`` and
 the light values are also available.
 
+``ctx.tangent(index, &w)`` decodes the vertex's entry of ``VertexBuffer::tangents`` (model space, unit length
+within about 1%; the handedness +1 or -1 in ``w``). Without tangents it returns {0, 0, 0} and +1.
+With the normal it gives the tangent frame of a normal map (``Material::normalMap``), which can be passed on
+to the span shader through ``color`` or ``uv``.
+
 The interface is float even with ``SHAPOGFX3D_FIXED_POINT=1``. Only vertices of materials with a vertex shader are converted,
 so those are slower on cores without an FPU.
 

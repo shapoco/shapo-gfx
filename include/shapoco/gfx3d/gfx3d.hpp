@@ -29,7 +29,9 @@ using gfx2d::Texture;
 // MODEL_FORMAT_VERSION counts the members added this way; a generated header
 // static_asserts on the version it needs, so old library code refuses new
 // data at compile time rather than misreading it.
-constexpr uint16_t MODEL_FORMAT_VERSION = 2;  // 2: Material::shader
+constexpr uint16_t MODEL_FORMAT_VERSION = 3;  // 2: Material::shader
+                                              // 3: Material::normalMap,
+                                              //    VertexBuffer::tangents
 
 struct Vertex {
   vec3f position;
@@ -77,6 +79,17 @@ struct FixedVertex {
   gfx2d::Color color;   // ARGB8888, used with MaterialFlags::VERTEX_COLOR
 };
 
+// The tangent of a vertex, for normal maps (Material::normalMap): the
+// direction in which the texture's u grows, in model space and 1/127 units
+// like PackedVertex::normal, and its handedness w, +127 or -127: the
+// bitangent, where v shrinks (up in the picture), is cross(normal, xyz) * w.
+// As glTF's TANGENT attribute.
+struct PackedTangent {
+  int8_t xyz[3];
+  int8_t w;
+};
+static_assert(sizeof(PackedTangent) == 4, "PackedTangent must stay 4 bytes");
+
 struct VertexBuffer {
   uint16_t vertexCount;
   const Vertex *vertices;                // nullptr: the buffer is packed
@@ -84,6 +97,9 @@ struct VertexBuffer {
   const FixedVertex *fixed = nullptr;    // used when both above are nullptr
   vec3f scale = {1, 1, 1};               // packed position scale
   vec3f bias = {0, 0, 0};                // packed position offset
+  // One per vertex, or nullptr. The renderer does not read them: they are
+  // for vertex shaders (VertexShaderContext::tangent())
+  const PackedTangent *tangents = nullptr;
 };
 
 namespace MaterialFlags {
@@ -122,6 +138,11 @@ struct Material {
   uint8_t shininess;    // specular exponent; 0: no specular term
   uint32_t flags;       // combination of MaterialFlags
   const Shader *shader = nullptr;  // custom shader (shader.hpp); may be nullptr
+  // Tangent-space normal map (glTF's normalTexture: x along the tangent, y
+  // along the bitangent, z out of the surface, each -1..1 as 0..255), or
+  // nullptr. The renderer does not read it: it is for custom shaders, with
+  // the tangents of the vertex buffer.
+  const Texture *normalMap = nullptr;
 };
 
 // Triangles are lit, textured and back-face culled. Points and lines are
@@ -617,7 +638,7 @@ class Graphics3D {
   // The lit color (0..1) of a vertex with the diffuse factor d
   inline vec3f litColor(const Vertex &in, float d, const Material &mat) const;
   // shadeVertex() by way of the material's vertex shader, in both builds
-  void shadeVertexCustom(const Vertex &in, uint16_t index,
+  void shadeVertexCustom(const Vertex &in, uint16_t index, const VertexBuffer &vb,
                          const detail::PrimSetup &ps,
                          detail::CachedVertex &out) const;
   // The fixed-point stage's forms of shadeVertex() and unlitVertex()
