@@ -278,7 +278,7 @@ Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache m
 - **Layer one small tile at sizes that do not divide each other** instead of storing a larger one. The arowana tank's water surface
   reads one 64 x 64 tile of wave slopes (8 KB) three times, at 0.44, 0.24 and 0.13 m and one layer turned a quarter, each drifting
   its own way; a single layer showed its repeats, the sum does not. Together with the other changes of that round (12 mirrored lights
-instead of 5, the glass's thickness) it cost about 1 fps on the CYD and 2 on the RP2350.
+  instead of 5, the glass's thickness) it cost about 1 fps on the CYD and 2 on the RP2350.
 - **Read a smaller copy of a texture where it is minified.** The arowana's span shader switches to a half-size skin where more than about
   1.5 texels pass a pixel, which stops the scales flickering and reads less from flash.
 - **Lower the quality when the frame is late.** grassland3d reduces the grass shader's layers when the frame time exceeds its target.
