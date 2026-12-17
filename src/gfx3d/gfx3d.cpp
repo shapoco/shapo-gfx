@@ -2313,6 +2313,16 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   if (area2 == 0.0f) return;
   if (area2 > 0.0f && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
+  // Wholly beside, above or below the screen: no record. triangleGeometry()
+  // drops what covers no row of it, but a triangle beside it would be stored
+  // and walked for spans that are all empty
+  const float W = (float)screenW_, H = (float)screenH_;
+  if (std::max({a.sv.sx, b.sv.sx, c.sv.sx}) < 0.0f ||
+      std::min({a.sv.sx, b.sv.sx, c.sv.sx}) > W ||
+      std::max({a.sv.sy, b.sv.sy, c.sv.sy}) < 0.0f ||
+      std::min({a.sv.sy, b.sv.sy, c.sv.sy}) > H) {
+    return;
+  }
 
   // A vertex beyond the guard band takes the clipping variant
   auto inside = [](const CachedVertex &v) {
@@ -2566,6 +2576,14 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   if (area2 == 0) return;
   if (area2 > 0 && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
+  // Wholly beside, above or below the screen: no record (see the float build)
+  const int32_t W = (int32_t)screenW_ << FP_SHIFT, H = (int32_t)screenH_ << FP_SHIFT;
+  if (std::max({a.sv.sx, b.sv.sx, c.sv.sx}) < 0 ||
+      std::min({a.sv.sx, b.sv.sx, c.sv.sx}) > W ||
+      std::max({a.sv.sy, b.sv.sy, c.sv.sy}) < 0 ||
+      std::min({a.sv.sy, b.sv.sy, c.sv.sy}) > H) {
+    return;
+  }
 
     // Interpolated color only where the three vertex colors differ; the record
     // of a flat triangle holds one color instead of three planes

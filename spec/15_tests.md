@@ -187,7 +187,8 @@ The test includes the internal header for the helpers.
   reaching past the screen on both sides, transparent clear.
 - All texture formats on both output formats, texel alpha.
 - The winding of every shape (culled and double-sided renders must match), vertex
-  colors, the index range check.
+  colors, the index range check, no records for triangles wholly beside, above or
+  below the screen.
 - Points and lines: Bresenham coverage, end points, `LINE_LOOP`, hidden-line removal,
   point size, near-plane clipping, depth bias.
 - Watertight shared edges (no background pixel inside the silhouette of a subdivided

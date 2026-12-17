@@ -42,7 +42,8 @@ Vertices shared by several triangles of one primitive are transformed once thank
 a direct-mapped vertex cache (64 entries) invalidated at the start of each primitive.
 
 Triangles are discarded at this stage when they cross or lie in front of the near
-plane (no clipping), when back-face culling applies, when they cover no scanline, when
+plane (no clipping), when back-face culling applies, when they lie wholly beside,
+above or below the screen or cover no scanline of it, when
 the triangle buffer has no room left for their record (`Stats::triDropped`), or when
 one of their indices is outside the vertex buffer (`Stats::badIndices`). The index check makes it safe to draw
 data of unverified origin.

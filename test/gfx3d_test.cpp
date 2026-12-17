@@ -424,6 +424,42 @@ static void testVertexColorAndIndices() {
   }
 }
 
+// Triangles wholly beside, above or below the screen take no record, those
+// reaching into it do
+static void testOffscreenTriangles() {
+  static const g3::Vertex verts[4] = {
+      {{-1, -1, 0}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu},
+      {{1, -1, 0}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu},
+      {{1, 1, 0}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu},
+      {{-1, 1, 0}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu},
+  };
+  static const g3::VertexBuffer vb = {4, verts};
+  static const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+  static const g3::Material M = {
+      {1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setOrthographicProjection(-2, 2, -2, 2, 0.1f, 10);
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  // The quad 2 units wide in a view 4 units wide: centered 3.5 units off,
+  // it lies beside the screen (on its rows) or above or below it; 2.5 units
+  // off, it reaches half a unit into it
+  const float off[4][2] = {{-3.5f, 0}, {3.5f, 0}, {0, -3.5f}, {0, 3.5f}};
+  for (int k = 0; k < 8; k++) {
+    const float f = k < 4 ? 1.0f : 2.5f / 3.5f;
+    r.beginScene();
+    r.translate(off[k % 4][0] * f, off[k % 4][1] * f, -3);
+    r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, &M});
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    const g3::Stats &st = r.getStats();
+    CHECK_EQ(st.triCount, k < 4 ? 0 : 2);
+    if (k < 4) CHECK_EQ(st.triBytes, (size_t)0);
+  }
+}
+
 // Vertices of one triangle that share an entry of the vertex cache (their
 // indices differ by a multiple of its size) must not replace each other
 static void testVertexCacheConflicts() {
@@ -1276,6 +1312,7 @@ void testGfx3D() {
 #endif
   testShapeWinding();
   testVertexColorAndIndices();
+  testOffscreenTriangles();
   testVertexCacheConflicts();
   testBandsAndClear();
   testOutputFormats();
