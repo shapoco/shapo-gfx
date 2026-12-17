@@ -236,11 +236,12 @@ The frame rate is 18 (grass) to 42 (no shader) fps with the sphere, and about 13
 Only the 174 rows containing the model are drawn and transferred every frame, and the buttons are redrawn only when the selection changes.
 Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
 
-demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 24-row strips the same way.
-Its RAM is the renderer's 128 KB arena and the two strips (15 KB each); the scenes' meshes and textures stay in flash.
+demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 80-row strips the same way
+(taller strips leave less of the frame's transfer to wait for: 4 to 12% faster than 24 rows).
+Its RAM is the renderer's 104 KB arena and the two strips (50 KB each); the scenes' meshes and textures stay in flash.
 The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
-competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-16): 19 to 23 fps
-(plant by the window), 16 to 19 fps (snowy mountain), 17 to 18.5 fps (nightmare city).
+competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-17, at two moments
+of each scene): 19.5 to 21.5 fps (plant by the window), 20 to 21 fps (snowy mountain), 18 to 19.5 fps (nightmare city).
 
 demorig on M5Stack
 ================================================================================
@@ -347,10 +348,10 @@ clk_sys / 3 (83 MHz) before raising the clock. Since the SDK switches clk_peri t
 USB PLL when the system clock changes, clk_peri is set back to clk_sys / 2 (125 MHz).
 After a reboot caused by a HardFault or hang, its details (PC, position of each core) are printed to serial at the next boot. As in the M5Stack versions, frames are drawn in 60-row strips,
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
-demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of a 40-row strip at a time, and keeps
+demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of an 80-row strip at a time, and keeps
 the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
-for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-16): 31 to 33 fps (plant by the window),
-26 to 28 fps (snowy mountain), 27 to 29 fps (nightmare city).
+for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-17, at two moments of each scene):
+32 to 33 fps (plant by the window), 31 to 33 fps (snowy mountain), 28 to 30 fps (nightmare city).
 shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
 since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
 Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).

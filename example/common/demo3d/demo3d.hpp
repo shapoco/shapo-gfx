@@ -26,8 +26,10 @@ namespace demo3d {
 
 class Demo {
  public:
-  // What the scenes need for the renderer with two render contexts
-  static constexpr size_t ARENA_BYTES = 128 * 1024;
+  // What the scenes need for the renderer with two render contexts: at most
+  // about 85 KB at 320x240 (nightmare city), 93 KB at 960x720 on a 64-bit
+  // host. The boards spend the rest of their RAM on tall strips
+  static constexpr size_t ARENA_BYTES = 104 * 1024;
   static constexpr float SCENE_SECONDS = 20.0f;  // a showing, its fades included
   static constexpr float FADE_SECONDS = 0.6f;    // to white, and from it
 
