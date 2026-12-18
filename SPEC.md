@@ -5,7 +5,7 @@ The specification is split into chapters under [spec/](spec/):
 - [Overview](spec/00_overview.md): goals, source layout, version
 - [Configuration](spec/01_configuration.md): compile-time options, ESP-IDF Kconfig, optional features
 - [Architecture layer](spec/02_architecture_layer.md): target detection, architecture hooks (RP2 interpolators, word loads, PIE SIMD), platform notes
-- [Basic types](spec/03_basic_types.md): pixel formats, colors, cursors, surfaces, the strip queue, geometry, hashes and noise
+- [Basic types](spec/03_basic_types.md): pixel formats, colors, cursors, surfaces, the strip queue, geometry, fixed-point numbers, hashes and noise
 - [Graphics2D](spec/04_graphics2d.md): the 2D drawing context and the semantics of its calls
 - [Fonts](spec/05_fonts.md): GFXfont and LVGL fonts, bundled fonts
 - [Vector graphics](spec/06_vector_graphics.md): paths, brushes, strokes, pictures (`vg`)

@@ -109,6 +109,13 @@ The application's own code is slow
   (shader3d).
 - **Spread expensive updates over frames.** grassland3d refills its sphere map every other row per frame (14.8 → 3.5 ms) and redraws cached tree crowns
   4096 texels per frame.
+- **Keep small value types register-friendly on the Cortex-M0+.** A wrapper such as ``gfx2d::fixed<T, S>`` compiles to the integer code written by hand
+  (a scene build of demo3d on the RP2040: within 0.1 % in instructions), but what is built from it may not:
+
+  - A struct holding an array (``int32_t v[3]``), zero-initialized or returned per vertex, became calls of ``memset()`` / ``memcpy()`` at ``-O3``
+    (+2 % of a scene build). Separate members (``x, y, z``) stay in registers.
+  - Three or four words are passed in registers by value, but through memory by ``const &`` (7 instructions per call).
+  - ``std::max({a, b, c})`` on a wrapper type cost 8 instructions more than on its raw integers; compare the raw values in hot code.
 
 The code does not fit
 --------------------------------------------------------------------------------

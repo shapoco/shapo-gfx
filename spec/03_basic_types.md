@@ -210,6 +210,30 @@ context: `translation(x, y).rotate(a).scale(s).translate(-w / 2, -h / 2)` center
 image on `(x, y)`, which is what `placement(x, y, a, s, s, w / 2, h / 2)` builds
 directly.
 
+## Fixed-point numbers (`fixed.hpp`, optional)
+
+`fixed<T, S>` is a number held as a signed integer `T` (`raw`) with `S` fraction
+bits; `gfx2d.hpp` does not include the header. Aliases: `fixed16q16`, `fixed8q24`,
+`fixed14q18`, `fixed2q30` (all on `int32_t`).
+
+- Values of one format add, subtract, multiply, negate and compare with the operators.
+  The product of two 32-bit values is taken in 64 bits and shifted back by `S`
+  (built from 16-bit halves on the Cortex-M0+, without a library call). `<<` and `>>`
+  shift the raw value. Nothing saturates (a sum overflows as that of the integer
+  does), and there is no division operator.
+- An `int` converts implicitly (`x * 2`, `x + 1`, `x < 0`; a multiplication by an
+  `int` is a plain integer one). A `float` converts only explicitly
+  (`fixed16q16(0.3f)`, rounded to nearest), and so does another format (the fraction
+  bits are shifted; the rest must fit). `fromRaw()`, `toFloat()`, `toInt()` (towards
+  minus infinity) and `to<F>()` are the other conversions. The default constructor
+  leaves the value uninitialized.
+- `mulWide(a, b)` is the exact product of two 32-bit formats as a
+  `fixed<int64_t, Sa + Sb>`, to be summed and narrowed once (`.to<F>()`): a matrix
+  row or a dot product. `abs()`.
+
+The fixed-point vertex stage of the 3D renderer holds its values in this type
+([Fixed-point vertex stage](12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point)).
+
 ## Hashes and noise (`noise.hpp`, optional)
 
 Header-only helpers for procedural textures, terrain and particles, with the same

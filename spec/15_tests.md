@@ -143,6 +143,9 @@ their `--dump` JSONs. The tests check:
 
 The test includes the internal header for the helpers.
 
+- `fixed<T, S>` (`fixed.hpp`): the conversions and operators at compile time, and
+  products, exact products, sums and comparisons of random values against 64-bit
+  arithmetic on the raw values.
 - The division of 64 by 32 bits, the reciprocal, the shifted products (against
   128-bit arithmetic), the conversions between float and fixed point and the
   `AffineQ` product (against float, and what does not fit).

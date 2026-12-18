@@ -1,4 +1,5 @@
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx2d/fixed.hpp"
 #include "shapoco/gfx3d/shader.hpp"
 
 #include <algorithm>
@@ -239,30 +240,54 @@ static constexpr int MAT_SHIFT = 18;
 static constexpr int NORMAL_SHIFT = 15;
 static constexpr int LIGHT_SHIFT = 24;
 
-// A vertex after lighting and projection
-struct ShadedVertex {
-  int32_t sx, sy;  // screen, 16.16 px
-  int32_t z;       // NDC depth, 8.24 (smaller = nearer)
-#if SHAPOGFX3D_TEXTURE
-  int32_t u, v;  // texels, 16.16
-#endif
-  int32_t r, g, b;  // 0..255 in 8.8 (pre-multiplied by opacity for additive
-                    // blending)
-};
 #else
 static constexpr float Z_ONE = 16777216.0f;  // 8.24 fixed point depth
+#endif
+
+// The numbers of the vertex stage, by what they hold: floats, or with
+// SHAPOGFX3D_FIXED_POINT fixed-point values in the formats above. What the
+// two builds do differently with them is in the functions that follow the
+// fixed-point helpers below (color8(), recordDepth(), ...) and in
+// Graphics3D::project(); the structures and the code that only adds,
+// compares and passes them on are the same.
+#if SHAPOGFX3D_FIXED_POINT
+template <int S>
+using fx = gfx2d::fixed<int32_t, S>;
+using view_t = fx<FP_SHIFT>;       // view space, model units
+using screen_t = fx<FP_SHIFT>;     // pixels
+using depth_t = fx<Z_SHIFT>;       // NDC depth (smaller = nearer)
+using texel_t = fx<FP_SHIFT>;      // texels
+using vcolor_t = fx<COLOR_SHIFT>;  // a channel of a vertex color, 0..255
+using invw_t = fx<IW_SHIFT>;       // 1 / w
+using fraction_t = fx<FP_SHIFT>;   // 0..1 along a clipped segment
+struct ViewPos {
+  view_t x, y, z;
+};
+#else
+using view_t = float;
+using screen_t = float;
+using depth_t = float;
+using texel_t = float;
+using vcolor_t = float;
+using invw_t = float;
+using fraction_t = float;
+// (a vec3f, under the name the header declares)
+struct ViewPos : vec3f {
+  ViewPos() = default;
+  ViewPos(const vec3f &v) : vec3f(v) {}
+};
+#endif
 
 // A vertex after lighting and projection
 struct ShadedVertex {
-  float sx, sy;  // screen coordinates
-  float zNdc;    // NDC depth (linear in screen space; smaller = nearer)
+  screen_t sx, sy;
+  depth_t z;
+  invw_t invW;
 #if SHAPOGFX3D_TEXTURE
-  float u, v;  // texture coordinates in texels
+  texel_t u, v;
 #endif
-  float r, g, b;  // vertex color 0..255 (pre-multiplied by opacity for additive
-                  // blending)
+  vcolor_t r, g, b;  // (pre-multiplied by opacity for additive blending)
 };
-#endif
 
 // Linear function of the pixel position, held as its value at the center of
 // the record's reference pixel (TriHead::xa, yMin) and its per-pixel
@@ -687,26 +712,15 @@ struct StackEntry {
 // Direct-mapped cache of transformed vertices, reused within putPrimitive()
 struct CachedVertex {
   ShadedVertex sv;
-#if SHAPOGFX3D_FIXED_POINT
-  int32_t invW;   // 1/w, Q26
-  int32_t viewZ;  // 16.16
-#else
-  float invW;
-  float viewZ;
-#endif
+  view_t viewZ;
   uint16_t tag;  // vertex index (NONE = empty)
   bool ok;  // false: in front of the near plane (the whole triangle is dropped)
 };
 
 // Vertex of a point or line: view-space position and unlit color (0..255)
 struct UnlitVertex {
-#if SHAPOGFX3D_FIXED_POINT
-  int32_t vx, vy, vz;  // 16.16
-  int32_t r, g, b;     // 8.8
-#else
-  vec3f view;
-  float r, g, b;
-#endif
+  ViewPos view;
+  vcolor_t r, g, b;
 };
 
 #if SHAPOGFX3D_FIXED_POINT
@@ -718,6 +732,10 @@ struct VertexQ {
   int32_t u, v;  // texture-space units, 16.16 (texels after x texture size)
   gfx2d::Color color;
 };
+// What the vertex stage takes in
+using StageVertex = VertexQ;
+#else
+using StageVertex = Vertex;
 #endif
 
 // Per-primitive constants of the vertex stage
@@ -1304,6 +1322,71 @@ void Graphics3D::setOrthographicProjection(float left, float right,
 // ---------------------------------------------------------------------------
 // Vertex processing (transform + lighting + projection)
 
+// --- The vertex stage's numbers: what the two builds do differently ---------
+
+#if SHAPOGFX3D_FIXED_POINT
+static inline int16_t sortKeyOf(view_t z) { return sortKeyOf(z.raw); }
+static inline view_t nearViewOf(const ProjQ &p, float) {
+  return view_t::fromRaw(-p.zNear);
+}
+// Halfway between two depths
+static inline view_t midView(view_t a, view_t b) { return (a >> 1) + (b >> 1); }
+// A channel of a vertex color to 0..255
+static inline uint8_t color8(vcolor_t c) { return (uint8_t)((c.raw + 128) >> 8); }
+// The depth of a record (8.24), the bias (depthBiasOf()) added
+using depth_bias_t = int32_t;
+static inline depth_bias_t depthBiasOf(float bias) {
+  return fToFix(bias, Z_SHIFT, 1 << 30);
+}
+static inline int32_t recordDepth(depth_t z, depth_bias_t bias) {
+  return clampFix((int64_t)z.raw + bias, Z_MAX_FP);
+}
+// The first pixel of a square of `size` pixels centered on s:
+// floor(s - size / 2 + 0.5)
+static inline int pointOrigin(screen_t s, int size) {
+  return (s.raw - ((int32_t)size << (FP_SHIFT - 1)) + FP_HALF) >> FP_SHIFT;
+}
+// Where the segment a -> b crosses z, 0..1 from a
+static inline fraction_t clipFraction(view_t z, view_t a, view_t b) {
+  return fraction_t::fromRaw(divQ((int64_t)z.raw - a.raw,
+                                  (int64_t)b.raw - a.raw, FP_SHIFT,
+                                  1 << FP_SHIFT));
+}
+template <int S>
+static inline fx<S> lerpTo(fx<S> p, fx<S> q, fraction_t t) {
+  return fx<S>::fromRaw(
+      (int32_t)(p.raw + ((((int64_t)q.raw - p.raw) * t.raw) >> FP_SHIFT)));
+}
+static inline ViewPos lerpTo(const ViewPos &p, const ViewPos &q, fraction_t t) {
+  return {lerpTo(p.x, q.x, t), lerpTo(p.y, q.y, t), lerpTo(p.z, q.z, t)};
+}
+static inline texel_t toTexel(float texels) {
+  return texel_t::fromRaw(fToFix(texels, FP_SHIFT, TEX_MAX_FP));
+}
+#else
+static inline view_t nearViewOf(const ProjQ &, float zNear) { return -zNear; }
+static inline view_t midView(view_t a, view_t b) { return (a + b) * 0.5f; }
+static inline uint8_t color8(vcolor_t c) { return (uint8_t)(int)(c + 0.5f); }
+using depth_bias_t = float;
+static inline depth_bias_t depthBiasOf(float bias) { return bias; }
+static inline int32_t recordDepth(depth_t z, depth_bias_t bias) {
+  return fixF(z + bias, Z_ONE, Z_MAX_FP);
+}
+static inline int pointOrigin(screen_t s, int size) {
+  return floorInt(s - size * 0.5f + 0.5f);
+}
+static inline fraction_t clipFraction(view_t z, view_t a, view_t b) {
+  return (z - a) / (b - a);
+}
+static inline float lerpTo(float p, float q, fraction_t t) {
+  return p + (q - p) * t;
+}
+static inline ViewPos lerpTo(const ViewPos &p, const ViewPos &q, fraction_t t) {
+  return lerp(p, q, t);
+}
+static inline texel_t toTexel(float texels) { return texels; }
+#endif
+
 #if SHAPOGFX3D_FIXED_POINT
 
 // Bring the fixed-point copies of the current matrix and the projection up
@@ -1351,9 +1434,10 @@ void Graphics3D::refreshFixed() {
 
 // Project a view-space point (16.16) to the screen (16.16 px), the NDC depth
 // (8.24) and 1/w (Q26). Returns false when w <= 0.
-bool Graphics3D::projectQ(int32_t vx, int32_t vy, int32_t vz, ShadedVertex &sv,
-                          int32_t &invW) const {
+bool Graphics3D::project(ViewPos view, ShadedVertex &out) const {
   const ProjQ &p = projQ_;
+  const int32_t vx = view.x.raw, vy = view.y.raw, vz = view.z.raw;
+  int32_t sx, sy, z, invW;
   switch ((ProjKind)p.kind) {
     case ProjKind::PERSPECTIVE: {
       const int32_t w = -vz;
@@ -1361,24 +1445,20 @@ bool Graphics3D::projectQ(int32_t vx, int32_t vy, int32_t vz, ShadedVertex &sv,
       invW = divQ(1, w, IW_SHIFT + FP_SHIFT, INT32_MAX);  // 2^26 / (w units)
       const int64_t xr = clampFix((arch::mul64(vx, invW)) >> IW_SHIFT, 1 << 27);
       const int64_t yr = clampFix((arch::mul64(vy, invW)) >> IW_SHIFT, 1 << 27);
-      sv.sx =
-          clampFix(p.cx + (arch::mul64((int32_t)xr, p.fx) >> 8), SCREEN_MAX);
-      sv.sy =
-          clampFix(p.cy - (arch::mul64((int32_t)yr, p.fy) >> 8), SCREEN_MAX);
-      sv.z = clampFix((int64_t)p.zA + ((arch::mul64(p.zB, invW)) >>
-                                       (FP_SHIFT + IW_SHIFT - 24)),
-                      Z_MAX_FP);
-      return true;
+      sx = clampFix(p.cx + (arch::mul64((int32_t)xr, p.fx) >> 8), SCREEN_MAX);
+      sy = clampFix(p.cy - (arch::mul64((int32_t)yr, p.fy) >> 8), SCREEN_MAX);
+      z = clampFix((int64_t)p.zA + ((arch::mul64(p.zB, invW)) >>
+                                    (FP_SHIFT + IW_SHIFT - 24)),
+                   Z_MAX_FP);
+      break;
     }
     case ProjKind::ORTHOGRAPHIC: {
-      sv.sx =
-          clampFix(((arch::mul64(vx, p.sxScale)) >> 16) + p.sxOff, SCREEN_MAX);
-      sv.sy =
-          clampFix(((arch::mul64(vy, p.syScale)) >> 16) + p.syOff, SCREEN_MAX);
-      sv.z = clampFix(((arch::mul64(vz, p.zScale)) >> FP_SHIFT) + p.zOff,
-                      Z_MAX_FP);
+      sx = clampFix(((arch::mul64(vx, p.sxScale)) >> 16) + p.sxOff, SCREEN_MAX);
+      sy = clampFix(((arch::mul64(vy, p.syScale)) >> 16) + p.syOff, SCREEN_MAX);
+      z = clampFix(((arch::mul64(vz, p.zScale)) >> FP_SHIFT) + p.zOff,
+                   Z_MAX_FP);
       invW = 1 << IW_SHIFT;
-      return true;
+      break;
     }
     default: {
       // Any matrix: Q18 entries on a 16.16 point
@@ -1392,19 +1472,24 @@ bool Graphics3D::projectQ(int32_t vx, int32_t vy, int32_t vz, ShadedVertex &sv,
       if (w <= 0) return false;
       const int32_t rx = divQ(cx, w, FP_SHIFT, 1 << 27);
       const int32_t ry = divQ(cy, w, FP_SHIFT, 1 << 27);
-      sv.sx = clampFix(p.cx + ((arch::mul64(rx, screenW_)) >> 1), SCREEN_MAX);
-      sv.sy = clampFix(p.cy - ((arch::mul64(ry, screenH_)) >> 1), SCREEN_MAX);
-      sv.z = divQ(cz, w, 24, Z_MAX_FP);
+      sx = clampFix(p.cx + ((arch::mul64(rx, screenW_)) >> 1), SCREEN_MAX);
+      sy = clampFix(p.cy - ((arch::mul64(ry, screenH_)) >> 1), SCREEN_MAX);
+      z = divQ(cz, w, 24, Z_MAX_FP);
       invW = divQ(1, w, IW_SHIFT + FP_SHIFT, INT32_MAX);
-      return true;
+      break;
     }
   }
+  out.sx = screen_t::fromRaw(sx);
+  out.sy = screen_t::fromRaw(sy);
+  out.z = depth_t::fromRaw(z);
+  out.invW = invw_t::fromRaw(invW);
+  return true;
 }
 
 // The current matrix (Q18 / 16.16) on a 16.16 position -> view space 16.16
-static inline void transformQ(const MatQ &m, const int32_t p[3], int32_t &vx,
-                              int32_t &vy, int32_t &vz) {
+static inline ViewPos transformQ(const MatQ &m, const int32_t p[3]) {
   const int32_t px = p[0], py = p[1], pz = p[2];
+  int32_t vx, vy, vz;
   vx = (int32_t)(((arch::mul64(m.r[0], px) + arch::mul64(m.r[3], py) +
                    arch::mul64(m.r[6], pz)) >>
                   MAT_SHIFT) +
@@ -1417,31 +1502,27 @@ static inline void transformQ(const MatQ &m, const int32_t p[3], int32_t &vx,
                    arch::mul64(m.r[8], pz)) >>
                   MAT_SHIFT) +
                  m.t[2]);
+  return {view_t::fromRaw(vx), view_t::fromRaw(vy), view_t::fromRaw(vz)};
 }
 
 // A material color (0..1, Q8) times the vertex color, as 8.8 of 0..255
-static inline int32_t vertexColorQ(int32_t unitQ8, uint32_t c8, bool useVertex,
-                                   bool add, int32_t alpha256) {
+static inline vcolor_t vertexColorQ(int32_t unitQ8, uint32_t c8,
+                                    bool useVertex, bool add,
+                                    int32_t alpha256) {
   int32_t r = unitQ8 * 255;  // Q8 of 0..1 -> 8.8 of 0..255
   if (useVertex)
     r = (int32_t)(arch::mul64(r, (int32_t)(c8 * 257)) >> 16);  // x c / 255
   if (add) r = (int32_t)((arch::mul64(r, alpha256)) >> 8);
-  return clampColorFP(r);
+  return vcolor_t::fromRaw(clampColorFP(r));
 }
 
 #else
 void Graphics3D::refreshFixed() {}
-bool Graphics3D::projectQ(int32_t, int32_t, int32_t, ShadedVertex &,
-                          int32_t &) const {
-  return false;
-}
-#endif  // SHAPOGFX3D_FIXED_POINT
 
 // Project a view-space point to the screen. Returns false when w <= 0.
 // The projection matrices built by the two setters are sparse, so only their
 // non-zero elements are used.
-bool Graphics3D::projectPoint(const vec3f &p, float &sx, float &sy, float &zNdc,
-                              float &invW) const {
+bool Graphics3D::project(ViewPos p, ShadedVertex &out) const {
   const float *m = proj_.m;
   float cx, cy, cz, w;
   switch (projKind_) {
@@ -1466,12 +1547,14 @@ bool Graphics3D::projectPoint(const vec3f &p, float &sx, float &sy, float &zNdc,
     }
   }
   if (w <= 0.0f) return false;
-  invW = 1.0f / w;
-  sx = (cx * invW * 0.5f + 0.5f) * screenW_;
-  sy = (0.5f - cy * invW * 0.5f) * screenH_;
-  zNdc = cz * invW;
+  const float invW = 1.0f / w;
+  out.sx = (cx * invW * 0.5f + 0.5f) * screenW_;
+  out.sy = (0.5f - cy * invW * 0.5f) * screenH_;
+  out.z = cz * invW;
+  out.invW = invW;
   return true;
 }
+#endif  // SHAPOGFX3D_FIXED_POINT
 
 // Light direction in model space. Possible when the upper 3x3 of the model
 // matrix is a rotation times a uniform scale (columns orthogonal and of equal
@@ -1532,22 +1615,29 @@ inline vec3f Graphics3D::litColor(const Vertex &in, float d,
 }
 #endif
 
+// What the two builds compute differently for a vertex: the same steps on
+// floats, or with SHAPOGFX3D_FIXED_POINT on integers in the formats of the
+// fixed-point stage. shadeVertex() and unlitVertex() below put them together.
 #if SHAPOGFX3D_FIXED_POINT
-void Graphics3D::shadeVertexQ(const VertexQ &in, const PrimSetup &ps,
-                              CachedVertex &out) const {
-  out.ok = false;
-  int32_t vx, vy, vz;
-  transformQ(curQ_, in.p, vx, vy, vz);
-  // Triangles crossing or in front of the near plane are dropped
-  if (vz > -projQ_.zNear) return;
-  ShadedVertex &sv = out.sv;
-  if (!projectQ(vx, vy, vz, sv, out.invW)) return;
+struct detail::VertexStage {
+  const Graphics3D &g;
 
-  const int32_t *nq = in.n;
-  int32_t d = 0;  // diffuse factor, Q15
-  int32_t n[3] = {0, 0, 0};
-  if (ps.viewNormal) {
-    const MatQ &m = curQ_;
+  // (separate members, not an array: a core without block moves would call
+  // memset() and memcpy() for one, per vertex)
+  struct Normal {
+    int32_t x = 0, y = 0, z = 0;  // Q15
+  };
+  using diffuse_t = int32_t;  // Q15
+
+  ViewPos viewPosition(const VertexQ &in) const {
+    return transformQ(g.curQ_, in.p);
+  }
+
+  // The unit normal in view space
+  Normal viewNormal(const VertexQ &in) const {
+    const MatQ &m = g.curQ_;
+    const int32_t *nq = in.n;
+    int32_t n[3];
     normalizeQ15((arch::mul64(m.r[0], nq[0]) + arch::mul64(m.r[3], nq[1]) +
                   arch::mul64(m.r[6], nq[2])) >>
                      MAT_SHIFT,
@@ -1558,148 +1648,209 @@ void Graphics3D::shadeVertexQ(const VertexQ &in, const PrimSetup &ps,
                   arch::mul64(m.r[8], nq[2])) >>
                      MAT_SHIFT,
                  n);
-    if (lightEnabled_) {
-      d = -(int32_t)((arch::mul64(n[0], lightQ_.dir[0]) +
-                      arch::mul64(n[1], lightQ_.dir[1]) +
-                      arch::mul64(n[2], lightQ_.dir[2])) >>
-                     NORMAL_SHIFT);
-    }
-  } else if (lightEnabled_) {
-    d = (int32_t)((arch::mul64(nq[0], ps.lightModelQ[0]) +
-                   arch::mul64(nq[1], ps.lightModelQ[1]) +
-                   arch::mul64(nq[2], ps.lightModelQ[2])) >>
-                  LIGHT_SHIFT);
+    return {n[0], n[1], n[2]};
+  }
+
+  // The diffuse factor, from the view-space normal or from the vertex's own
+  // and the light in model space (PrimSetup::lightModel)
+  diffuse_t diffuse(const Normal &n) const {
+    const LightQ &l = g.lightQ_;
+    return -(int32_t)((arch::mul64(n.x, l.dir[0]) + arch::mul64(n.y, l.dir[1]) +
+                       arch::mul64(n.z, l.dir[2])) >>
+                      NORMAL_SHIFT);
+  }
+  diffuse_t diffuse(const VertexQ &in, const PrimSetup &ps) const {
+    return (int32_t)((arch::mul64(in.n[0], ps.lightModelQ[0]) +
+                      arch::mul64(in.n[1], ps.lightModelQ[1]) +
+                      arch::mul64(in.n[2], ps.lightModelQ[2])) >>
+                     LIGHT_SHIFT);
   }
 
 #if SHAPOGFX3D_TEXTURE
-  if (ps.texWq) {
-    if (ps.envMap) {
-      // Environment map UV from the reflection of the view vector:
-      // R = I - 2 (n . I) n with I the unit vector from the eye to the
-      // vertex, so a flat face still varies across itself under perspective.
-      int32_t i[3], r[3], w[3], h[3];
-      normalizeQ15(vx, vy, vz, i);
-      const int32_t ni2 = (int32_t)((arch::mul64(n[0], i[0]) +
-                                     arch::mul64(n[1], i[1]) +
-                                     arch::mul64(n[2], i[2])) >>
-                                    (NORMAL_SHIFT - 1));
-      for (int k = 0; k < 3; k++) {
-        r[k] = i[k] - (int32_t)(arch::mul64(ni2, n[k]) >> NORMAL_SHIFT);
-      }
-      // In the world's axes, then the map's projection: envMapUV() is 0.5 +
-      // 0.5 h with h the unit vector along (R.x, R.z, 1 - R.y). (h + 1) / 2
-      // in Q16 times the texture size is 16.16 texels.
-      for (int k = 0; k < 3; k++) {
-        w[k] = (int32_t)((arch::mul64(r[0], envAxesQ_[k][0]) +
-                          arch::mul64(r[1], envAxesQ_[k][1]) +
-                          arch::mul64(r[2], envAxesQ_[k][2])) >>
-                         NORMAL_SHIFT);
-      }
-      const int32_t ry = (1 << NORMAL_SHIFT) - w[1];
-      if ((w[0] | w[2] | ry) == 0) w[2] = 1;  // straight up: on the rim
-      normalizeQ15(w[0], w[2], ry, h);
-      sv.u = clampFix(arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq),
-                      TEX_MAX_FP);
-      sv.v = clampFix(arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq),
-                      TEX_MAX_FP);
-    } else {
-      sv.u = clampFix(arch::mul64(in.u, ps.texWq), TEX_MAX_FP);
-      sv.v = clampFix(arch::mul64(in.v, ps.texHq), TEX_MAX_FP);
+  static bool textured(const PrimSetup &ps) { return ps.texWq != 0; }
+
+  void vertexTexel(const VertexQ &in, const PrimSetup &ps,
+                   ShadedVertex &sv) const {
+    sv.u = texel_t::fromRaw(clampFix(arch::mul64(in.u, ps.texWq), TEX_MAX_FP));
+    sv.v = texel_t::fromRaw(clampFix(arch::mul64(in.v, ps.texHq), TEX_MAX_FP));
+  }
+
+  // Environment map UV from the reflection of the view vector:
+  // R = I - 2 (n . I) n with I the unit vector from the eye to the
+  // vertex, so a flat face still varies across itself under perspective.
+  void envTexel(const ViewPos &view, const Normal &normal, const PrimSetup &ps,
+                ShadedVertex &sv) const {
+    const int32_t n[3] = {normal.x, normal.y, normal.z};
+    int32_t i[3], r[3], w[3], h[3];
+    normalizeQ15(view.x.raw, view.y.raw, view.z.raw, i);
+    const int32_t ni2 =
+        (int32_t)((arch::mul64(n[0], i[0]) + arch::mul64(n[1], i[1]) +
+                   arch::mul64(n[2], i[2])) >>
+                  (NORMAL_SHIFT - 1));
+    for (int k = 0; k < 3; k++) {
+      r[k] = i[k] - (int32_t)(arch::mul64(ni2, n[k]) >> NORMAL_SHIFT);
     }
-  } else {
-    sv.u = sv.v = 0;
+    // In the world's axes, then the map's projection: envMapUV() is 0.5 +
+    // 0.5 h with h the unit vector along (R.x, R.z, 1 - R.y). (h + 1) / 2
+    // in Q16 times the texture size is 16.16 texels.
+    for (int k = 0; k < 3; k++) {
+      w[k] = (int32_t)((arch::mul64(r[0], g.envAxesQ_[k][0]) +
+                        arch::mul64(r[1], g.envAxesQ_[k][1]) +
+                        arch::mul64(r[2], g.envAxesQ_[k][2])) >>
+                       NORMAL_SHIFT);
+    }
+    const int32_t ry = (1 << NORMAL_SHIFT) - w[1];
+    if ((w[0] | w[2] | ry) == 0) w[2] = 1;  // straight up: on the rim
+    normalizeQ15(w[0], w[2], ry, h);
+    sv.u = texel_t::fromRaw(clampFix(
+        arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq), TEX_MAX_FP));
+    sv.v = texel_t::fromRaw(clampFix(
+        arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq), TEX_MAX_FP));
   }
 #endif
 
-  // Gouraud shading: lighting is evaluated per vertex. Colors are Q8 of
-  // 0..1 here and become 8.8 of 0..255 in vertexColorQ().
-  int32_t r, g, b;
-  if (ps.lit) {
-    r = g = b = 0;
-    if (envEnabled_) {
-      r += (ps.amb[0] * lightQ_.env[0]) >> COLOR_SHIFT;
-      g += (ps.amb[1] * lightQ_.env[1]) >> COLOR_SHIFT;
-      b += (ps.amb[2] * lightQ_.env[2]) >> COLOR_SHIFT;
-    }
-    if (lightEnabled_ && d > 0) {
-      r += (int32_t)(arch::mul64(
-                         (int32_t)(arch::mul64(ps.dif[0], lightQ_.col[0]) >>
-                                   COLOR_SHIFT),
-                         d) >>
-                     NORMAL_SHIFT);
-      g += (int32_t)(arch::mul64(
-                         (int32_t)(arch::mul64(ps.dif[1], lightQ_.col[1]) >>
-                                   COLOR_SHIFT),
-                         d) >>
-                     NORMAL_SHIFT);
-      b += (int32_t)(arch::mul64(
-                         (int32_t)(arch::mul64(ps.dif[2], lightQ_.col[2]) >>
-                                   COLOR_SHIFT),
-                         d) >>
-                     NORMAL_SHIFT);
-    }
-  } else {
-    r = ps.dif[0];
-    g = ps.dif[1];
-    b = ps.dif[2];
+  // The lit color of the vertex. Colors are Q8 of 0..1 here and become 8.8
+  // of 0..255 in vertexColorQ().
+  void litColor(const VertexQ &in, diffuse_t d, const PrimSetup &ps,
+                ShadedVertex &sv) const {
+    const LightQ &l = g.lightQ_;
+    auto channel = [&](int k) -> int32_t {
+      if (!ps.lit) return ps.dif[k];
+      int32_t c = 0;
+      if (g.envEnabled_) c += (ps.amb[k] * l.env[k]) >> COLOR_SHIFT;
+      if (g.lightEnabled_ && d > 0) {
+        c += (int32_t)(arch::mul64((int32_t)(arch::mul64(ps.dif[k], l.col[k]) >>
+                                             COLOR_SHIFT),
+                                   d) >>
+                       NORMAL_SHIFT);
+      }
+      return c;
+    };
+    sv.r = vertexColorQ(channel(0), gfx2d::colorR(in.color), ps.vertexColor,
+                        ps.add, ps.alpha256);
+    sv.g = vertexColorQ(channel(1), gfx2d::colorG(in.color), ps.vertexColor,
+                        ps.add, ps.alpha256);
+    sv.b = vertexColorQ(channel(2), gfx2d::colorB(in.color), ps.vertexColor,
+                        ps.add, ps.alpha256);
   }
-  sv.r = vertexColorQ(r, gfx2d::colorR(in.color), ps.vertexColor, ps.add,
-                      ps.alpha256);
-  sv.g = vertexColorQ(g, gfx2d::colorG(in.color), ps.vertexColor, ps.add,
-                      ps.alpha256);
-  sv.b = vertexColorQ(b, gfx2d::colorB(in.color), ps.vertexColor, ps.add,
-                      ps.alpha256);
 
-  out.viewZ = vz;
-  out.ok = true;
-}
+  // The color of a vertex of a line or a point
+  static void unlitColor(const VertexQ &in, const Material *mat,
+                         UnlitVertex &out) {
+    const bool useVertex = (mat->flags & MaterialFlags::VERTEX_COLOR) != 0;
+    const bool add = mat->blendMode == BlendMode::ADD;
+    const int32_t alpha256 = fToFix(clamp01(mat->diffuse.a), 8, 256);
+    out.r = vertexColorQ(fToFix(mat->diffuse.r, COLOR_SHIFT, 1 << 15),
+                         gfx2d::colorR(in.color), useVertex, add, alpha256);
+    out.g = vertexColorQ(fToFix(mat->diffuse.g, COLOR_SHIFT, 1 << 15),
+                         gfx2d::colorG(in.color), useVertex, add, alpha256);
+    out.b = vertexColorQ(fToFix(mat->diffuse.b, COLOR_SHIFT, 1 << 15),
+                         gfx2d::colorB(in.color), useVertex, add, alpha256);
+  }
+};
 #else
-void Graphics3D::shadeVertex(const Vertex &in, const PrimSetup &ps,
-                             CachedVertex &out) const {
-  out.ok = false;
-  vec3f viewPos = cur_.transformPoint(in.position);
-  // Triangles crossing or in front of the near plane are dropped
-  if (viewPos.z > -zNear_) return;
-  ShadedVertex &sv = out.sv;
-  if (!projectPoint(viewPos, sv.sx, sv.sy, sv.zNdc, out.invW)) return;
+struct detail::VertexStage {
+  const Graphics3D &g;
 
-  float d = 0.0f;  // diffuse factor
-  vec3f n = {0, 0, 0};
-  if (ps.viewNormal) {
-    n = normalize(cur_.transformDir(in.normal));
-    if (lightEnabled_) d = dot(n, -lightDir_);
-  } else if (lightEnabled_) {
-    d = dot(in.normal, ps.lightModel);
+  using Normal = vec3f;
+  using diffuse_t = float;
+
+  ViewPos viewPosition(const Vertex &in) const {
+    return g.cur_.transformPoint(in.position);
+  }
+  Normal viewNormal(const Vertex &in) const {
+    return normalize(g.cur_.transformDir(in.normal));
+  }
+  diffuse_t diffuse(const Normal &n) const { return dot(n, -g.lightDir_); }
+  diffuse_t diffuse(const Vertex &in, const PrimSetup &ps) const {
+    return dot(in.normal, ps.lightModel);
   }
 
 #if SHAPOGFX3D_TEXTURE
-  if (ps.texW > 0) {
-    vec2f uv;
-    if (ps.envMap) {
-      // Environment map UV from the reflection of the view vector:
-      // R = I - 2 (n . I) n with I the unit vector from the eye to the
-      // vertex, so a flat face still varies across itself under perspective
-      const vec3f r = reflect(normalize(viewPos), n);
-      uv = envMapUV(
-          {dot(r, envAxes_[0]), dot(r, envAxes_[1]), dot(r, envAxes_[2])});
-    } else {
-      uv = in.uv;
-    }
+  static bool textured(const PrimSetup &ps) { return ps.texW > 0; }
+  void vertexTexel(const Vertex &in, const PrimSetup &ps,
+                   ShadedVertex &sv) const {
+    sv.u = in.uv.x * ps.texW;
+    sv.v = in.uv.y * ps.texH;
+  }
+  void envTexel(const ViewPos &view, const Normal &n, const PrimSetup &ps,
+                ShadedVertex &sv) const {
+    const vec3f r = reflect(normalize(view), n);
+    const vec2f uv = envMapUV(
+        {dot(r, g.envAxes_[0]), dot(r, g.envAxes_[1]), dot(r, g.envAxes_[2])});
     sv.u = uv.x * ps.texW;
     sv.v = uv.y * ps.texH;
+  }
+#endif
+
+  void litColor(const Vertex &in, diffuse_t d, const PrimSetup &ps,
+                ShadedVertex &sv) const {
+    const vec3f c = g.litColor(in, d, *ps.mat);
+    sv.r = clamp01(c.x) * 255.0f;
+    sv.g = clamp01(c.y) * 255.0f;
+    sv.b = clamp01(c.z) * 255.0f;
+  }
+
+  static void unlitColor(const Vertex &in, const Material *mat,
+                         UnlitVertex &out) {
+    float r = mat->diffuse.r, g = mat->diffuse.g, b = mat->diffuse.b;
+    if (mat->flags & MaterialFlags::VERTEX_COLOR) {
+      r *= gfx2d::colorR(in.color) * (1.0f / 255.0f);
+      g *= gfx2d::colorG(in.color) * (1.0f / 255.0f);
+      b *= gfx2d::colorB(in.color) * (1.0f / 255.0f);
+    }
+    if (mat->blendMode == BlendMode::ADD) {
+      float a = clamp01(mat->diffuse.a);
+      r *= a, g *= a, b *= a;
+    }
+    out.r = clamp01(r) * 255.0f;
+    out.g = clamp01(g) * 255.0f;
+    out.b = clamp01(b) * 255.0f;
+  }
+};
+#endif
+
+void Graphics3D::shadeVertex(const StageVertex &in, const PrimSetup &ps,
+                             CachedVertex &out) const {
+  const VertexStage stage = {*this};
+  out.ok = false;
+  const ViewPos view = stage.viewPosition(in);
+  // Triangles crossing or in front of the near plane are dropped
+  if (view.z > nearViewOf(projQ_, zNear_)) return;
+  ShadedVertex &sv = out.sv;
+  if (!project(view, sv)) return;
+
+  VertexStage::diffuse_t d = 0;  // diffuse factor
+  VertexStage::Normal n{};
+  if (ps.viewNormal) {
+    n = stage.viewNormal(in);
+    if (lightEnabled_) d = stage.diffuse(n);
+  } else if (lightEnabled_) {
+    d = stage.diffuse(in, ps);
+  }
+
+#if SHAPOGFX3D_TEXTURE
+  if (!VertexStage::textured(ps)) {
+    sv.u = sv.v = texel_t(0);
+  } else if (ps.envMap) {
+    stage.envTexel(view, n, ps, sv);
   } else {
-    sv.u = sv.v = 0.0f;
+    stage.vertexTexel(in, ps, sv);
   }
 #endif
 
   // Gouraud shading: lighting is evaluated per vertex
-  const vec3f c = litColor(in, d, *ps.mat);
-  sv.r = clamp01(c.x) * 255.0f;
-  sv.g = clamp01(c.y) * 255.0f;
-  sv.b = clamp01(c.z) * 255.0f;
+  stage.litColor(in, d, ps, sv);
 
-  out.viewZ = viewPos.z;
+  out.viewZ = view.z;
   out.ok = true;
+}
+
+#if SHAPOGFX3D_UNLIT
+void Graphics3D::unlitVertex(const StageVertex &in, const Material *mat,
+                             UnlitVertex &out) const {
+  out.view = VertexStage{*this}.viewPosition(in);
+  VertexStage::unlitColor(in, mat, out);
 }
 #endif
 
@@ -1725,29 +1876,25 @@ void Graphics3D::shadeVertexCustom(const Vertex &in, uint16_t index,
   if (!(view.z <= -zNear_)) return;
   ShadedVertex &sv = out.sv;
 #if SHAPOGFX3D_FIXED_POINT
-  const int32_t vz = fToFix(view.z, FP_SHIFT, INT32_MAX);
-  if (!projectQ(fToFix(view.x, FP_SHIFT, INT32_MAX),
-                fToFix(view.y, FP_SHIFT, INT32_MAX), vz, sv, out.invW))
-    return;
-  sv.r = fToFix(clamp01(vo.color.x) * 255.0f, COLOR_SHIFT, COLOR_MAX);
-  sv.g = fToFix(clamp01(vo.color.y) * 255.0f, COLOR_SHIFT, COLOR_MAX);
-  sv.b = fToFix(clamp01(vo.color.z) * 255.0f, COLOR_SHIFT, COLOR_MAX);
-#if SHAPOGFX3D_TEXTURE
-  sv.u = fToFix(vo.uv.x * ps.texW, FP_SHIFT, TEX_MAX_FP);
-  sv.v = fToFix(vo.uv.y * ps.texH, FP_SHIFT, TEX_MAX_FP);
-#endif
-  out.viewZ = vz;
+  const view_t vz = view_t::fromRaw(fToFix(view.z, FP_SHIFT, INT32_MAX));
+  const ViewPos vq = {view_t::fromRaw(fToFix(view.x, FP_SHIFT, INT32_MAX)),
+                      view_t::fromRaw(fToFix(view.y, FP_SHIFT, INT32_MAX)), vz};
+  auto channel = [](float c) {
+    return vcolor_t::fromRaw(fToFix(clamp01(c) * 255.0f, COLOR_SHIFT, COLOR_MAX));
+  };
 #else
-  if (!projectPoint(view, sv.sx, sv.sy, sv.zNdc, out.invW)) return;
-  sv.r = clamp01(vo.color.x) * 255.0f;
-  sv.g = clamp01(vo.color.y) * 255.0f;
-  sv.b = clamp01(vo.color.z) * 255.0f;
+  const ViewPos vq = view;
+  auto channel = [](float c) { return clamp01(c) * 255.0f; };
+#endif
+  if (!project(vq, sv)) return;
+  sv.r = channel(vo.color.x);
+  sv.g = channel(vo.color.y);
+  sv.b = channel(vo.color.z);
 #if SHAPOGFX3D_TEXTURE
-  sv.u = vo.uv.x * ps.texW;
-  sv.v = vo.uv.y * ps.texH;
+  sv.u = toTexel(vo.uv.x * ps.texW);
+  sv.v = toTexel(vo.uv.y * ps.texH);
 #endif
-  out.viewZ = view.z;
-#endif
+  out.viewZ = vq.z;
   out.ok = true;
 }
 
@@ -1981,7 +2128,9 @@ static inline void packDepth(const Plane &p, int anchor, PartZ &out) {
 
 #if SHAPOGFX3D_TEXTURE
 // The texture planes in the record format. `anchor`: see storePrimitive().
-static inline void packTex(const PlaneSet &ps, int anchor, PartTex &out) {
+// (always inline: left to itself, GCC stops inlining this per-triangle step
+// when other functions of this file grow)
+__attribute__((always_inline)) static inline void packTex(const PlaneSet &ps, int anchor, PartTex &out) {
   out.tex = ps.tex;
   out.log2s = ps.log2s;
 #if SHAPOGFX3D_COMPACT_TEX
@@ -2365,9 +2514,9 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
   PlaneSet ps;
   setTexture(ps, tex);
   // Flat: the color of the first vertex as passed in
-  ps.fr = (uint8_t)(int)(a.sv.r + 0.5f);
-  ps.fg = (uint8_t)(int)(a.sv.g + 0.5f);
-  ps.fb = (uint8_t)(int)(a.sv.b + 0.5f);
+  ps.fr = color8(a.sv.r);
+  ps.fg = color8(a.sv.g);
+  ps.fb = color8(a.sv.b);
 
   const CachedVertex *cv[3] = {&a, &b, &c};
   SetupVertex sv[3];
@@ -2375,7 +2524,7 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     const ShadedVertex &v = cv[i]->sv;
     sv[i].x = v.sx;
     sv[i].y = v.sy;
-    sv[i].a[A_Z] = clampf(v.zNdc + depthBias_, -120.0f, 120.0f) * Z_ONE;
+    sv[i].a[A_Z] = clampf(v.z + depthBias_, -120.0f, 120.0f) * Z_ONE;
     sv[i].a[A_R] = v.r * FIX_ONE;
     sv[i].a[A_G] = v.g * FIX_ONE;
     sv[i].a[A_B] = v.b * FIX_ONE;
@@ -2406,10 +2555,10 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
 #if SHAPOGFX3D_PERSPECTIVE >= 1
     // (u/w, v/w, 1/w) are linear in screen space. 1/w is scaled so that its
     // largest vertex value lies in [2^IW_NORM, 2^(IW_NORM + 1)).
-    const int k = IW_NORM - floatExponent(std::max({a.invW, b.invW, c.invW}));
+    const int k = IW_NORM - floatExponent(std::max({a.sv.invW, b.sv.invW, c.sv.invW}));
     const float scale = pow2f(k / 2) * pow2f(k - k / 2);
     for (int i = 0; i < 3; i++) {
-      const float iw = cv[i]->invW * scale;
+      const float iw = cv[i]->sv.invW * scale;
       sv[i].a[A_T0] = u[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
       sv[i].a[A_T1] = v[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
       sv[i].a[A_T2] = iw;
@@ -2571,7 +2720,9 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   // Back-face culling (screen y points down, so front-facing = negative area)
   // (in the 14.14 px of the setup, whose differences fit 32 bits for any
   // SHAPOGFX_COORD_BITS)
-  auto d = [](int32_t p, int32_t q) { return ((int64_t)p - q) >> CR_DROP; };
+  auto d = [](screen_t p, screen_t q) {
+    return ((int64_t)p.raw - q.raw) >> CR_DROP;
+  };
   const int64_t area2 = mulFit(d(b.sv.sx, a.sv.sx), d(c.sv.sy, a.sv.sy)) -
                         mulFit(d(c.sv.sx, a.sv.sx), d(b.sv.sy, a.sv.sy));
   if (area2 == 0) return;
@@ -2579,10 +2730,10 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 
   // Wholly beside, above or below the screen: no record (see the float build)
   const int32_t W = (int32_t)screenW_ << FP_SHIFT, H = (int32_t)screenH_ << FP_SHIFT;
-  if (std::max({a.sv.sx, b.sv.sx, c.sv.sx}) < 0 ||
-      std::min({a.sv.sx, b.sv.sx, c.sv.sx}) > W ||
-      std::max({a.sv.sy, b.sv.sy, c.sv.sy}) < 0 ||
-      std::min({a.sv.sy, b.sv.sy, c.sv.sy}) > H) {
+  if (std::max({a.sv.sx.raw, b.sv.sx.raw, c.sv.sx.raw}) < 0 ||
+      std::min({a.sv.sx.raw, b.sv.sx.raw, c.sv.sx.raw}) > W ||
+      std::max({a.sv.sy.raw, b.sv.sy.raw, c.sv.sy.raw}) < 0 ||
+      std::min({a.sv.sy.raw, b.sv.sy.raw, c.sv.sy.raw}) > H) {
     return;
   }
 
@@ -2604,36 +2755,38 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   // The average in 32 bits (a 64-bit division is a slow library call on a
   // core without an FPU): a quarter of the sum, divided by 3, times 4
   h.sortKey =
-      sortKeyOf(((a.viewZ >> 2) + (b.viewZ >> 2) + (c.viewZ >> 2)) / 3 * 4);
+      sortKeyOf(((a.viewZ.raw >> 2) + (b.viewZ.raw >> 2) + (c.viewZ.raw >> 2)) /
+                3 * 4);
   h.layer = layerByte();
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
 
   PlaneSet ps;
   setTexture(ps, tex);
   // Flat: the color of the first vertex as passed in
-  ps.fr = (uint8_t)((a.sv.r + 128) >> 8);
-  ps.fg = (uint8_t)((a.sv.g + 128) >> 8);
-  ps.fb = (uint8_t)((a.sv.b + 128) >> 8);
+  ps.fr = color8(a.sv.r);
+  ps.fg = color8(a.sv.g);
+  ps.fb = color8(a.sv.b);
 
+  // The vertices in the formats of the record, as plain integers from here
   const CachedVertex *cv[3] = {&a, &b, &c};
   const int32_t biasQ = fToFix(depthBias_, Z_SHIFT, 1 << 30);
   SetupVertex sv[3];
   for (int i = 0; i < 3; i++) {
     const ShadedVertex &v = cv[i]->sv;
-    sv[i].x = v.sx;
-    sv[i].y = v.sy;
-    sv[i].a[A_Z] = clampFix((int64_t)v.z + biasQ, Z_MAX_FP);
-    sv[i].a[A_R] = v.r << 8;  // 8.8 -> 8.16
-    sv[i].a[A_G] = v.g << 8;
-    sv[i].a[A_B] = v.b << 8;
+    sv[i].x = v.sx.raw;
+    sv[i].y = v.sy.raw;
+    sv[i].a[A_Z] = clampFix((int64_t)v.z.raw + biasQ, Z_MAX_FP);
+    sv[i].a[A_R] = v.r.raw << 8;  // 8.8 -> 8.16
+    sv[i].a[A_G] = v.g.raw << 8;
+    sv[i].a[A_B] = v.b.raw << 8;
     for (int k = A_T0; k < A_COUNT; k++) sv[i].a[k] = 0;
   }
 #if SHAPOGFX3D_TEXTURE
   if (textured) {
     int32_t u[3], v[3];
     for (int i = 0; i < 3; i++) {
-      u[i] = cv[i]->sv.u;
-      v[i] = cv[i]->sv.v;
+      u[i] = cv[i]->sv.u.raw;
+      v[i] = cv[i]->sv.v.raw;
     }
     // Wrap texture coordinates per triangle to keep them small (subtract the
     // texture period below the minimum from all three vertices; relative
@@ -2656,10 +2809,12 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
     // (u/w, v/w, 1/w) are linear in screen space. 1/w (Q26, positive) is
     // scaled so that its largest vertex value lies in [2^IW_NORM,
     // 2^(IW_NORM + 1)).
-    const int32_t iwMax = std::max({a.invW, b.invW, c.invW, (int32_t)1});
+    const int32_t iwMax = std::max(
+        {a.sv.invW.raw, b.sv.invW.raw, c.sv.invW.raw, (int32_t)1});
     const int sh = __builtin_clz((uint32_t)iwMax) - (31 - IW_NORM);
     for (int i = 0; i < 3; i++) {
-      const int32_t iw = sh >= 0 ? cv[i]->invW << sh : cv[i]->invW >> -sh;
+      const int32_t iwRaw = cv[i]->sv.invW.raw;
+      const int32_t iw = sh >= 0 ? iwRaw << sh : iwRaw >> -sh;
       sv[i].a[A_T0] = (int32_t)(arch::mul64(u[i], iw) >> UW_SHIFT);
       sv[i].a[A_T1] = (int32_t)(arch::mul64(v[i], iw) >> UW_SHIFT);
       sv[i].a[A_T2] = iw;
@@ -2690,40 +2845,6 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 // makeSpan(), so they are depth-resolved against everything else.
 
 #if SHAPOGFX3D_UNLIT
-
-#if SHAPOGFX3D_FIXED_POINT
-void Graphics3D::unlitVertexQ(const VertexQ &in, const Material *mat,
-                              UnlitVertex &out) const {
-  transformQ(curQ_, in.p, out.vx, out.vy, out.vz);
-  const bool useVertex = (mat->flags & MaterialFlags::VERTEX_COLOR) != 0;
-  const bool add = mat->blendMode == BlendMode::ADD;
-  const int32_t alpha256 = fToFix(clamp01(mat->diffuse.a), 8, 256);
-  out.r = vertexColorQ(fToFix(mat->diffuse.r, COLOR_SHIFT, 1 << 15),
-                       gfx2d::colorR(in.color), useVertex, add, alpha256);
-  out.g = vertexColorQ(fToFix(mat->diffuse.g, COLOR_SHIFT, 1 << 15),
-                       gfx2d::colorG(in.color), useVertex, add, alpha256);
-  out.b = vertexColorQ(fToFix(mat->diffuse.b, COLOR_SHIFT, 1 << 15),
-                       gfx2d::colorB(in.color), useVertex, add, alpha256);
-}
-#else
-void Graphics3D::unlitVertex(const Vertex &in, const Material *mat,
-                             UnlitVertex &out) const {
-  out.view = cur_.transformPoint(in.position);
-  float r = mat->diffuse.r, g = mat->diffuse.g, b = mat->diffuse.b;
-  if (mat->flags & MaterialFlags::VERTEX_COLOR) {
-    r *= gfx2d::colorR(in.color) * (1.0f / 255.0f);
-    g *= gfx2d::colorG(in.color) * (1.0f / 255.0f);
-    b *= gfx2d::colorB(in.color) * (1.0f / 255.0f);
-  }
-  if (mat->blendMode == BlendMode::ADD) {
-    float a = clamp01(mat->diffuse.a);
-    r *= a, g *= a, b *= a;
-  }
-  out.r = clamp01(r) * 255.0f;
-  out.g = clamp01(g) * 255.0f;
-  out.b = clamp01(b) * 255.0f;
-}
-#endif
 
 // Header of a line or point other than its geometry
 static inline void unlitHeader(TriHead &h, const Material *mat, uint8_t kind,
@@ -2824,98 +2945,43 @@ __attribute__((noinline)) static bool setupLine(const LineEnd &e0,
   return true;
 }
 
+// The end points of the projected segment sa -> sb, in the formats of the
+// record. False when there is nothing of it to draw.
 #if SHAPOGFX3D_FIXED_POINT
-void Graphics3D::emitLine(UnlitVertex a, UnlitVertex b, const Material *mat) {
-  // Clip against the near plane (visible: z <= -zNear)
-  const int32_t zn = -projQ_.zNear;
-  const bool aIn = a.vz <= zn, bIn = b.vz <= zn;
-  if (!aIn && !bIn) return;
-  if (aIn != bIn) {
-    const int32_t tt = divQ((int64_t)zn - a.vz, (int64_t)b.vz - a.vz, FP_SHIFT,
-                            1 << FP_SHIFT);  // Q16, 0..1
-    auto lerpQ = [&](int32_t p, int32_t q) {
-      return (int32_t)(p + ((((int64_t)q - p) * tt) >> FP_SHIFT));
-    };
-    UnlitVertex c;
-    c.vx = lerpQ(a.vx, b.vx);
-    c.vy = lerpQ(a.vy, b.vy);
-    c.vz = lerpQ(a.vz, b.vz);
-    c.r = lerpQ(a.r, b.r);
-    c.g = lerpQ(a.g, b.g);
-    c.b = lerpQ(a.b, b.b);
-    (aIn ? b : a) = c;
-  }
-  ShadedVertex sa, sb;
-  int32_t invW;
-  if (!projectQ(a.vx, a.vy, a.vz, sa, invW)) return;
-  if (!projectQ(b.vx, b.vy, b.vz, sb, invW)) return;
-  const int32_t biasQ = fToFix(depthBias_, Z_SHIFT, 1 << 30);
-#if SHAPOGFX3D_GOURAUD
-  const bool smooth = !(a.r == b.r && a.g == b.g && a.b == b.b);
-#else
-  const bool smooth = false;  // flat shading: the first end point
-#endif
-
-  TriHead h;
-  unlitHeader(h, mat, TriFlags::LINE, smooth);
-  h.sortKey = sortKeyOf((a.vz >> 1) + (b.vz >> 1));
-  h.layer = layerByte();
-  const bool depth = !(h.layer & LayerId::NO_DEPTH);
-  PlaneSet ps;
-  ps.fr = (uint8_t)((a.r + 128) >> 8);
-  ps.fg = (uint8_t)((a.g + 128) >> 8);
-  ps.fb = (uint8_t)((a.b + 128) >> 8);
-  const LineEnd p = {sa.sx,
-                     sa.sy,
-                     {clampFix((int64_t)sa.z + biasQ, Z_MAX_FP), a.r << 8,
-                      a.g << 8, a.b << 8}};
-  const LineEnd q = {sb.sx,
-                     sb.sy,
-                     {clampFix((int64_t)sb.z + biasQ, Z_MAX_FP), b.r << 8,
-                      b.g << 8, b.b << 8}};
-  if (setupLine(p, q, screenW_, screenH_, attrMask(depth, smooth, false), h,
-                ps)) {
-    storePrimitive(h, ps, smooth, false);
-  }
+static inline bool lineEnds(const ShadedVertex &sa, const ShadedVertex &sb,
+                            const UnlitVertex &a, const UnlitVertex &b,
+                            depth_bias_t bias, LineEnd &p, LineEnd &q) {
+  // (the projection clamps the coordinates to what the setup takes)
+  auto end = [bias](const ShadedVertex &s, const UnlitVertex &v, LineEnd &e) {
+    e.x = s.sx.raw;
+    e.y = s.sy.raw;
+    e.a[A_Z] = recordDepth(s.z, bias);
+    e.a[A_R] = v.r.raw << 8;  // 8.8 -> 8.16
+    e.a[A_G] = v.g.raw << 8;
+    e.a[A_B] = v.b.raw << 8;
+  };
+  end(sa, a, p);
+  end(sb, b, q);
+  return true;
 }
 #else
-void Graphics3D::emitLine(UnlitVertex a, UnlitVertex b, const Material *mat) {
-  // Clip against the near plane (visible: z <= -zNear)
-  const float zn = -zNear_;
-  const bool aIn = a.view.z <= zn, bIn = b.view.z <= zn;
-  if (!aIn && !bIn) return;
-  if (aIn != bIn) {
-    float tt = (zn - a.view.z) / (b.view.z - a.view.z);
-    UnlitVertex c;
-    c.view = lerp(a.view, b.view, tt);
-    c.r = a.r + (b.r - a.r) * tt;
-    c.g = a.g + (b.g - a.g) * tt;
-    c.b = a.b + (b.b - a.b) * tt;
-    (aIn ? b : a) = c;
-  }
-  float ax, ay, az, bx, by, bz, invW;
-  if (!projectPoint(a.view, ax, ay, az, invW)) return;
-  if (!projectPoint(b.view, bx, by, bz, invW)) return;
-#if SHAPOGFX3D_GOURAUD
-  const bool smooth = !(a.r == b.r && a.g == b.g && a.b == b.b);
-#else
-  const bool smooth = false;  // flat shading: the first end point
-#endif
-
+static inline bool lineEnds(const ShadedVertex &sa, const ShadedVertex &sb,
+                            const UnlitVertex &a, const UnlitVertex &b,
+                            depth_bias_t bias, LineEnd &p, LineEnd &q) {
   // Clip the segment to the guard band in screen space, where its depth and
   // color are linear (Liang-Barsky)
-  const float pa[6] = {ax,  ay,  clampf(az + depthBias_, -120.0f, 120.0f),
-                       a.r, a.g, a.b};
-  const float pb[6] = {bx,  by,  clampf(bz + depthBias_, -120.0f, 120.0f),
-                       b.r, b.g, b.b};
+  const float pa[6] = {sa.sx, sa.sy, clampf(sa.z + bias, -120.0f, 120.0f),
+                       a.r,   a.g,   a.b};
+  const float pb[6] = {sb.sx, sb.sy, clampf(sb.z + bias, -120.0f, 120.0f),
+                       b.r,   b.g,   b.b};
   float t0 = 0.0f, t1 = 1.0f;
-  const float d[2] = {bx - ax, by - ay};
+  const float d[2] = {sb.sx - sa.sx, sb.sy - sa.sy};
   for (int axis = 0; axis < 2; axis++) {
     for (float sign : {1.0f, -1.0f}) {
       // sign * (p + t * d) <= GUARD
       const float num = GUARD - sign * pa[axis], den = sign * d[axis];
       if (den == 0.0f) {
-        if (num < 0.0f) return;
+        if (num < 0.0f) return false;
       } else if (den > 0.0f) {
         t1 = std::min(t1, num / den);
       } else {
@@ -2923,68 +2989,73 @@ void Graphics3D::emitLine(UnlitVertex a, UnlitVertex b, const Material *mat) {
       }
     }
   }
-  if (!(t0 <= t1)) return;
-  float qa[6], qb[6];
-  for (int k = 0; k < 6; k++) {
-    qa[k] = pa[k] + (pb[k] - pa[k]) * t0;
-    qb[k] = pa[k] + (pb[k] - pa[k]) * t1;
-  }
-
-  TriHead h;
-  unlitHeader(h, mat, TriFlags::LINE, smooth);
-  h.sortKey = sortKeyOf((a.view.z + b.view.z) * 0.5f);
-  h.layer = layerByte();
-  const bool depth = !(h.layer & LayerId::NO_DEPTH);
-  PlaneSet ps;
-  ps.fr = (uint8_t)(int)(a.r + 0.5f);
-  ps.fg = (uint8_t)(int)(a.g + 0.5f);
-  ps.fb = (uint8_t)(int)(a.b + 0.5f);
-  auto end = [](const float *e) -> LineEnd {
+  if (!(t0 <= t1)) return false;
+  auto end = [&](float t) -> LineEnd {
+    float e[6];
+    for (int k = 0; k < 6; k++) e[k] = pa[k] + (pb[k] - pa[k]) * t;
     return {
         fixF(e[0], FIX_ONE, SCREEN_MAX),
         fixF(e[1], FIX_ONE, SCREEN_MAX),
         {fixF(e[2], Z_ONE, Z_MAX_FP), fixF(e[3], FIX_ONE, COLOR_MAX_FP),
          fixF(e[4], FIX_ONE, COLOR_MAX_FP), fixF(e[5], FIX_ONE, COLOR_MAX_FP)}};
   };
-  if (setupLine(end(qa), end(qb), screenW_, screenH_,
-                attrMask(depth, smooth, false), h, ps)) {
+  p = end(t0);
+  q = end(t1);
+  return true;
+}
+#endif
+
+void Graphics3D::emitLine(UnlitVertex a, UnlitVertex b, const Material *mat) {
+  // Clip against the near plane (visible: z <= -zNear)
+  const view_t zn = nearViewOf(projQ_, zNear_);
+  const bool aIn = a.view.z <= zn, bIn = b.view.z <= zn;
+  if (!aIn && !bIn) return;
+  if (aIn != bIn) {
+    const fraction_t t = clipFraction(zn, a.view.z, b.view.z);
+    UnlitVertex c;
+    c.view = lerpTo(a.view, b.view, t);
+    c.r = lerpTo(a.r, b.r, t);
+    c.g = lerpTo(a.g, b.g, t);
+    c.b = lerpTo(a.b, b.b, t);
+    (aIn ? b : a) = c;
+  }
+  ShadedVertex sa, sb;
+  if (!project(a.view, sa) || !project(b.view, sb)) return;
+#if SHAPOGFX3D_GOURAUD
+  const bool smooth = !(a.r == b.r && a.g == b.g && a.b == b.b);
+#else
+  const bool smooth = false;  // flat shading: the first end point
+#endif
+  LineEnd p, q;
+  if (!lineEnds(sa, sb, a, b, depthBiasOf(depthBias_), p, q)) return;
+
+  TriHead h;
+  unlitHeader(h, mat, TriFlags::LINE, smooth);
+  h.sortKey = sortKeyOf(midView(a.view.z, b.view.z));
+  h.layer = layerByte();
+  const bool depth = !(h.layer & LayerId::NO_DEPTH);
+  PlaneSet ps;
+  ps.fr = color8(a.r);
+  ps.fg = color8(a.g);
+  ps.fb = color8(a.b);
+  if (setupLine(p, q, screenW_, screenH_, attrMask(depth, smooth, false), h,
+                ps)) {
     storePrimitive(h, ps, smooth, false);
   }
 }
-#endif
 #endif  // SHAPOGFX3D_LINES
 
-#if SHAPOGFX3D_FIXED_POINT
 void Graphics3D::emitPoint(const UnlitVertex &a, const Material *mat) {
-  if (a.vz > -projQ_.zNear) return;
+  if (a.view.z > nearViewOf(projQ_, zNear_)) return;
   ShadedVertex sv;
-  int32_t invW;
-  if (!projectQ(a.vx, a.vy, a.vz, sv, invW)) return;
-  const int32_t z =
-      clampFix((int64_t)sv.z + fToFix(depthBias_, Z_SHIFT, 1 << 30), Z_MAX_FP);
-  const int size = pointSize_;
-  // Square of `size` pixels centered on the point: floor(s - size / 2 + 0.5)
-  const int32_t half = (int32_t)size << (FP_SHIFT - 1);
-  const int x0 = (sv.sx - half + FP_HALF) >> FP_SHIFT;
-  const int y0 = (sv.sy - half + FP_HALF) >> FP_SHIFT;
-  const uint8_t r = (uint8_t)((a.r + 128) >> 8),
-                g = (uint8_t)((a.g + 128) >> 8),
-                b = (uint8_t)((a.b + 128) >> 8);
-  const int16_t sortKey = sortKeyOf(a.vz);
-#else
-void Graphics3D::emitPoint(const UnlitVertex &a, const Material *mat) {
-  if (a.view.z > -zNear_) return;
-  float sx, sy, zf, invW;
-  if (!projectPoint(a.view, sx, sy, zf, invW)) return;
-  const int32_t z = fixF(zf + depthBias_, Z_ONE, Z_MAX_FP);
+  if (!project(a.view, sv)) return;
+  const int32_t z = recordDepth(sv.z, depthBiasOf(depthBias_));
   const int size = pointSize_;
   // Square of `size` pixels centered on the point
-  const int x0 = floorInt(sx - size * 0.5f + 0.5f);
-  const int y0 = floorInt(sy - size * 0.5f + 0.5f);
-  const uint8_t r = (uint8_t)(int)(a.r + 0.5f), g = (uint8_t)(int)(a.g + 0.5f),
-                b = (uint8_t)(int)(a.b + 0.5f);
+  const int x0 = pointOrigin(sv.sx, size);
+  const int y0 = pointOrigin(sv.sy, size);
+  const uint8_t r = color8(a.r), g = color8(a.g), b = color8(a.b);
   const int16_t sortKey = sortKeyOf(a.view.z);
-#endif
   if (x0 + size <= 0 || x0 >= (int)screenW_) return;
   const int yMin = std::max(y0, 0);
   const int yMax = std::min(y0 + size - 1, (int)screenH_ - 1);
@@ -3094,6 +3165,17 @@ static inline const VertexQ &vertexAtQ(const VertexBuffer &vb, uint16_t i,
   tmp.color = v.color;
   return tmp;
 }
+static inline const StageVertex &stageVertexAt(const VertexBuffer &vb,
+                                               uint16_t i, const PrimSetup *ps,
+                                               StageVertex &tmp) {
+  return vertexAtQ(vb, i, ps, tmp);
+}
+#else
+static inline const StageVertex &stageVertexAt(const VertexBuffer &vb,
+                                               uint16_t i, const PrimSetup *,
+                                               StageVertex &tmp) {
+  return vertexAt(vb, i, tmp);
+}
 #endif
 
 const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
@@ -3113,13 +3195,8 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
       return cv;
     }
 #endif
-#if SHAPOGFX3D_FIXED_POINT
-    VertexQ tmp;
-    shadeVertexQ(vertexAtQ(vb, vi, &ps, tmp), ps, cv);
-#else
-    Vertex tmp;
-    shadeVertex(vertexAt(vb, vi, tmp), ps, cv);
-#endif
+    StageVertex tmp;
+    shadeVertex(stageVertexAt(vb, vi, &ps, tmp), ps, cv);
     cv.tag = vi;
   }
   return cv;
@@ -3132,13 +3209,8 @@ bool Graphics3D::fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
     badIndices_++;
     return false;
   }
-#if SHAPOGFX3D_FIXED_POINT
-  VertexQ tmp;
-  unlitVertexQ(vertexAtQ(vb, vi, nullptr, tmp), mat, out);
-#else
-  Vertex tmp;
-  unlitVertex(vertexAt(vb, vi, tmp), mat, out);
-#endif
+  StageVertex tmp;
+  unlitVertex(stageVertexAt(vb, vi, nullptr, tmp), mat, out);
   return true;
 }
 #endif
@@ -3190,8 +3262,8 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
   Num x[3], y[3], q[3];
   for (int i = 0; i < 3; i++) {
 #if SHAPOGFX3D_FIXED_POINT
-    x[i] = (cv[i]->sv.u >> shU) - (1 << SHIFT);
-    y[i] = (cv[i]->sv.v >> shV) - (1 << SHIFT);
+    x[i] = (cv[i]->sv.u.raw >> shU) - (1 << SHIFT);
+    y[i] = (cv[i]->sv.v.raw >> shV) - (1 << SHIFT);
 #else
     x[i] = cv[i]->sv.u * su - 1.0f;
     y[i] = cv[i]->sv.v * sv - 1.0f;
@@ -3226,13 +3298,8 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
     const float g = std::sqrt((float)q[i] / (float)q[low]);
     const float u = ((float)x[low] * UNIT * g + 1.0f) * 0.5f * ps.texW;
     const float v = ((float)y[low] * UNIT * g + 1.0f) * 0.5f * ps.texH;
-#if SHAPOGFX3D_FIXED_POINT
-    f[i].sv.u = fToFix(u, FP_SHIFT, TEX_MAX_FP);
-    f[i].sv.v = fToFix(v, FP_SHIFT, TEX_MAX_FP);
-#else
-    f[i].sv.u = u;
-    f[i].sv.v = v;
-#endif
+    f[i].sv.u = toTexel(u);
+    f[i].sv.v = toTexel(v);
   }
   emitTriangle(f[0], f[1], f[2], ps);
 }

@@ -336,8 +336,10 @@ struct LightQ {
   int32_t col[3];  // 8.8
   int32_t env[3];  // 8.8
 };
+struct ViewPos;
 struct ShadedVertex;
 struct VertexQ;
+struct VertexStage;
 struct TriHead;
 struct PlaneSet;
 struct RenderContext;
@@ -567,6 +569,7 @@ class Graphics3D {
 
  private:
   friend class VertexShaderContext;
+  friend struct detail::VertexStage;
 
   int16_t screenW_ = 0, screenH_ = 0;
 
@@ -655,11 +658,10 @@ class Graphics3D {
   bool curQDirty_ = true;
   bool projQDirty_ = true;
   void refreshFixed();  // bring curQ_ / projQ_ up to date with cur_ / proj_
-  bool projectQ(int32_t vx, int32_t vy, int32_t vz, detail::ShadedVertex &sv,
-                int32_t &invW) const;
-
-  bool projectPoint(const vec3f &view, float &sx, float &sy, float &zNdc,
-                    float &invW) const;
+  // A view-space point to the screen, its depth and 1 / w, in the numbers
+  // of the build; false when w <= 0
+  // (the position by value: three registers on Arm)
+  bool project(detail::ViewPos view, detail::ShadedVertex &sv) const;
   // putPrimitive() in two steps: the constants of the vertex stage for a
   // material and buffer, then the primitive with them (putCube() reuses the
   // constants for all its quads)
@@ -681,11 +683,12 @@ class Graphics3D {
   void shadeVertexCustom(const Vertex &in, uint16_t index, const VertexBuffer &vb,
                          const detail::PrimSetup &ps,
                          detail::CachedVertex &out) const;
-  // The fixed-point stage's forms of shadeVertex() and unlitVertex()
-  void shadeVertexQ(const detail::VertexQ &in, const detail::PrimSetup &ps,
-                    detail::CachedVertex &out) const;
-  void unlitVertexQ(const detail::VertexQ &in, const Material *mat,
-                    detail::UnlitVertex &out) const;
+  // The fixed-point stage's forms of shadeVertex() and unlitVertex(): each
+  // build defines the one that takes its vertices (detail::StageVertex)
+  void shadeVertex(const detail::VertexQ &in, const detail::PrimSetup &ps,
+                   detail::CachedVertex &out) const;
+  void unlitVertex(const detail::VertexQ &in, const Material *mat,
+                   detail::UnlitVertex &out) const;
   void emitTriangle(const detail::CachedVertex &a,
                     const detail::CachedVertex &b,
                     const detail::CachedVertex &c,

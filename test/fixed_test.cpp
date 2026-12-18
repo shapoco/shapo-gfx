@@ -8,6 +8,7 @@
 
 #include "../src/gfx2d/internal.hpp"
 #include "check.hpp"
+#include "shapoco/gfx2d/fixed.hpp"
 #include "shapoco/gfx2d/gfx2d.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
 
@@ -289,7 +290,44 @@ static void testBeyondRange() {
 }
 #endif
 
+// fixed<T, S> (fixed.hpp) against 64-bit arithmetic on the raw values
+static void testFixedType() {
+  static_assert(fixed16q16(3).raw == 3 << 16, "whole numbers");
+  static_assert(fixed16q16(0.5f).raw == 1 << 15, "floats, when written out");
+  static_assert(fixed16q16(-0.25f).raw == -(1 << 14), "rounded to nearest");
+  static_assert((fixed16q16(3) * fixed16q16(0.5f)).raw == 3 << 15, "products");
+  static_assert(fixed16q16(-3).toInt() == -3 && fixed16q16(-0.5f).toInt() == -1,
+                "towards minus infinity");
+  static_assert(fixed8q24(fixed16q16(0.5f)).raw == 1 << 23, "more fraction bits");
+  static_assert(fixed16q16(fixed8q24(0.5f)).raw == 1 << 15, "fewer fraction bits");
+  static_assert(abs(fixed16q16(-2)) == fixed16q16(2), "abs");
+  static_assert(sizeof(fixed16q16) == 4 && std::is_trivially_copyable<fixed16q16>::value,
+                "an int in a struct");
+  CHECK(fixed16q16(1.5f).toFloat() == 1.5f);
+  CHECK(2 * fixed16q16(3) + 1 == fixed16q16(7) && 1 - fixed16q16(3) == fixed16q16(-2));
+
+  uint64_t seed = 0xD1B54A32D192ED03ull;
+  int bad = 0;
+  for (int i = 0; i < 20000; i++) {
+    const int32_t a = (int32_t)rand64(seed), b = (int32_t)rand64(seed);
+    const fixed16q16 fa = fixed16q16::fromRaw(a), fb = fixed16q16::fromRaw(b);
+    const int64_t wide = (int64_t)a * b;
+    bad += (fa * fb).raw != (int32_t)(wide >> 16);
+    bad += mulWide(fa, fixed14q18::fromRaw(b)).raw != wide;
+    // (sums overflow as those of the integer do: halves here)
+    bad += ((fa >> 1) + (fb >> 1)).raw != (a >> 1) + (b >> 1);
+    bad += ((fa >> 1) - (fb >> 1)).raw != (a >> 1) - (b >> 1);
+    bad += (fa < fb) != (a < b);
+  }
+  CHECK_EQ(bad, 0);
+  // A sum of exact products, narrowed once: a matrix row
+  const fixed14q18 m = fixed14q18(0.75f);
+  const fixed16q16 x = fixed16q16(100), y = fixed16q16(-40);
+  CHECK((mulWide(m, x) + mulWide(m, y)).to<fixed16q16>() == fixed16q16(45));
+}
+
 void testFixed() {
+  testFixedType();
   testDivision();
   testMulShift();
   testConversions();
