@@ -694,3 +694,24 @@ shader3d runs upright at 240 x 320 with `SHAPOGFX3D_SHADER=1` and the code of th
 renderer and of the shaders in RAM (`SHADER3D_CODE_IN_RAM`, on by default). The SIO interpolator paths of ShapoGFX are on (`RP2COMMON_INTERP=OFF`
 turns them off for comparison, and `RP2COMMON_LCD_FLIP` turns the picture by a half
 turn).
+
+### `example/picosystem/demo3d/`
+
+demo3d on the Pimoroni PicoSystem (RP2040: two Cortex-M0+ cores, no FPU, 264 KB of
+RAM; 240 x 240 ST7789 on SPI), a Pico SDK project that does not use the PicoSystem
+SDK (whose frame buffer takes 115 KB). The library is built with
+`SHAPOGFX3D_FIXED_POINT=1` and `SHAPOGFX3D_COMPACT_RECORDS=2`; the scenes' shaders
+compute in `scalar` ([Custom shaders](10_custom_shaders.md#the-numbers-of-a-vertex-shader-scalarhpp)),
+so the vertex stage and the shaders call no float routine. Both cores draw with a
+render context each into a ring of 6 strips of 8 rows
+([`StripQueue`](03_basic_types.md#strip-queue-strip_queuehpp-optional)), sent by DMA
+at 62.5 MHz; the arena is 80 KB (the scenes use up to 70 KB). All of the renderer's
+code is in RAM (`PICOSYSTEM_CODE_IN_RAM`), the scenes' code, meshes and textures in
+flash; the SDK's float routines are in RAM too (`PICO_FLOAT_IN_RAM=1`) for what the
+scenes compute in float per frame. The clock is 250 MHz at 1.20 V. The panel is
+brought up as the PicoSystem SDK does, with 16 bits per pixel, and the backlight is
+driven by PWM at the SDK's default level (`PICOSYSTEM_BACKLIGHT`, 0..100 with gamma
+2.8; 75, on 45% of the time). Any button goes on to the next scene; the log goes
+out by SEGGER RTT. Measured on 2026-12-18: 11.5 to 13.4 fps (plant by the window),
+13.1 to 14.7 (snowy mountain), 11.3 to 14.0 (nightmare city), 12.6 to 16.2 (arowana
+tank).

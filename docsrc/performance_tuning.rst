@@ -66,7 +66,8 @@ Drawing is slow on an RP2040 / RP2350 with code and data in flash
   An earlier version of demo3d on the RP2350 went from 31 to 41.7 fps by running the renderer's code from RAM (scene build 12.3 → 5.4 ms; "Platform-specific settings" in
   :doc:`intro/getting_started`, `Placing the rasterization side <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#placing-the-rasterization-side>`__).
   On the RP2040 the scene build is the larger part: demo3d on the PicoSystem (``example/picosystem/demo3d``) built its scenes in 80 to 150 ms
-  with only the span loops in RAM, and in 55 to 75 ms with all of ``gfx3d.cpp`` (63 KB more, paid for by a smaller arena and strip ring); 4.6-7.7 → 6.9-10.8 fps.
+  with only the span loops in RAM, and in 55 to 75 ms with all of ``gfx3d.cpp`` (63 KB more, paid for by a smaller arena and strip ring); 4.6-7.7 → 6.9-10.8 fps
+  (measured with float shaders; 11 to 16 fps since they compute in ``scalar``, see below).
   The XIP cache hit 93-98% of its reads before and 98-99% after.
   ``PICO_FLOAT_IN_RAM=1`` (the SDK's soft float wrappers, for float shaders) added about 3% more.
 - **Copy small, often read textures and meshes to RAM.** Everything in flash is read through the 16 KB XIP cache;

@@ -181,6 +181,7 @@ Sources
    "``example/m5cores3/grassland3d/``", "ESP-IDF project for the M5Stack CoreS3 version of grassland3d (below)"
    "``example/m5common/``", "Common components for the M5Stack versions (ShapoGFX, the common code of demorig / grassland3d, and front ends using M5Unified)"
    "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig / shader3d for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
+   "``example/picosystem/demo3d/``", "demo3d for the Pimoroni PicoSystem (RP2040, a Pico SDK project, below)"
    "``example/rp2common/``", "Common parts of the RP2350 versions (board definitions, clock setup, panel and touch drivers, dual-core frame loop)"
    "``docs/``", "``viewer.js`` (common viewer), ``site.js`` (header, demo tabs and size selector of the demo pages), ``style.css``, and each demo's ``example/<name>/index.html`` and ``.wasm``"
 
@@ -373,6 +374,29 @@ The USB serial shows the clock setup at boot, then the frame rate and the time o
 For options (disabling the interpolator path, single-core drawing, rotating the screen 180 degrees, the atlas model for demorig, etc.) see
 ``example/rp2350-touch-lcd-2/README.md``.
 Transferring one frame takes 19.7 ms, so the frame rate is capped at about 50 fps.
+
+RP2040 version (Pimoroni PicoSystem)
+================================================================================
+
+demo3d also runs on the `Pimoroni PicoSystem <https://shop.pimoroni.com/products/picosystem>`__: an RP2040 (two Cortex-M0+ cores, no FPU, 264 KB of RAM)
+with a 240x240 ST7789 on SPI. ``example/picosystem/demo3d/`` is a plain Pico SDK project (the PicoSystem SDK's 115 KB frame buffer would leave no room
+for the renderer). Any button goes on to the next scene.
+
+.. code-block:: bash
+
+   cd example/picosystem/demo3d
+   ./build.sh     # build/demo3d.uf2 (Pico SDK 2.3 or later in $PICO_SDK_PATH)
+   ./flash.sh     # through a CMSIS-DAP probe; or hold X while switching on and copy the .uf2
+
+- The library is built with ``SHAPOGFX3D_FIXED_POINT=1``, and the scenes' shaders compute in ``scalar``, so neither the vertex stage nor a shader
+  calls the float library (:ref:`shader-scalar`).
+- The frame is a stream of 8-row strips (a ring of 6, 23 KB) drawn by both cores and sent by DMA at 62.5 MHz; the arena is 80 KB with
+  ``SHAPOGFX3D_COMPACT_RECORDS=2``. All of the renderer's code runs from RAM, the scenes' code, meshes and textures from flash.
+- The backlight is driven by PWM at the PicoSystem SDK's default level (45% on); ``-DPICOSYSTEM_BACKLIGHT=100`` and the like change it.
+
+Measured (2026-12-18, v1.25.1): 11.5 to 13.4 fps (plant by the window), 13.1 to 14.7 (snowy mountain), 11.3 to 14.0 (nightmare city) and
+12.6 to 16.2 (arowana tank). See "Slow on a core without an FPU" in :doc:`performance_tuning` for how it got there.
+
 
 Making a new demo
 ================================================================================

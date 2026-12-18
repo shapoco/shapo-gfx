@@ -68,6 +68,7 @@ target_link_libraries(demo3d PRIVATE
     pico_multicore
     hardware_dma
     hardware_interp
+    hardware_pwm
     hardware_spi
     hardware_vreg
 )
@@ -108,7 +109,8 @@ if(PICOSYSTEM_CODE_IN_RAM)
         FILES default_text_excludes.incl)
 endif()
 # main.cpp's sizes and clock, for comparisons: -DPICOSYSTEM_ARENA_KB=96 etc.
-foreach(opt PICOSYSTEM_ARENA_KB PICOSYSTEM_STRIP_ROWS PICOSYSTEM_STRIPS PICOSYSTEM_SYS_KHZ)
+foreach(opt PICOSYSTEM_ARENA_KB PICOSYSTEM_STRIP_ROWS PICOSYSTEM_STRIPS PICOSYSTEM_SYS_KHZ
+        PICOSYSTEM_BACKLIGHT)
     if(DEFINED ${opt})
         target_compile_definitions(demo3d PRIVATE ${opt}=${${opt}})
     endif()

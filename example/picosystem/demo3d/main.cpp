@@ -11,6 +11,7 @@
 // goes to SEGGER RTT every 2 seconds (rtt.sh).
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -19,6 +20,7 @@
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
+#include "hardware/pwm.h"
 #include "hardware/spi.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/sync.h"
@@ -42,6 +44,12 @@ namespace g2 = shapoco::gfx2d;
 #endif
 #ifndef PICOSYSTEM_STRIPS
 #define PICOSYSTEM_STRIPS 6
+#endif
+// The backlight, 0..100 as the PicoSystem SDK's backlight() takes it (75 is
+// what the SDK sets: 45% of the time on). Fully on, the panel's black is
+// visibly grey in a dark scene.
+#ifndef PICOSYSTEM_BACKLIGHT
+#define PICOSYSTEM_BACKLIGHT 75
 #endif
 // 250 MHz at 1.20 V, as the PicoSystem SDK runs it
 #ifndef PICOSYSTEM_SYS_KHZ
@@ -184,9 +192,12 @@ void Panel::clear() {
 
 bool Panel::init() {
   // Backlight off until the panel shows something
-  gpio_init(PICOSYSTEM_BACKLIGHT_PIN);
-  gpio_set_dir(PICOSYSTEM_BACKLIGHT_PIN, GPIO_OUT);
-  gpio_put(PICOSYSTEM_BACKLIGHT_PIN, 0);
+  const uint slice = pwm_gpio_to_slice_num(PICOSYSTEM_BACKLIGHT_PIN);
+  pwm_config pwm = pwm_get_default_config();
+  pwm_config_set_wrap(&pwm, 65535);
+  pwm_init(slice, &pwm, true);
+  pwm_set_gpio_level(PICOSYSTEM_BACKLIGHT_PIN, 0);
+  gpio_set_function(PICOSYSTEM_BACKLIGHT_PIN, GPIO_FUNC_PWM);
 
   // From here to DISPON the PicoSystem SDK's _init_hardware() step for step
   // (Devour Sphere found panels that stay black when brought up otherwise),
@@ -234,7 +245,9 @@ bool Panel::init() {
 
   dma_ = dma_claim_unused_channel(true);
   clear();
-  gpio_put(PICOSYSTEM_BACKLIGHT_PIN, 1);
+  // (the eye's response, as the SDK corrects for it: gamma 2.8)
+  const float lit = std::pow((float)PICOSYSTEM_BACKLIGHT * (1.0f / 100.0f), 2.8f);
+  pwm_set_gpio_level(PICOSYSTEM_BACKLIGHT_PIN, (uint16_t)(lit * 65535.0f + 0.5f));
 
   g_lock = spin_lock_init((uint)spin_lock_claim_unused(true));
   g2::StripPort port;

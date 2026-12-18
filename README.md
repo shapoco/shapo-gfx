@@ -178,6 +178,7 @@ example/m5common/        their shared ESP-IDF components (see its README)
 example/cyd/             demo3d and shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF projects)
 example/rp2350-touch-lcd-2/  demo2d, demo3d, demorig, shader3d on the Waveshare RP2350-Touch-LCD-2 (Pico SDK, see its README)
 example/rp2common/       their shared RP2350 front end (panel, touch, dual-core frame loop)
+example/picosystem/      demo3d on the Pimoroni PicoSystem (RP2040, Pico SDK, see its README)
 assets/                  sources of the demos' models and pictures, and the scripts that generate them
 docs/                    published site: demo pages and their WASM builds
 docsrc/                  Sphinx sources of the manual, deployed to /ref/ by CI

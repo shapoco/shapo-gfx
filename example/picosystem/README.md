@@ -7,7 +7,7 @@ buffer would leave no room for the renderer).
 
 | Demo | What it shows |
 |---|---|
-| [demo3d](demo3d/) | The scenes of `example/common/demo3d/`, streamed to the panel in 8-row strips by both cores. Any button goes on to the next scene. 7 to 11 fps |
+| [demo3d](demo3d/) | The scenes of `example/common/demo3d/`, streamed to the panel in 8-row strips by both cores. Any button goes on to the next scene. 11 to 16 fps |
 
 ## Build and write
 
@@ -26,10 +26,19 @@ the drive that appears.
 ## Settings of demo3d
 
 - `SHAPOGFX3D_FIXED_POINT=1`: the vertex stage and the primitive setup in
-  integers. The scenes' shaders stay float (the SDK's ROM routines, with
-  `PICO_FLOAT_IN_RAM=1`).
+  integers, and with them the scenes' shaders, which compute in `scalar`
+  (16.16 fixed point in this build). What the scenes still do in float once
+  per frame or per object uses the SDK's ROM routines (`PICO_FLOAT_IN_RAM=1`).
 - All of the renderer's code in RAM (`PICOSYSTEM_CODE_IN_RAM`); the scenes'
   code, meshes and textures in flash.
 - An 80 KB arena with `SHAPOGFX3D_COMPACT_RECORDS=2` (the scenes use up to
   70 KB) and a ring of 6 strips of 8 rows (23 KB).
 - 250 MHz at 1.20 V, the panel at 62.5 MHz.
+- The backlight by PWM at the PicoSystem SDK's default, `backlight(75)` (on
+  45% of the time): fully on, black is visibly grey in the dark scenes.
+  `./build.sh -DPICOSYSTEM_BACKLIGHT=100` sets another level (0 to 100).
+
+Measured on 2026-12-18 (v1.25.1), frames per second over a scene's takes:
+plant by the window 11.5 to 13.4, snowy mountain 13.1 to 14.7, nightmare city
+11.3 to 14.0, arowana tank 12.6 to 16.2. Building a scene takes 35 to 43 ms
+and drawing it 21 to 47 ms on each core.
