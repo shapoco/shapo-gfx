@@ -524,7 +524,7 @@ void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // darker. The picture is no texture but an array of 4 bits a texel (the
 // model's LACE: a quarter of an ARGB4444 texture, all of it thread), which
 // the shader reads by the texture coordinates of an untextured material
-// (ShaderFlags::UV, 1.0 = a repeat). Far away it reads a smaller copy, so
+// (ShaderFlags::UV, 64.0 = a repeat). Far away it reads a smaller copy, so
 // that the lace does not glitter. Nothing of it is opaque, so the material
 // blends (BlendMode::ALPHA) and the shader reads what is behind.
 
@@ -551,17 +551,20 @@ void laceVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint
   const scalar turned = wave(u.vsTime * 1.15_s - down * 2.8_s + across * 2.1_s + phase + 1.3_s);
   const scalar light = 0.72_s + 0.10_s * loose * turned + 0.24_s * sun;
   out.color = {light, light, light};
-  out.uv = in.uv;
+  // 64 times the mesh's (1.0 = a repeat): the gradients of a span's
+  // coordinates are whole steps of their format, and at 1.0 a repeat a step
+  // a pixel is so much of a texel that the pattern jumped as the view moved
+  out.uv = {in.uv.x * 64_s, in.uv.y * 64_s};
 }
 
 void laceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   const Uniforms &u = uniformsOf(a);
   // The lace of 128 x 128 texels or its copy of 64 or 32: by the texels a
-  // pixel passes (s and t: 1 << 16 a repeat, 1 << 9 a texel of the largest)
+  // pixel passes (s and t: 64 << 16 a repeat, 1 << 15 a texel of the largest)
   static_assert(M::LACE_SIZE == 128, "the shifts below");
   const int32_t pace = a.du < 0 ? -a.du : a.du;
-  const int level = pace < 0x380 ? 0 : (pace < 0x700 ? 1 : 2);
-  const int mask = 127 >> level, shift = 9 + level, rowShift = 6 - level;  // (64 bytes a row, 32, 16)
+  const int level = pace < 0x380 * 64 ? 0 : (pace < 0x700 * 64 ? 1 : 2);
+  const int mask = 127 >> level, shift = 15 + level, rowShift = 6 - level;  // (64 bytes a row, 32, 16)
   const uint8_t *texels = M::LACE + (level == 0 ? 0 : (level == 1 ? 128 * 64 : 128 * 64 + 64 * 32));
   // The weave shows as a grain of the density: 0..3 of 32
   const uint8_t *bayer = &BAYER[(a.screenY & 3) * 4];
@@ -575,7 +578,7 @@ void laceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
     const int x = (s >> shift) & mask;
     const uint32_t thread = texels[(((t >> shift) & mask) << rowShift) | (x >> 1)] >> ((x & 1) << 2) & 15;
     // (230 texels of cloth are once through the table)
-    const uint32_t pleat = u.pleats[(((s >> 1) * 285) >> 16) & 255];
+    const uint32_t pleat = u.pleats[(((s >> 7) * 285) >> 16) & 255];
     const uint32_t alpha = ((thread * (pleat >> 8) * 30) >> 12) + grain[i & 3];  // 0..31 of 32
     const uint32_t cloth = u.laceColors[((pleat & 255) * (uint32_t)(light >> 16)) >> 11];
     uint32_t d = row.get(i);

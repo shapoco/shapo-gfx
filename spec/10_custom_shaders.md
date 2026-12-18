@@ -187,6 +187,15 @@ that purpose: 1.0 is 65536 in `SpanArgs`, within +-30000, not wrapped. It costs 
 of a textured triangle and needs `SHAPOGFX3D_TEXTURE`. Three equal colors are stored as
 one, and so are gradients beyond 127 levels per pixel (steps of 0).
 
+The per-pixel gradients of u/w and v/w are stored as whole steps of their record format
+(16.16 times the scaled 1/w: a step is 2 to 4 steps of 16.16; see
+[Rendering pipeline](12_rendering_pipeline.md)), truncated in the fixed-point build, so
+the error grows by up to a step per pixel from the reference pixel. Coordinates a span
+shader reads a fine pattern by should therefore be passed in a large unit (texels of the
+pattern or more, not repeats): in a small unit the pattern is off by a texel or two across
+a large triangle and jumps between frames. demo3d's lace passes 64.0 a repeat of 128
+texels.
+
 ## Cost
 
 A record holds the index of its span shader in a table of the renderer, in what

@@ -199,3 +199,13 @@ Colors (8 bit x 3, linearly interpolated) and UVs (16.16 x 2, perspective-correc
 With ``ShaderFlags::UV``, UVs are interpolated even for materials without a texture. In that case UV 1.0 is
 65536 in ``SpanArgs``, the range is ±30000, and no wrapping is done.
 Triangle records become the same size as textured ones.
+
+.. note::
+
+   When a span shader reads a fine pattern by these UVs (a table, a picture of its own, a procedural grid),
+   pass them in a large unit: texels of the pattern or more, not repeats (multiply in the vertex shader, shift more in the span shader).
+   A triangle stores the per-pixel gradients of u/w and v/w as whole steps of a format 2 to 4 times as coarse as 16.16,
+   so up to one such step of error adds up per pixel across a triangle. With a small unit that is a texel or two over a large triangle,
+   and the pattern jumps from frame to frame as the view moves, most visibly with ``SHAPOGFX3D_FIXED_POINT=1``, whose triangle setup truncates the gradients.
+   demo3d's lace curtain passed 1.0 for a repeat of 128 texels (512 steps a texel) and trembled; at 64.0 a repeat it is still.
+   The range stays ±30000. Textures are not affected: their UVs are in texels already.
