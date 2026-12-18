@@ -47,6 +47,8 @@ struct Letters {
 const Letters LETTERS[] = {
     {&g2::ShapoSansP_s27c22a01w04, &g2::ShapoSansP_s12c09a01w02, 22},
     {&g2::ShapoSansP_s21c16a01w03, &g2::ShapoSansP_s08c07, 16},
+    // (for narrow screens, e.g. 240x240, where the others do not fit)
+    {&g2::ShapoSansP_s12c09a01w02, &g2::ShapoSansP_s07c05a01, 9},
 };
 constexpr int MARGIN = 5;
 
