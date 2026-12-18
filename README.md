@@ -41,6 +41,12 @@ takes its working memory from an arena you hand it.
   alpha/additive blending, perspective-correct texturing, built-in shapes,
   static scene graphs with a visitor hook for animation, custom vertex and
   span shaders (optional)
+- Stream rendering in 3D: a frame is rendered top to bottom into a ring of
+  short strips (`StripQueue`) that go out to the panel by DMA as they are
+  drawn, by any core; a few small DMA buffers keep the throughput of tall
+  ones (demo3d: 8 strips of 8 rows at the same frame rate as two of 80, which
+  left 111 KB of heap instead of 48 KB on an ESP32 and 64 KB instead of 4 KB
+  on an RP2350)
 - Tools: `img2cpp` (images), `gltf2cpp` (glTF 2.0 models), `dbones2cpp`
   (DragonBones armatures) and `svg2cpp` (SVG pictures and SMIL animations)
   generate `const` data headers
