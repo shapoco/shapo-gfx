@@ -115,6 +115,13 @@ menu "ShapoGFX"
                 UTF-8 counts as its Latin-1 character). Disabled, every
                 byte is a character.
 
+        config SHAPOGFX2D_TEXT_EFFECT
+            bool "Text outlines and shadows"
+            default y
+            help
+                setTextOutline() and setTextShadow(). Disabled, text is
+                drawn without them and their code is left out.
+
         config SHAPOGFX2D_STACK_DEPTH
             int "Levels of the state stack"
             range 1 1024

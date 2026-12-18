@@ -18,6 +18,7 @@ int main() {
       {"vg", testVg},
       {"fixed", testFixed},
       {"lvfont", testLvFont},
+      {"text effect", testTextEffect},
   };
   for (auto &t : tests) {
     int before = g_checkFailures;

@@ -16,6 +16,10 @@
 //     demo.draw(gBand, bandY, ctx); // one band of rows per call; calls with
 //                                   // different render contexts may run at
 //                                   // the same time (one per core)
+//   or, as a stream of short strips (g2::StripQueue) in place of draw():
+//     demo.beginStream(queue);      // once, after update()
+//     demo.drawStream(g, ctx);      // on every core that draws: returns when
+//                                   // the frame is drawn
 //
 // The scenes keep their meshes and textures in constant data and need no
 // memory but the renderer's arena.
@@ -47,6 +51,14 @@ class Demo {
   // target is RGB565_SWAPPED or RGB565.
   void draw(g2::Graphics2D &g, int bandY, int renderContext = 0);
 
+  // The frame through a strip queue instead (RGB565_SWAPPED or RGB565, as
+  // wide as the screen): beginStream() once after update(), then
+  // drawStream() on every core that draws, each with a Graphics2D and a
+  // render context of its own. It returns when every row is drawn; the last
+  // strips may still be on their way to the panel.
+  bool beginStream(g2::StripQueue &queue);
+  void drawStream(g2::Graphics2D &g, int renderContext = 0);
+
   // Show scene `index` from its start, as its showing number `take`, and
   // stay there when `hold` (for looking at one)
   void show(int index, int take, bool hold = false);
@@ -59,6 +71,8 @@ class Demo {
 
  private:
   void finishFrame();
+  void drawOver(g2::Graphics2D &g, int bandY) const;
+  static void overStrip(void *user, const g2::Strip &strip);
   void drawOverlay(g2::Graphics2D &g, int bandY) const;
   void drawLabel(g2::Graphics2D &g, int x, int y, const char *text) const;
 

@@ -292,6 +292,47 @@ Build the scene and call ``beginRender()`` on one core, and call ``endRender()``
 
 Each additional context uses one span pool, 4 bytes per screen row and 2 bytes per primitive.
 
+Example: Streaming Strips
+================================================================================
+
+``beginStream()`` renders the frame through a ``StripQueue`` (:doc:`../gfx2d/strip_queue`): a ring of a few short strip buffers
+instead of two tall ones, sent to the panel in order while the cores draw on. Each core calls ``finishStream()`` with its own render context.
+
+.. code-block:: cpp
+
+   // 2D over the 3D picture of a strip, with the Graphics2D of the calling core
+   void overlay(void *user, const g2::Strip &strip) {
+     g2::Graphics2D &g = *(g2::Graphics2D *)user;
+     g.setTarget(strip.target);
+     g.setTransform(g2::affine2f::translation(-strip.x, -strip.y));
+     g.drawString(4, 4, fpsLabel);            // calls outside the strip return early
+   }
+
+   // core 1: when the frame is ready
+   g3d.finishStream(1, &gfx[1]);
+
+   // core 0
+   buildScene();
+   g3d.beginRender();
+   g3::StreamConfig sc;
+   sc.queue = &queue;
+   sc.overlay = overlay;
+   g3d.beginStream(sc);
+   wakeCore1();
+   g3d.finishStream(0, &gfx[0]);              // returns when every row has been drawn
+   waitForCore1();
+   g3d.endRender();                           // the last strips may still be on their way
+
+.. csv-table::
+   :header: "Function", "Description"
+
+   "``bool beginStream(const StreamConfig &)``", "Once per frame after ``beginRender()``. ``StreamConfig``: ``queue``, the region ``x``, ``y``, ``w``, ``h`` (0: up to the screen's edge), and the hooks ``underlay`` / ``overlay``, called before / after a strip is rendered. False when the region is empty or wider than the queue"
+   "``StreamStatus stepStream(int ctx = 0, void *user = nullptr)``", "Render one strip: ``DREW``, ``BUSY`` (no strip is free; nothing was drawn) or ``DONE`` (every row has been taken). For applications that have other work to do in between"
+   "``void finishStream(int ctx = 0, void *user = nullptr)``", "``stepStream()`` until ``DONE``, waiting while no strip is free"
+
+``user`` is passed to the hooks. What an underlay draws shows where no primitive covers it only with ``disableClear()``.
+The picture is the same as that of ``render()``.
+
 Checking Statistics
 --------------------------------------------------------------------------------
 

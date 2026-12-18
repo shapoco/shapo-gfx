@@ -229,6 +229,11 @@ class Graphics3D {
   void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
               const Surface &dst, int16_t dstX = 0, int16_t dstY = 0);
 
+  // The frame as a stream of strips through a StripQueue (see Rendering pipeline)
+  bool beginStream(const StreamConfig &);
+  StreamStatus stepStream(int ctx = 0, void *user = nullptr);
+  void finishStream(int ctx = 0, void *user = nullptr);
+
   Stats getStats() const;
   // Triangle-buffer bytes one primitive takes (record + entry), by what it holds;
   // depends on the build and on Config::renderContexts

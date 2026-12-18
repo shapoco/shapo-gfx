@@ -31,6 +31,14 @@ The frame rate is capped by the panel transfer
 - **Keep a strip within what the driver sends in one go.** M5GFX's ``writePixelsDMA`` splits transfers at 32 KB and busy-waits for the first part:
   80-row strips of 320 RGB565 pixels waited about 5 ms per frame on the CoreS3. 64 rows (32 KB) removed the wait, but more strips cost drawing time,
   so it gained only in some scenes.
+- **A ring of short strips can match two tall ones.** What matters is how many rows the buffers hold together, not the height of one:
+  demo3d on the CYD runs through a ``StripQueue`` of 8 strips of 8 rows (41 KB) at -1 to +3% of two 80-row strips (102 KB),
+  on the RP2350 at -0.3 to +6% (40 KB against 100 KB).
+  Below that the cores wait for the panel where the picture is quick to draw (sky) and less of the frame goes out during the next update:
+  4 strips of 4 rows (10 KB) cost 2 to 13% on the CYD and 3 to 14% on the RP2350 (:doc:`gfx2d/strip_queue`).
+- **Do not make strips shorter than 4 rows.** Every strip is a transfer of its own (about 18 µs with ESP-IDF's ``spi_master``; a 320x240 frame takes
+  31.3 ms to send in 8-row strips, 35.1 ms in 1-row strips) and a ``render()`` call of its own, whose fixed part is a pass over all primitives:
+  8-row strips ran about 3% faster than 4-row strips, 2-row strips 4 to 19% slower than two 80-row strips.
 - **Send only what changed.** shader3d draws and sends only the rows that contain the model, and redraws its buttons only when the selection changes.
 
 Drawing is slow on an ESP32 with code and data in flash
@@ -157,6 +165,12 @@ Shapes, paths and text are slow
 - **Give** ``Graphics2D`` **an arena.** Without scratch memory, polygons of more than 12 edges recompute all edges on every row, and paths are drawn with coarser curves or in parts
   ("Memory and state" in :doc:`gfx2d/graphics2d`).
 - **Draw static vector pictures once** into a ``Surface`` and draw that with ``drawImage()`` ("Code Size and Performance Guide" in :doc:`gfx2d/vg`).
+- **Outline text with** ``setTextOutline()`` **instead of drawing it at offsets.** The rim is computed from the glyph's bits (1-bit fonts: 64-bit row masks dilated by shifts) and drawn once.
+  demo3d's labels in 8-row strips of a 320 × 240 frame, old (4 offsets + text) → outline: RP2350 4.80 → 2.78 ms per frame, CYD 7.65 → 4.17 ms.
+  Computing the rim as 8-bit coverage per pixel was slower than the offsets it replaced on the RP2350 (3.4 → 5.3 ms for the label strips); only the bit-mask path and drawing a chunk of rows per call made it pay
+  (CYD 4.85 → 4.17 ms by one mask per 32 rows instead of one per row) (:doc:`gfx2d/graphics2d`).
+- **Text drawn into every strip is cheap outside its rows.** ``drawString()`` returns early when the string's line boxes miss the clip rows,
+  instead of clipping every glyph: on the RP2350 the old labels drawn into all 30 strips went from 10.6 to 4.8 ms per frame.
 - **Use uncompressed fonts for text drawn every frame.** Glyphs of compressed LVGL fonts (and scaled or rotated glyphs of 2 bits or more) are expanded into the arena before drawing
   (:doc:`gfx2d/fonts`).
 
@@ -166,6 +180,10 @@ Not enough RAM for a frame buffer
 - **Draw the 2D scene in strips.** Set the clip rectangle (and a translation) to a strip buffer and repeat the frame's drawing calls per strip,
   as demo2d and demorig do. Calls outside the clip return early: rig drawing split into 8 bands costs 1.03 times drawing at once
   ("Performance Guide" in :doc:`gfx2d/rig`).
+- **Replace tall strip buffers with a ring of short ones** when the application needs the RAM: ``StripQueue`` (:doc:`gfx2d/strip_queue`).
+  demo3d: 111 KB of heap left instead of about 48 KB on the CYD, about 64 KB instead of about 4 KB on the RP2350, at the same frame rate.
+- **Keep code that runs once per strip out of RAM** placed by object file. The stream functions of ``Graphics3D`` are in ``stream.cpp``, not ``gfx3d.cpp``,
+  for this reason: on the RP2350, demo3d's heap is tight enough that a kilobyte more in RAM made the two 80-row strips fail to allocate and the board reset over and over.
 - ``Graphics2D`` itself needs only the target and an optional arena; ``Graphics2D::arenaBytes()`` gives the size for the state stack plus scratch.
 
 Image data does not fit in flash

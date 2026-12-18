@@ -22,6 +22,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 | `test/vg_test.cpp` | vector graphics, antialiasing |
 | `test/fixed_test.cpp` | `SHAPOGFX2D_FIXED_POINT` |
 | `test/lvfont_test.cpp` | LVGL fonts, UTF-8 |
+| `test/text_effect_test.cpp` | text outlines and shadows |
 | `test/check.hpp`, `test/test_main.cpp` | the check macros and the runner |
 
 `test/data` holds the inputs and the headers generated from them, which
@@ -181,6 +182,23 @@ The test includes the internal header for the helpers.
 - With `SHAPOGFX2D_LVGL_FONT=0`: such a font sets no font and GFXfont text is
   unchanged.
 
+## Text effects (`test/text_effect_test.cpp`)
+
+- With opaque colors, a GFXfont (ShapoSansP) and a 1-bit LVGL font (Unscii8) with
+  every shape, widths 1 to 3, with and without a shadow (also offset up and left)
+  and a shadow alone, against the text drawn at every offset of the shape, pixel for
+  pixel (the 64-bit mask path).
+- The same string drawn whole against drawn in bands of a few rows; `drawChar()`
+  against `drawString()`; the clamps of the width and the offsets,
+  `clearTextEffects()`; the cursor after a string outside the clip rows against after
+  one drawn.
+- Scaled by 2 with the arena `glyphScratchBytes(font, width, sx, sy)` gives: every
+  pixel a 2 x 2 block of the unscaled picture; without the room, the offsets
+  instead.
+- An antialiased LVGL font (DejaVuSans16, 4 bits per pixel): the outline around and
+  under the glyph's edge, untouched where the glyph is opaque, the shadow only off
+  the glyph and its outline; the compressed font against the plain one.
+
 ## 3D renderer (`test/gfx3d_test.cpp`)
 
 - Banded versus whole-frame rendering (byte identical), offset rendering, a region
@@ -202,6 +220,12 @@ The test includes the internal header for the helpers.
 
 ## Custom shaders (`test/shader_test.cpp`)
 
+- A frame streamed through a `StripQueue` by two threads with two render contexts
+  against a single `render()` call, byte for byte, with a port that queues and one
+  that takes a strip at a time (`maxInFlight`), several ring sizes, a region of the
+  screen with an overlay hook, and one thread with a blocking port without a lock;
+  the strips reach the port in the order of their rows and never more at a time
+  than `maxInFlight`; rejected configurations.
 - Shaders that do what the renderer does draw the same bytes, for every kind of
   material, in whole spans and in pieces, with records of the same size.
 - Every visible pixel shaded exactly once, also in an offset region; two contexts on

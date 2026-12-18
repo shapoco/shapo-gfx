@@ -139,6 +139,7 @@ Macros (all enabled by default; also available as CMake options / ESP-IDF Kconfi
 
    "``SHAPOGFX2D_LVGL_FONT``", "1", "LVGL font support. When 0, LVGL fonts result in no font in ``setFont()``"
    "``SHAPOGFX2D_LVGL_FONT_COMPRESSED``", "1", "Compressed font support (RLE decoder). When 0, compressed fonts cannot be used"
+   "``SHAPOGFX2D_TEXT_EFFECT``", "1", "Text outlines and shadows (``setTextOutline()``, ``setTextShadow()``). When 0, the settings are kept but not drawn"
    "``SHAPOGFX2D_UNICODE``", "1", "Interpret strings as UTF-8 (for all text drawing, not only LVGL). When 0, one byte is one character"
 
 Memory

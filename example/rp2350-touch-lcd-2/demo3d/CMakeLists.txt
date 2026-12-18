@@ -20,8 +20,8 @@ option(DEMO3D_CODE_IN_RAM "Run the renderer's and the scenes' code from RAM" ON)
 # The scenes' models (meshes and textures, constant data made for flash) in
 # RAM too, about 100 KB: the shaders read the textures for every pixel, and
 # through the XIP cache the lace alone cost a quarter of the frame. Not the
-# arowana tank's (124 KB): the heap would be left too small for the two
-# strips, and it runs at 31 to 35 fps from flash
+# arowana tank's (124 KB): it does not fit beside the strips, and it runs at
+# 32 to 36 fps from flash
 option(DEMO3D_MODELS_IN_RAM "Keep the scenes' meshes and textures in RAM" ON)
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../rp2common rp2common)

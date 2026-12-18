@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "shapoco/gfx2d/gfx2d.hpp"
+#include "shapoco/gfx2d/strip_queue.hpp"
 #include "shapoco/gfx3d/math3d.hpp"
 
 namespace shapoco::gfx3d {
@@ -355,6 +356,29 @@ struct PrimSetup;
 // never calls malloc/new. Multiple Graphics3D instances may coexist, each with
 // its own arena. All angles are in radians.
 
+// A frame sent as a stream of strips (Graphics3D::beginStream()).
+//
+// A hook draws 2D under or over the 3D picture of a strip, for example with a
+// Graphics2D of the calling core whose target is strip.target and whose
+// translation is (-strip.x, -strip.y); `user` is what stepStream() was given.
+using StripHook = void (*)(void *user, const gfx2d::Strip &strip);
+
+struct StreamConfig {
+  gfx2d::StripQueue *queue = nullptr;
+  // The region of the screen; w or h of 0: up to the screen's right or
+  // bottom edge
+  int16_t x = 0, y = 0, w = 0, h = 0;
+  // Before and after the strip is rendered. What an underlay draws shows
+  // where no primitive covers it only with disableClear().
+  StripHook underlay = nullptr, overlay = nullptr;
+};
+
+enum class StreamStatus : uint8_t {
+  DREW,  // a strip was rendered and committed
+  BUSY,  // no strip was free
+  DONE,  // every row of the frame has been taken (by any context)
+};
+
 class Graphics3D {
  public:
   Graphics3D() = default;
@@ -511,6 +535,20 @@ class Graphics3D {
   void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
               const Surface &dst, int16_t dstX = 0, int16_t dstY = 0);
 
+  // The frame as a stream of strips through a StripQueue, in place of
+  // render(): beginStream() once per frame after beginRender(), then
+  // stepStream() until it returns DONE, or finishStream(), which does that
+  // and waits where no strip is free. With several render contexts each core
+  // calls stepStream() / finishStream() with its own; the queue sends the
+  // strips in the order of their rows. The frame is rendered (and
+  // endRender() may be called) when every context has seen DONE; the last
+  // strips may still be on their way to the panel then. False when the
+  // region is empty or wider than the queue, or its format cannot be
+  // rendered to.
+  bool beginStream(const StreamConfig &cfg);
+  StreamStatus stepStream(int ctx = 0, void *user = nullptr);
+  void finishStream(int ctx = 0, void *user = nullptr);
+
   // Get statistics (call after endRender() to get the values of that frame).
   Stats getStats() const;
 
@@ -589,6 +627,8 @@ class Graphics3D {
   bool clearEnabled_ = true;
   colorf clearColor_ = {0, 0, 0, 1};
   gfx2d::Color clearColor8_ = 0xFF000000u;  // clearColor_ as render() uses it
+
+  StreamConfig stream_ = {};  // of beginStream(); queue null: none
 
   size_t arenaSize_ = 0;
   size_t arenaFixed_ = 0;  // bytes always in use (line buckets, layer table,

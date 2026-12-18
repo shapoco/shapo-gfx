@@ -1106,6 +1106,28 @@ size_t Graphics2D::glyphScratchBytes(Font font) {
   return f ? lvfont::scratchBytes(f) : 0;
 }
 
+size_t Graphics2D::glyphScratchBytes(Font font, int outlineWidth, int shadowX,
+                                     int shadowY) {
+  // The largest glyph box of the font
+  int w = 0, h = 0;
+  size_t expanded = 0;  // a compressed glyph first expanded whole
+  if (const GFXfont *f = font.gfx()) {
+    for (int i = 0; i <= f->last - f->first; i++) {
+      w = std::max(w, (int)f->glyph[i].width);
+      h = std::max(h, (int)f->glyph[i].height);
+    }
+  } else if (const lv_font_t *f = font.lvgl()) {
+    lvfont::maxBox(f, w, h);
+    expanded = (size_t)w * (size_t)h;
+  }
+  if (w == 0 || h == 0) return glyphScratchBytes(font);
+  const int r = std::clamp(outlineWidth, 0, 3);
+  const int sx = std::abs(std::clamp(shadowX, -4, 4)), sy = std::abs(std::clamp(shadowY, -4, 4));
+  // The effect inside a border of a pixel, 8-byte aligned after the glyph
+  const size_t effect = (size_t)(w + 2 * (r + sx) + 2) * (size_t)(h + 2 * r + sy + 2);
+  return std::max(glyphScratchBytes(font), ((expanded + 7) & ~(size_t)7) + effect);
+}
+
 // Metrics of the font without a width
 static TextMetrics lineMetrics(const Graphics2D &g) {
   TextMetrics m;
@@ -1185,55 +1207,186 @@ TextMetrics Graphics2D::textMetrics(const char *str) const {
   return m;
 }
 
-int Graphics2D::drawChar(int x, int y, int code, int next) {
-  const TextState &t = state_.text;
+// The glyph of a GFXfont in `color` at (x, y) (its line box), as drawChar()
+// draws it
+static void fillGfxGlyph(Graphics2D &g, const GFXfont &f, const GFXglyph &gl,
+                         int x, int y, Color color) {
+  const TextState &t = g.textState();
+  Paint fg;
+  if (!g.hasTarget() || gl.width == 0 || gl.height == 0 ||
+      !G2Impl::makePaintInline(g, color, fg))
+    return;
+  const MaskSource m = {f.bitmap, (uint32_t)gl.bitmapOffset * 8u, gl.width};
+  if (G2Impl::kind(g) > TransformKind::TRANSLATE && G2Impl::wantsAntialias(g)) {
+    G2Impl::drawMaskAA(g, m, Rect{0, 0, gl.width, gl.height}, x + gl.xOffset,
+                       y + t.ascent + gl.yOffset, color, Colors::TRANSPARENT);
+    return;
+  }
+  G2Impl::drawMask(g, m, Rect{0, 0, gl.width, gl.height}, x + gl.xOffset,
+                   y + t.ascent + gl.yOffset, &fg, nullptr);
+}
+
+namespace {
+// What the fallback of an effect draws: the glyph offset
+struct GfxFallback {
+  Graphics2D *g;
+  const GFXfont *f;
+  const GFXglyph *gl;
+  int x, y;
+  static void draw(void *ctx, Color color, int dx, int dy) {
+    const GfxFallback &c = *(const GfxFallback *)ctx;
+    fillGfxGlyph(*c.g, *c.f, *c.gl, c.x + dx, c.y + dy, color);
+  }
+};
+struct LvFallback {
+  Graphics2D *g;
+  const lvfont::Glyph *gl;
+  int x, y;  // of the glyph's box
+  static void draw(void *ctx, Color color, int dx, int dy) {
+    const LvFallback &c = *(const LvFallback *)ctx;
+    G2Impl::drawLvGlyph(*c.g, *c.gl, c.x + dx, c.y + dy, color);
+  }
+};
+}  // namespace
+
+int G2Impl::drawGlyphLayer(Graphics2D &g, int x, int y, int code, int next,
+                           TextLayer layer) {
+  const TextState &t = g.state_.text;
   if (const GFXfont *f = t.font.gfx()) {
     if (code < f->first || code > f->last) return 0;
-    const GFXglyph &g = f->glyph[code - f->first];
-    if (colorA(t.background) != 0)
-      fillRect(x, y, g.xAdvance, t.lineHeight, t.background);
-    Paint fg;
-    if (!hasTarget() || g.width == 0 || g.height == 0 ||
-        !G2Impl::makePaintInline(*this, t.color, fg))
-      return g.xAdvance;
-    const MaskSource m = {f->bitmap, (uint32_t)g.bitmapOffset * 8u, g.width};
-    if (kind_ > TransformKind::TRANSLATE && G2Impl::wantsAntialias(*this)) {
-      G2Impl::drawMaskAA(*this, m, Rect{0, 0, g.width, g.height},
-                         x + g.xOffset, y + t.ascent + g.yOffset, t.color,
-                         Colors::TRANSPARENT);
-      return g.xAdvance;
+    const GFXglyph &gl = f->glyph[code - f->first];
+    switch (layer) {
+      case TextLayer::BACKGROUND:
+        if (colorA(t.background) != 0) g.fillRect(x, y, gl.xAdvance, t.lineHeight, t.background);
+        break;
+      case TextLayer::FILL: fillGfxGlyph(g, *f, gl, x, y, t.color); break;
+      default: {
+        if (gl.width == 0 || gl.height == 0) break;
+        GlyphCoverage cov;
+        cov.w = gl.width, cov.h = gl.height;
+        cov.mask = {f->bitmap, (uint32_t)gl.bitmapOffset * 8u, gl.width};
+        GfxFallback fb = {&g, f, &gl, x, y};
+        drawGlyphEffect(g, cov, x + gl.xOffset, y + t.ascent + gl.yOffset, layer, GfxFallback::draw, &fb);
+        break;
+      }
     }
-    G2Impl::drawMask(*this, m, Rect{0, 0, g.width, g.height}, x + g.xOffset,
-                     y + t.ascent + g.yOffset, &fg, nullptr);
-    return g.xAdvance;
+    return gl.xAdvance;
   }
   if (const lv_font_t *f = t.font.lvgl()) {
     lvfont::Glyph gl;
     if (code <= 0 || !lvfont::find(f, (uint32_t)code, gl)) return 0;
     const int adv = lvfont::advance(gl, next > 0 ? (uint32_t)next : 0u);
-    if (colorA(t.background) != 0)
-      fillRect(x, y, adv, t.lineHeight, t.background);
     // ofs_y is measured from the baseline upwards
-    G2Impl::drawLvGlyph(*this, gl, x + gl.g->ofs_x,
-                        y + t.ascent - (gl.g->box_h + gl.g->ofs_y), t.color);
+    const int gx = x + gl.g->ofs_x, gy = y + t.ascent - (gl.g->box_h + gl.g->ofs_y);
+    switch (layer) {
+      case TextLayer::BACKGROUND:
+        if (colorA(t.background) != 0) g.fillRect(x, y, adv, t.lineHeight, t.background);
+        break;
+      case TextLayer::FILL: drawLvGlyph(g, gl, gx, gy, t.color); break;
+      default: {
+        const int w = gl.g->box_w, h = gl.g->box_h;
+        if (w == 0 || h == 0) break;
+        GlyphCoverage cov;
+        cov.w = w, cov.h = h;
+        ScratchMark mark(g);
+        if (lvfont::isCompressedGlyph(gl)) {
+          // Expanded first; skipped without the room, like the glyph
+          uint8_t *buf = (uint8_t *)scratchAlloc(g, (size_t)w * (size_t)h);
+          if (!buf || !lvfont::expandGlyph(gl, buf, w)) break;
+          cov.expanded = buf;
+        } else if (!lvfont::maskOf(gl, cov.mask)) {
+          cov.lv = &gl;
+        }
+        LvFallback fb = {&g, &gl, gx, gy};
+        drawGlyphEffect(g, cov, gx, gy, layer, LvFallback::draw, &fb);
+        break;
+      }
+    }
     return adv;
   }
   return 0;
+}
+
+// The layers a glyph or a string is drawn in, in order
+static int textLayers(const TextState &t, G2Impl::TextLayer *out) {
+  int n = 0;
+  if (colorA(t.background) != 0) out[n++] = G2Impl::TextLayer::BACKGROUND;
+#if SHAPOGFX2D_TEXT_EFFECT
+  if (colorA(t.shadow) != 0) out[n++] = G2Impl::TextLayer::SHADOW;
+  if (colorA(t.outline) != 0) out[n++] = G2Impl::TextLayer::OUTLINE;
+#endif
+  out[n++] = G2Impl::TextLayer::FILL;
+  return n;
+}
+
+int Graphics2D::drawChar(int x, int y, int code, int next) {
+  G2Impl::TextLayer layers[4];
+  const int n = textLayers(state_.text, layers);
+  int adv = 0;
+  for (int i = 0; i < n; i++) adv = G2Impl::drawGlyphLayer(*this, x, y, code, next, layers[i]);
+  return adv;
 }
 
 void Graphics2D::drawString(const char *str) {
   TextState &t = state_.text;
   if (!t.font || !str) return;
   const int lineAdvance = lineMetrics(*this).lineAdvance;
-  for (const char *p = str; *p;) {
-    const int code = nextCodePoint(p);
-    if (code == '\n') {
-      t.cursorX = t.lineStartX;
-      t.cursorY += lineAdvance;
-    } else {
-      t.cursorX += drawChar(t.cursorX, t.cursorY, code, peekCodePoint(p));
+  G2Impl::TextLayer layers[4];
+  const int n = textLayers(t, layers);
+  const int startX = t.cursorX, startY = t.cursorY;
+  // A string whose rows miss the clip rectangle (a band of the target that
+  // holds none of it) only moves the cursor. The rows are the line boxes,
+  // with the margins of the effects; an LVGL glyph may reach out of its line
+  // box, so a line more on either side for those
+  if (G2Impl::kind(*this) <= TransformKind::TRANSLATE) {
+    int lines = 1;
+    for (const char *p = str; *p; p++) lines += *p == '\n';
+    int margin = t.font.lvgl() ? t.lineHeight : 0;
+#if SHAPOGFX2D_TEXT_EFFECT
+    const int r = colorA(t.outline) != 0 ? t.outlineWidth : 0;
+    margin += r + (colorA(t.shadow) != 0 ? std::abs((int)t.shadowY) : 0);
+#endif
+    const int top = startY + G2Impl::offsetY(*this) - margin;
+    const int bottom = startY + G2Impl::offsetY(*this) + (lines - 1) * lineAdvance + t.lineHeight + margin;
+    const Rect clip = clipRect();
+    if (bottom <= clip.y || top >= clip.bottom()) {
+      for (const char *p = str; *p;) {
+        const int code = nextCodePoint(p);
+        if (code == '\n') {
+          t.cursorX = t.lineStartX;
+          t.cursorY += lineAdvance;
+        } else {
+          t.cursorX += advanceOf(t, code, peekCodePoint(p));
+        }
+      }
+      return;
     }
   }
+  for (int i = 0; i < n; i++) {
+    // Every layer from the start of the string, the cursor where it ends
+    t.cursorX = startX, t.cursorY = startY;
+    for (const char *p = str; *p;) {
+      const int code = nextCodePoint(p);
+      if (code == '\n') {
+        t.cursorX = t.lineStartX;
+        t.cursorY += lineAdvance;
+      } else {
+        t.cursorX += G2Impl::drawGlyphLayer(*this, t.cursorX, t.cursorY, code, peekCodePoint(p), layers[i]);
+      }
+    }
+  }
+}
+
+void Graphics2D::setTextOutline(Color color, int width, OutlineShape shape) {
+  state_.text.outline = color;
+  state_.text.outlineWidth = (uint8_t)std::clamp(width, 1, 3);
+  state_.text.outlineShape = shape;
+}
+
+void Graphics2D::setTextShadow(Color color, int dx, int dy) {
+  state_.text.shadow = color;
+  state_.text.shadowX = (int8_t)std::clamp(dx, -4, 4);
+  state_.text.shadowY = (int8_t)std::clamp(dy, -4, 4);
 }
 
 }  // namespace shapoco::gfx2d

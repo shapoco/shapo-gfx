@@ -52,6 +52,9 @@
 #ifndef SHAPOGFX2D_LVGL_FONT_COMPRESSED
 #define SHAPOGFX2D_LVGL_FONT_COMPRESSED 1
 #endif
+#ifndef SHAPOGFX2D_TEXT_EFFECT
+#define SHAPOGFX2D_TEXT_EFFECT 1
+#endif
 #ifndef SHAPOGFX2D_UNICODE
 #define SHAPOGFX2D_UNICODE 1
 #endif
@@ -85,5 +88,6 @@ void testRig();
 void testVg();
 void testFixed();
 void testLvFont();
+void testTextEffect();
 
 #endif

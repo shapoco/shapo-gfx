@@ -60,6 +60,11 @@
 #ifndef SHAPOGFX2D_UNICODE
 #define SHAPOGFX2D_UNICODE 1
 #endif
+// Text outlines and shadows (setTextOutline(), setTextShadow()); 0 leaves
+// them undrawn
+#ifndef SHAPOGFX2D_TEXT_EFFECT
+#define SHAPOGFX2D_TEXT_EFFECT 1
+#endif
 
 namespace shapoco::gfx2d::detail {
 
@@ -447,8 +452,32 @@ bool find(const lv_font_t *font, uint32_t code, Glyph &out);
 int advance(const Glyph &gl, uint32_t next);
 // The scratch memory the largest glyph takes when expanded
 size_t scratchBytes(const lv_font_t *font);
+// The largest box of a glyph of the font (0 x 0 if it is not usable)
+void maxBox(const lv_font_t *font, int &w, int &h);
+// Whether a glyph's rows are read one at a time (coverageRow()) or the
+// glyph has to be expanded whole (expandGlyph()): compressed
+bool isCompressedGlyph(const Glyph &gl);
+// A plain glyph of 1 bit per pixel as a mask; false for any other
+bool maskOf(const Glyph &gl, MaskSource &m);
+// Row j of a plain glyph as coverage (0 .. 255), box_w bytes
+void coverageRow(const Glyph &gl, int j, uint8_t *out);
+// The whole glyph as coverage, rows `stride` bytes apart; false when it
+// cannot be expanded (compressed without SHAPOGFX2D_LVGL_FONT_COMPRESSED)
+bool expandGlyph(const Glyph &gl, uint8_t *out, int stride);
 
 }  // namespace lvfont
+
+// The coverage of a glyph, rows of 0 .. 255 read one at a time: a 1-bit mask
+// (a GFXfont, or an LVGL font of 1 bit per pixel), the rows of a plain LVGL
+// glyph, or a glyph expanded into memory
+struct GlyphCoverage {
+  int w = 0, h = 0;
+  MaskSource mask = {nullptr, 0, 0};
+  const lvfont::Glyph *lv = nullptr;
+  const uint8_t *expanded = nullptr;  // w x h
+
+  void row(int j, uint8_t *out) const;
+};
 
 // ---------------------------------------------------------------------------
 // Access to Graphics2D
@@ -525,6 +554,20 @@ struct G2Impl {
   // (drawing coordinates) in the color `fg` (lvfont.cpp)
   static void drawLvGlyph(Graphics2D &g, const lvfont::Glyph &gl, int x,
                           int y, Color fg);
+
+  // Text in layers (graphics2d.cpp): one layer of a glyph, the advance
+  // returned
+  enum class TextLayer : uint8_t { BACKGROUND, SHADOW, OUTLINE, FILL };
+  static int drawGlyphLayer(Graphics2D &g, int x, int y, int code, int next,
+                            TextLayer layer);
+  // The shadow or the outline of a glyph whose coverage is `cov`, its pixel
+  // (0, 0) at (x, y) (drawing coordinates); `fallback(color, dx, dy)` draws
+  // the glyph itself offset by (dx, dy), for when the effect cannot be
+  // computed (no room) (text_effect.cpp)
+  using GlyphFallback = void (*)(void *ctx, Color color, int dx, int dy);
+  static void drawGlyphEffect(Graphics2D &g, const GlyphCoverage &cov, int x,
+                              int y, TextLayer layer, GlyphFallback fallback,
+                              void *ctx);
   // A w x h buffer of 8-bit coverage, its pixel (0, 0) at (dx, dy) (drawing
   // coordinates), under the transform of the state (SCALE or AFFINE), in
   // `fg` with the coverage as its alpha: nearest neighbor, or bilinear with

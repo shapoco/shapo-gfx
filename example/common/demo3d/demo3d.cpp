@@ -159,22 +159,54 @@ void Demo::draw(g2::Graphics2D &g, int bandY, int renderContext) {
   const g2::Surface &target = g.target();
   if (!rendering_ || !target.pixels) return;
   g3d_.render(renderContext, 0, (int16_t)bandY, (int16_t)width_, target.height, target, 0, 0);
+  drawOver(g, bandY);
+}
+
+// The fade and the display over the rows from bandY that g's target holds
+void Demo::drawOver(g2::Graphics2D &g, int bandY) const {
   g.resetClipRect();
   g.resetTransform();
   if (fade_ > 0) {
     g.setBlend(g2::BlendMode::ALPHA, fade_);
-    g.fillRect(0, 0, target.width, target.height, g2::makeColor(255, 255, 255));
+    g.fillRect(0, 0, g.target().width, g.target().height, g2::makeColor(255, 255, 255));
   }
   drawOverlay(g, bandY);
 }
 
-// White letters with a dark rim, to be read on any picture
+namespace {
+struct StripUser {
+  const Demo *demo;
+  g2::Graphics2D *g;
+};
+}  // namespace
+
+bool Demo::beginStream(g2::StripQueue &queue) {
+  if (!rendering_) return false;
+  g3::StreamConfig cfg;
+  cfg.queue = &queue;
+  cfg.overlay = overStrip;
+  return g3d_.beginStream(cfg);
+}
+
+void Demo::drawStream(g2::Graphics2D &g, int renderContext) {
+  if (!rendering_) return;
+  StripUser user = {this, &g};
+  g3d_.finishStream(renderContext, &user);
+}
+
+// Over a strip the renderer has drawn, with the Graphics2D of its core
+void Demo::overStrip(void *user, const g2::Strip &strip) {
+  const StripUser &u = *(const StripUser *)user;
+  u.g->setTarget(strip.target);
+  u.demo->drawOver(*u.g, strip.y);
+}
+
+// White letters with a dark outline, to be read on any picture
 void Demo::drawLabel(g2::Graphics2D &g, int x, int y, const char *text) const {
-  g.setTextColor(g2::makeColor(20, 30, 40, 150));
-  static constexpr int8_t RIM[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-  for (const auto &d : RIM) g.drawString(x + d[0], y + d[1], text);
   g.setTextColor(g2::makeColor(255, 255, 255));
+  g.setTextOutline(g2::makeColor(20, 30, 40, 150), 1, g2::OutlineShape::CROSS);
   g.drawString(x, y, text);
+  g.clearTextEffects();
 }
 
 void Demo::drawOverlay(g2::Graphics2D &g, int bandY) const {

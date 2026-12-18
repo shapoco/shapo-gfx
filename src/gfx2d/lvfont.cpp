@@ -309,6 +309,40 @@ size_t scratchBytes(const lv_font_t *font) {
   return best;
 }
 
+void maxBox(const lv_font_t *font, int &w, int &h) {
+  w = h = 0;
+  if (!usable(font)) return;
+  const lv_font_fmt_txt_dsc_t *d = dscOf(font);
+  const uint32_t n = glyphCount(d);
+  for (uint32_t i = 1; i < n; i++) {
+    w = std::max(w, (int)d->glyph_dsc[i].box_w);
+    h = std::max(h, (int)d->glyph_dsc[i].box_h);
+  }
+}
+
+bool isCompressedGlyph(const Glyph &gl) { return isCompressed(gl.dsc); }
+
+bool maskOf(const Glyph &gl, MaskSource &m) {
+  if (isCompressed(gl.dsc) || gl.dsc->bpp != 1) return false;
+  m = {gl.dsc->glyph_bitmap, (uint32_t)gl.g->bitmap_index * 8u, rowBits(gl)};
+  return true;
+}
+
+void coverageRow(const Glyph &gl, int j, uint8_t *out) { expandRow(gl, j, out); }
+
+bool expandGlyph(const Glyph &gl, uint8_t *out, int stride) {
+  if (!isCompressed(gl.dsc)) {
+    for (int j = 0; j < gl.g->box_h; j++) expandRow(gl, j, out + j * stride);
+    return true;
+  }
+#if SHAPOGFX2D_LVGL_FONT_COMPRESSED
+  decompress(gl, out, stride);
+  return true;
+#else
+  return false;
+#endif
+}
+
 }  // namespace lvfont
 
 // ---------------------------------------------------------------------------
@@ -388,6 +422,11 @@ bool usable(const lv_font_t *) { return false; }
 bool find(const lv_font_t *, uint32_t, Glyph &) { return false; }
 int advance(const Glyph &, uint32_t) { return 0; }
 size_t scratchBytes(const lv_font_t *) { return 0; }
+void maxBox(const lv_font_t *, int &w, int &h) { w = h = 0; }
+bool isCompressedGlyph(const Glyph &) { return false; }
+bool maskOf(const Glyph &, MaskSource &) { return false; }
+void coverageRow(const Glyph &, int, uint8_t *) {}
+bool expandGlyph(const Glyph &, uint8_t *, int) { return false; }
 }  // namespace lvfont
 
 void G2Impl::drawLvGlyph(Graphics2D &, const lvfont::Glyph &, int, int, Color) {}

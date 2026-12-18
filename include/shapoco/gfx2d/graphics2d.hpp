@@ -60,11 +60,25 @@ struct TextMetricsF {
   float lineAdvance = 0.0f;
 };
 
+// The shape of a text outline (setTextOutline()): the offsets (dx, dy) of
+// the glyph's pixels it covers, within `width` pixels
+enum class OutlineShape : uint8_t {
+  CROSS,   // |dx| + |dy| <= width
+  SQUARE,  // |dx| <= width and |dy| <= width
+  ROUND,   // dx * dx + dy * dy <= width * width (CROSS at width 1)
+};
+
 // Text settings of a Graphics2D
 struct TextState {
   Font font;                             // a GFXfont or an LVGL font
   Color color = Colors::WHITE;           // foreground
   Color background = Colors::TRANSPARENT;  // box behind each glyph (none)
+  // Effects (setTextOutline(), setTextShadow()): off while transparent
+  Color outline = Colors::TRANSPARENT;
+  Color shadow = Colors::TRANSPARENT;
+  uint8_t outlineWidth = 1;  // 1 .. 3 glyph pixels
+  OutlineShape outlineShape = OutlineShape::ROUND;
+  int8_t shadowX = 1, shadowY = 1;  // -4 .. 4 glyph pixels
   int cursorX = 0, cursorY = 0;  // top-left of the next glyph's line box
   int lineStartX = 0;            // x to return to after '\n'
   int16_t ascent = 0;            // top of the line box to the baseline
@@ -500,9 +514,30 @@ class Graphics2D {
   // (0 for a GFXfont); size the arena with
   // arenaBytes(glyphScratchBytes(font)) at least
   static size_t glyphScratchBytes(Font font);
+  // The same for text with an outline of `outlineWidth` (0: none) and a
+  // shadow offset by (shadowX, shadowY) under a SCALE or AFFINE transform,
+  // where the effect of a glyph is expanded into the scratch memory (for
+  // GFXfonts too)
+  static size_t glyphScratchBytes(Font font, int outlineWidth, int shadowX = 0,
+                                  int shadowY = 0);
   void setTextColor(Color fg, Color bg = Colors::TRANSPARENT) {
     state_.text.color = fg;
     state_.text.background = bg;
+  }
+  // An outline around the glyphs in `color` (TRANSPARENT: none), `width`
+  // pixels of the glyphs (1 .. 3; scaled with the text by the transform)
+  // of the given shape. Drawn under the glyphs: a pixel a glyph covers fully
+  // is not touched by its outline, the edge pixels of an antialiased glyph
+  // are blended over it.
+  void setTextOutline(Color color, int width = 1,
+                      OutlineShape shape = OutlineShape::ROUND);
+  // A shadow of the glyphs, with their outline, in `color` (TRANSPARENT:
+  // none), offset by (dx, dy) pixels of the glyphs (-4 .. 4), under the
+  // outline
+  void setTextShadow(Color color, int dx = 1, int dy = 1);
+  // No outline, no shadow
+  void clearTextEffects() {
+    state_.text.outline = state_.text.shadow = Colors::TRANSPARENT;
   }
   void setCursor(int x, int y) {
     state_.text.cursorX = state_.text.lineStartX = x;
@@ -515,7 +550,10 @@ class Graphics2D {
   // x advance. `next`, the code point that follows (0: none), applies the
   // kerning of an LVGL font to the advance.
   int drawChar(int x, int y, int code, int next = 0);
-  void drawString(const char *str);  // at the cursor, advancing it
+  // At the cursor, advancing it. With effects, a string is drawn in layers:
+  // the backgrounds of all its glyphs, then their shadows, their outlines
+  // and the glyphs, so that no glyph's outline covers its neighbor.
+  void drawString(const char *str);
   void drawString(int x, int y, const char *str) {
     setCursor(x, y);
     drawString(str);

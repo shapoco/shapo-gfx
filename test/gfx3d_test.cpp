@@ -5,7 +5,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include "check.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
@@ -967,6 +971,211 @@ static void testRenderContexts() {
   CHECK_EQ(r.getStats().spanDropped, 0);
 }
 
+// A panel for the strip queue: send() queues the strip as a driver would (or
+// takes one at a time), and a thread that stands for the DMA copies it to the
+// frame, checks that the strips arrive in the order of their rows and
+// reports it sent.
+struct FakePanel {
+  g2::StripQueue *queue = nullptr;
+  g2::Surface frame = {};
+  int maxInFlight = 1;
+  std::mutex lockMutex;  // the port's critical section
+  std::mutex m;          // the driver's own
+  std::condition_variable cv;
+  std::deque<g2::Strip> pending;
+  bool stop = false;
+  int inFlight = 0, expectY = 0, frameEndY = 0, sentCount = 0, orderErrors = 0, flightErrors = 0;
+  bool first = true;
+
+  static void lock(void *u) { ((FakePanel *)u)->lockMutex.lock(); }
+  static void unlock(void *u) { ((FakePanel *)u)->lockMutex.unlock(); }
+  static void wait(void *) { std::this_thread::yield(); }
+  static void send(void *u, const g2::Strip &s) {
+    FakePanel &p = *(FakePanel *)u;
+    std::lock_guard<std::mutex> g(p.m);
+    if (++p.inFlight > p.maxInFlight) p.flightErrors++;
+    p.pending.push_back(s);
+    p.cv.notify_one();
+  }
+  void copy(const g2::Strip &s) {
+    if (s.first != first || (!s.first && s.y != expectY)) orderErrors++;
+    for (int r = 0; r < s.target.height; r++) {
+      std::memcpy(frame.linePtr(s.y + r) + s.x * 2, s.target.linePtr(r), (size_t)s.target.width * 2);
+    }
+    expectY = s.y + s.target.height;
+    first = s.last;
+    sentCount++;
+  }
+  void run() {
+    for (;;) {
+      g2::Strip s;
+      {
+        std::unique_lock<std::mutex> g(m);
+        cv.wait(g, [&] { return stop || !pending.empty(); });
+        if (pending.empty()) return;
+        s = pending.front();
+        pending.pop_front();
+      }
+      copy(s);
+      {
+        std::lock_guard<std::mutex> g(m);
+        inFlight--;
+      }
+      queue->sent();
+    }
+  }
+  g2::StripPort port() {
+    g2::StripPort p;
+    p.lock = lock, p.unlock = unlock, p.send = send, p.wait = wait;
+    p.user = this;
+    p.maxInFlight = maxInFlight;
+    return p;
+  }
+};
+
+static void streamMark(void *user, const g2::Strip &s) {
+  // (the hook's user pointer is the caller's: a row counter per thread)
+  *(int *)user += s.target.height;
+  ((uint16_t *)s.target.linePtr(0))[0] = 0x1234;
+}
+
+// A frame streamed through a StripQueue by two threads matches render() in
+// one call byte for byte, with a driver that queues and with one that takes
+// a strip at a time; the strips reach the panel in the order of their rows
+static void testStream() {
+  g3::Config cfg = g3::defaultConfig(W, H, arena, sizeof(arena));
+  cfg.renderContexts = 2;
+  g3::Graphics3D r;
+  r.init(cfg);
+  CHECK(r.isInitialized());
+  g2::OwnedSurface whole = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g2::OwnedSurface streamed = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  r.setClearColor({0.1f, 0.2f, 0.3f, 1});
+  const struct {
+    int rows, strips, maxInFlight;
+  } cases[] = {{4, 4, 1}, {4, 4, 4}, {3, 2, 1}, {1, 8, 8}, {7, 32, 5}};
+  for (const auto &c : cases) {
+    std::vector<uint8_t> pixels(g2::StripQueue::pixelBytes(g2::PixelFormat::RGB565_SWAPPED, W, c.rows, c.strips));
+    g2::StripQueue q;
+    FakePanel panel;
+    panel.queue = &q;
+    panel.frame = streamed.surface();
+    panel.maxInFlight = c.maxInFlight;
+    CHECK(q.init({g2::PixelFormat::RGB565_SWAPPED, W, (int16_t)c.rows, (int16_t)c.strips, pixels.data(), panel.port()}));
+    std::thread dma([&] { panel.run(); });
+    for (int i = 0; i < 3; i++) {
+      buildScene(r, &M_RED, 0.3f + 0.9f * (float)i);
+      r.beginRender();
+      r.render(0, 0, W, H, whole);
+      std::memset(streamed.pixels(), 0xAA, streamed.bytes());
+      g3::StreamConfig sc;
+      sc.queue = &q;
+      CHECK(r.beginStream(sc));
+      std::thread t1([&] { r.finishStream(1); });
+      r.finishStream(0);
+      t1.join();
+      CHECK(r.stepStream(0) == g3::StreamStatus::DONE);
+      r.endRender();
+      q.flush();
+      CHECK(q.idle());
+      CHECK(std::memcmp(whole.pixels(), streamed.pixels(), whole.bytes()) == 0);
+    }
+    // A region of the screen, with a hook: only its pixels change, and the
+    // hook has seen every row once
+    {
+      const int rx = 5, ry = 7, rw = W - 11, rh = H - 20;
+      buildScene(r, &M_RED, 0.5f);
+      r.beginRender();
+      r.render(0, 0, W, H, whole);
+      std::memset(streamed.pixels(), 0xAA, streamed.bytes());
+      g3::StreamConfig sc;
+      sc.queue = &q;
+      sc.x = rx, sc.y = ry, sc.w = rw, sc.h = rh;
+      sc.overlay = streamMark;
+      CHECK(r.beginStream(sc));
+      int rows0 = 0, rows1 = 0;
+      std::thread t1([&] { r.finishStream(1, &rows1); });
+      r.finishStream(0, &rows0);
+      t1.join();
+      r.endRender();
+      q.flush();
+      CHECK_EQ(rows0 + rows1, rh);
+      int wrong = 0;
+      for (int y = 0; y < H; y++) {
+        const uint16_t *a = (const uint16_t *)whole.surface().linePtr(y);
+        const uint16_t *b = (const uint16_t *)streamed.surface().linePtr(y);
+        for (int x = 0; x < W; x++) {
+          const bool in = x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+          const bool mark = in && x == rx && (y - ry) % c.rows == 0;
+          wrong += b[x] != (mark ? 0x1234 : in ? a[x] : 0xAAAA);
+        }
+      }
+      CHECK_EQ(wrong, 0);
+      // Wider than the queue, or no queue: nothing to stream
+      sc.x = 0, sc.w = 0;
+      g2::StripQueue narrow;
+      CHECK(narrow.init({g2::PixelFormat::RGB565_SWAPPED, (int16_t)(W - 1), 4, 2, pixels.data(), panel.port()}));
+      sc.queue = &narrow;
+      CHECK(!r.beginStream(sc));
+      CHECK(r.stepStream(0) == g3::StreamStatus::DONE);
+      sc.queue = nullptr;
+      CHECK(!r.beginStream(sc));
+    }
+    {
+      std::lock_guard<std::mutex> g(panel.m);
+      panel.stop = true;
+      panel.cv.notify_one();
+    }
+    dma.join();
+    CHECK_EQ(panel.orderErrors, 0);
+    CHECK_EQ(panel.flightErrors, 0);
+    CHECK(panel.sentCount > 0);
+  }
+
+  // One thread, no lock, a transfer that blocks: send() reports the strip
+  // sent before it returns
+  {
+    struct Sync {
+      g2::StripQueue q;
+      g2::Surface frame;
+      static void send(void *u, const g2::Strip &s) {
+        Sync &me = *(Sync *)u;
+        for (int r = 0; r < s.target.height; r++) {
+          std::memcpy(me.frame.linePtr(s.y + r), s.target.linePtr(r), (size_t)s.target.width * 2);
+        }
+        me.q.sent();
+      }
+    } sync;
+    sync.frame = streamed.surface();
+    std::vector<uint8_t> pixels(g2::StripQueue::pixelBytes(g2::PixelFormat::RGB565_SWAPPED, W, 5, 2));
+    g2::StripPort port;
+    port.send = Sync::send;
+    port.user = &sync;
+    CHECK(sync.q.init({g2::PixelFormat::RGB565_SWAPPED, W, 5, 2, pixels.data(), port}));
+    buildScene(r, &M_RED, 1.1f);
+    r.beginRender();
+    r.render(0, 0, W, H, whole);
+    std::memset(streamed.pixels(), 0xAA, streamed.bytes());
+    g3::StreamConfig sc;
+    sc.queue = &sync.q;
+    CHECK(r.beginStream(sc));
+    int steps = 0;
+    while (r.stepStream() == g3::StreamStatus::DREW) steps++;
+    r.endRender();
+    CHECK_EQ(steps, (H + 4) / 5);
+    CHECK(sync.q.idle());
+    CHECK(std::memcmp(whole.pixels(), streamed.pixels(), whole.bytes()) == 0);
+    // Bad configurations
+    g2::StripQueue bad;
+    CHECK(!bad.init({g2::PixelFormat::RGB565_SWAPPED, W, 5, 1, pixels.data(), port}));
+    CHECK(!bad.init({g2::PixelFormat::RGB565_SWAPPED, W, 5, 2, nullptr, port}));
+    port.send = nullptr;
+    CHECK(!bad.init({g2::PixelFormat::RGB565_SWAPPED, W, 5, 2, pixels.data(), port}));
+    g2::Strip s;
+    CHECK(bad.acquire(s) == g2::StripStatus::DONE);
+  }
+}
+
 #if SHAPOGFX3D_GOURAUD
 // A vertex-colored fan with a bright center and a black rim (an aura): no
 // pixel may come out brighter than the center in any channel. The rounding
@@ -1320,6 +1529,7 @@ void testGfx3D() {
   testWatertight();
   testFarVertex();
   testRenderContexts();
+  testStream();
 #if SHAPOGFX3D_GOURAUD
   testSmoothFanRim();
   testSmoothFarReference();

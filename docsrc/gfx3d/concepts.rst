@@ -32,6 +32,7 @@ Rendering Flow
    g3d.endRender();
 
 Since there is neither a frame buffer nor a Z buffer, the only RAM needed is "arena + transfer buffer".
+The transfer buffer may be a ring of a few short strips: see "Example: Streaming Strips" in :doc:`graphics3d`.
 
 Coordinate System
 ================================================================================

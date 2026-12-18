@@ -242,13 +242,14 @@ The frame rate is 18 (grass) to 42 (no shader) fps with the sphere, and about 13
 Only the 174 rows containing the model are drawn and transferred every frame, and the buttons are redrawn only when the selection changes.
 Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
 
-demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true)``) and draws 80-row strips the same way
-(taller strips leave less of the frame's transfer to wait for: 4 to 12% faster than 24 rows).
-Its RAM is the renderer's 104 KB arena and the two strips (50 KB each); the scenes' meshes and textures stay in flash.
+demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true, strips)``) and sends the picture as a stream of short strips
+(:doc:`gfx2d/strip_queue`): a ring of 8 strips of 8 rows, each core taking the next strip and drawing the scene and the overlay into it.
+Its RAM is the renderer's 104 KB arena and the ring (41 KB; two 80-row strips took 102 KB for the same frame rate within 3%), which leaves 111 KB of heap
+to an application; the scenes' meshes and textures stay in flash.
 The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
-competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-17, at two moments
-of each scene): 19.5 to 21.5 fps (plant by the window), 20 to 21 fps (snowy mountain), 18 to 19.5 fps (nightmare city).
-The arowana tank's code stays in flash, since the IRAM is full: 23 to 26 fps (2026-12-17).
+competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-18, over a showing
+of each scene): 20.5 to 25 fps (plant by the window), 20.5 to 23 fps (snowy mountain), 17.5 to 20 fps (nightmare city),
+24.5 to 27 fps (arowana tank, whose code stays in flash, since the IRAM is full).
 
 demorig on M5Stack
 ================================================================================
@@ -356,10 +357,12 @@ clk_sys / 3 (83 MHz) before raising the clock. Since the SDK switches clk_peri t
 USB PLL when the system clock changes, clk_peri is set back to clk_sys / 2 (125 MHz).
 After a reboot caused by a HardFault or hang, its details (PC, position of each core) are printed to serial at the next boot. As in the M5Stack versions, frames are drawn in 60-row strips,
 with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
-demo3d uses a render context per core (``Config::renderContexts = 2``), the cores taking 4 rows of an 80-row strip at a time, and keeps
+demo3d uses a render context per core (``Config::renderContexts = 2``) and sends the picture as a stream of short strips
+(``rp2common::Config::strips``, :doc:`gfx2d/strip_queue`): a ring of 8 strips of 8 rows (40 KB) instead of two 80-row strips (100 KB),
+at the same frame rate or a little faster, which leaves about 64 KB of heap instead of about 4 KB. It keeps
 the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
-for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-17, at two moments of each scene):
-32 to 33 fps (plant by the window), 31 to 33 fps (snowy mountain), 28 to 30 fps (nightmare city), 31 to 35 fps (arowana tank).
+for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-18, each scene held):
+34 fps (plant by the window), 31 fps (snowy mountain), 29 fps (nightmare city), 36 fps (arowana tank).
 The arowana tank's code runs from RAM too, but its 115 KB of constant data stays in flash: in RAM it left 40 KB of heap,
 too little for the two 50 KB strips, and the board reset over and over. For the same reason only the scene shown is alive:
 the scenes share one block of storage and each is constructed anew when it is shown.

@@ -2,6 +2,9 @@
 
 #include "runner.hpp"
 
+#include <malloc.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -39,6 +42,8 @@
 #define RP2COMMON_BACKLIGHT 200
 #endif
 
+extern "C" char __HeapLimit;  // (the linker script's)
+
 namespace rp2common {
 
 namespace g2 = shapoco::gfx2d;
@@ -72,6 +77,29 @@ Job g_strip;
 int g_turnRows = 0;
 std::atomic<int> g_nextRow{0};
 
+// Stream mode (Config::strips > 2): microseconds each core waited for a
+// free strip in the frames of the log interval
+bool g_stream = false;
+uint64_t g_streamWaitUs[2] = {0, 0};
+
+// Take strips of the frame until none are left
+void drawStream(int core) {
+  g2::StripQueue &q = g_panel.queue();
+  g2::Strip s;
+  for (;;) {
+    const g2::StripStatus st = q.acquire(s);
+    if (st == g2::StripStatus::DONE) return;
+    if (st == g2::StripStatus::BUSY) {
+      const uint64_t t0 = time_us_64();
+      q.waitFree();
+      g_streamWaitUs[core] += time_us_64() - t0;
+      continue;
+    }
+    g_app->drawRows(core, (uint16_t *)s.target.pixels, s.y, s.target.height);
+    q.commit(s);
+  }
+}
+
 [[maybe_unused]] void drawTurns(int core) {
   const Job &s = g_strip;
   for (int r; (r = g_nextRow.fetch_add(g_turnRows)) < s.rows;) {
@@ -95,7 +123,9 @@ void core1Main() {
     __dmb();  // see g_job as core0 wrote it
     diagMark(1, Phase::DRAW, g_job.y);
     const uint64_t t0 = time_us_64();
-    if (g_turnRows > 0) {
+    if (g_stream) {
+      drawStream(1);
+    } else if (g_turnRows > 0) {
       drawTurns(1);
     } else if (g_job.rows > 0) {
       g_app->drawRows(1, g_job.pixels, g_job.y, g_job.rows);
@@ -141,13 +171,31 @@ void logStats(Stats &s, uint64_t now) {
   if (s.frames == 0) return;
   const int n = s.frames;
   const int fps10 = (int)(n * 1e7 / (double)(now - s.since) + 0.5);
-  std::printf(
-      "%d.%d fps, us/frame: touch %llu, update %llu, draw core0 %llu core1 "
-      "%llu, wait core1 %llu, wait panel %llu, end %llu\n",
-      fps10 / 10, fps10 % 10, s.touchUs / n, s.updateUs / n, s.draw0Us / n,
-      s.draw1Us / n, s.joinUs / n, s.drainUs / n, s.endUs / n);
+  if (g_stream) {
+    // (the drawing includes the waits for a free strip)
+    std::printf(
+        "%d.%d fps, us/frame: touch %llu, update %llu, draw core0 %llu core1 "
+        "%llu, of which waiting for a strip %llu / %llu, wait core1 %llu, "
+        "end %llu\n",
+        fps10 / 10, fps10 % 10, s.touchUs / n, s.updateUs / n, s.draw0Us / n,
+        s.draw1Us / n, g_streamWaitUs[0] / n, g_streamWaitUs[1] / n,
+        s.joinUs / n, s.endUs / n);
+    g_streamWaitUs[0] = g_streamWaitUs[1] = 0;
+  } else {
+    std::printf(
+        "%d.%d fps, us/frame: touch %llu, update %llu, draw core0 %llu core1 "
+        "%llu, wait core1 %llu, wait panel %llu, end %llu\n",
+        fps10 / 10, fps10 % 10, s.touchUs / n, s.updateUs / n, s.draw0Us / n,
+        s.draw1Us / n, s.joinUs / n, s.drainUs / n, s.endUs / n);
+  }
   s = Stats();
   s.since = now;
+}
+
+// What malloc() can still give: the free blocks of the heap and the part
+// of it never taken
+size_t heapLeft() {
+  return (size_t)mallinfo().fordblks + (size_t)(&__HeapLimit - (char *)sbrk(0));
 }
 
 void halt(const char *msg) {
@@ -197,7 +245,8 @@ void run(App &app, const Config &cfg) {
   g_h = cfg.portrait ? RP2COMMON_LCD_HEIGHT : RP2COMMON_LCD_WIDTH;
   const int stripH = std::min(cfg.stripH, g_h);
   g_turnRows = std::max(cfg.turnRows, 0);
-  const bool panelOk = g_panel.init(pc, stripH);
+  g_stream = cfg.strips > 2;
+  const bool panelOk = g_panel.init(pc, stripH, g_stream ? cfg.strips : 2);
   if (panelOk) {
     g_panel.clear();
     g_panel.setBacklight(pc.backlight);
@@ -216,8 +265,9 @@ void run(App &app, const Config &cfg) {
   // Give a USB terminal a moment to attach, so that the header is seen
   sleep_ms(1500);
   const ClockReport &cr = clockReport();
-  std::printf("%s on RP2350: frame %dx%d, strips of %d rows, %s\n", cfg.name,
-              g_w, g_h, stripH,
+  std::printf("%s on RP2350: frame %dx%d, %d strips of %d rows%s, %s\n",
+              cfg.name, g_w, g_h, g_stream ? cfg.strips : 2, stripH,
+              g_stream ? " (stream)" : "",
               RP2COMMON_DUAL_CORE ? "two cores" : "one core");
   std::printf("clk_sys %lu Hz%s, clk_peri %lu Hz, SPI %lu Hz, QMI timing "
               "0x%08lx -> 0x%08lx\n",
@@ -233,6 +283,7 @@ void run(App &app, const Config &cfg) {
   if (!panelOk) halt("strip buffers did not fit");
 
   app.init(g_w, g_h);
+  std::printf("heap left %u\n", (unsigned)heapLeft());
 #if RP2COMMON_DUAL_CORE
   multicore_launch_core1_with_stack(core1Main, g_core1Stack,
                                     sizeof(g_core1Stack));
@@ -262,7 +313,28 @@ void run(App &app, const Config &cfg) {
     app.frameRows(top, bottom);
     top = std::max(top, 0);
     bottom = std::min(bottom, g_h);
-    for (int y = top; y < bottom; y += stripH) {
+    if (g_stream && top < bottom) {
+      // Both cores take strips until the frame has none left; its last ones
+      // go out while the next frame is updated
+      const uint64_t d0 = time_us_64();
+      g_panel.queue().beginFrame(0, (int16_t)top, (int16_t)g_w,
+                                 (int16_t)(bottom - top));
+#if RP2COMMON_DUAL_CORE
+      __dmb();
+      multicore_fifo_push_blocking(0);
+#endif
+      diagMark(0, Phase::DRAW, top);
+      drawStream(0);
+      const uint64_t d1 = time_us_64();
+#if RP2COMMON_DUAL_CORE
+      diagMark(0, Phase::WAIT_CORE1, top);
+      stats.draw1Us += multicore_fifo_pop_blocking();
+      __dmb();
+#endif
+      stats.draw0Us += d1 - d0;
+      stats.joinUs += time_us_64() - d1;
+    }
+    for (int y = top; !g_stream && y < bottom; y += stripH) {
       const int rows = std::min(stripH, bottom - y);
       const int idx = cur;
       cur ^= 1;

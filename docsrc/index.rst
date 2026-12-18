@@ -22,6 +22,7 @@ nor a Z buffer, and a 2D drawing API with bitmap fonts.
 
    gfx2d/pixel.rst
    gfx2d/surface.rst
+   gfx2d/strip_queue.rst
    gfx2d/graphics2d.rst
    gfx2d/fonts.rst
    gfx2d/vg.rst

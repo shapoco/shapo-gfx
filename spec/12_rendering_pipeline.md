@@ -133,6 +133,52 @@ the `FULL` result; blue is stepped in software. Both paths give the same pixels 
 the portable ones, which was checked on the host against an emulation of the
 interpolator (`tmp.work`), not on silicon.
 
+## Streaming
+
+`beginStream()`, `stepStream()` and `finishStream()` render the frame through a
+[`StripQueue`](03_basic_types.md#strip-queue-strip_queuehpp-optional) in place of
+`render()` calls of the application's own:
+
+```c++
+using StripHook = void (*)(void *user, const gfx2d::Strip &strip);
+struct StreamConfig {
+  gfx2d::StripQueue *queue = nullptr;
+  int16_t x = 0, y = 0, w = 0, h = 0;   // w or h of 0: up to the screen's edge
+  StripHook underlay = nullptr, overlay = nullptr;
+};
+enum class StreamStatus : uint8_t { DREW, BUSY, DONE };
+```
+
+- `beginStream()`, once per frame after `beginRender()`, clips the region to the
+  screen and starts the queue's frame. It returns false, and the frame has no
+  strips, without a queue, when the region is empty or wider than the queue, or when
+  the queue's format is not one `render()` draws to.
+- `stepStream(ctx, user)` acquires a strip, calls `underlay`, renders the strip's rows
+  with render context `ctx`, calls `overlay` and commits the strip (`DREW`); it
+  returns `BUSY` without drawing when no strip is free and `DONE` when every row of
+  the frame has been taken, by this context or another.
+- `finishStream(ctx, user)` calls `stepStream()` until `DONE`, waiting with the
+  queue's `waitFree()` on `BUSY`.
+- With several render contexts each core calls `stepStream()` / `finishStream()`
+  with its own context: the cores take strips in turn, and the queue sends them in
+  the order of their rows. The frame is rendered, and `endRender()` may be called,
+  when every context has seen `DONE`; the last strips may still be on their way to
+  the panel, which the next `beginStream()` does not disturb.
+- The hooks draw 2D under and over the 3D picture of a strip: `user` is the pointer
+  of the `stepStream()` call, so each core passes its own `Graphics2D`, sets its
+  target to `strip.target` and draws the frame's 2D calls translated by
+  `(-strip.x, -strip.y)`; calls outside the strip return early. What an underlay
+  draws shows where no primitive covers it only with `disableClear()`.
+
+The three functions are in `src/gfx3d/stream.cpp`, apart from `gfx3d.cpp`, so a
+build that runs `gfx3d.cpp` from RAM by object file does not place them there: they
+run once per strip, not per span.
+
+The picture is that of `render()` byte for byte. A strip costs one `render()` call,
+whose fixed part is a pass over the row ranges of all primitives: on the CYD demo3d
+runs about 3% faster with 8-row strips than with 4-row strips where the cores do
+not wait for the panel.
+
 ## `endRender()`
 
 Currently does nothing; reserved for future use.

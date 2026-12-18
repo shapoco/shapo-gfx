@@ -40,7 +40,8 @@ starts the fade to the next one at once. Each round of the scenes shows another
 camera move ("take") of each. The frame rate stands at the bottom left in
 letters about a tenth of the screen's height, and at the bottom right, in letters
 half as high, two lines of the renderer's statistics (arena in use and its size;
-triangles and the most spans on a row). The logo (`assets/2d/watermark_dark_100.png`,
+triangles and the most spans on a row), white with a translucent dark outline of one
+pixel (`setTextOutline()`, `OutlineShape::CROSS`). The logo (`assets/2d/watermark_dark_100.png`,
 `model/watermark.hpp`) is added to the picture at the top left. Any band of rows can be
 drawn, with a render context per core. The renderer's arena is 128 KB
 (`Demo::ARENA_BYTES`), with room for 256 spans per row.
@@ -562,19 +563,35 @@ The demo takes 80 KB for the arena of the renderer and, at 240 x 320, 69 KB for 
 ### `example/cyd/demo3d/`
 
 Demo3d on the Cheap Yellow Display (below), turned to landscape (320 x 240;
-`cyd::Board::init(stripH, true)`, which calibrates upright as ever and then sets
-MADCTL's MV; `Board::readTouch()` gives the touch in the turned picture). Strips of 24
-rows, both cores taking turns at 4 rows. In RAM are the renderer's arena (128 KB) and
-the two strips (15 KB each); the scenes' meshes and textures are read from flash. The
+`cyd::Board::init(stripH, true, strips)`, which calibrates upright as ever and then
+sets MADCTL's MV; `Board::readTouch()` gives the touch in the turned picture). The
+picture is sent as a stream of short strips
+([`StripQueue`](03_basic_types.md#strip-queue-strip_queuehpp-optional),
+`Demo::beginStream()` / `Demo::drawStream()` over `Graphics3D::beginStream()` /
+`finishStream()`): a ring of 8 strips of 8 rows, each core taking the next strip,
+drawing the scene and, in the overlay hook, the fade and the display into it. In RAM
+are the renderer's arena (104 KB) and the ring (41 KB, where two 80-row strips took
+102 KB); the scenes' meshes and textures are read from flash. The
 code of the renderer and of the scenes runs from IRAM
 (`example/cyd/components/demo3d/linker.lf.in`, about 70 KB of the IRAM that is
 otherwise unused, all but 3 KB; what the nightmare city calls once a showing or once a
 frame, `start()`, `build()` and `lights()`, stays in flash): from flash it shared the
 32 KB cache with the textures, and a frame took half as long again (13 to 18 fps; the
 scene's build 24 ms instead of 10).
-Measured on 2026-12-16: 19 to 23 fps (plant by the window), 16 to 19 fps (snowy
-mountain), 17 to 18.5 fps (nightmare city), 90 KB of the heap left. The arowana tank's
-code stays in flash (the IRAM is full): 23 to 26 fps on 2026-12-17.
+Measured on 2026-12-18: 20.5 to 25 fps (plant by the window), 20.5 to 23 fps (snowy
+mountain), 17.5 to 20 fps (nightmare city), 24.5 to 27 fps (arowana tank, whose code
+stays in flash: the IRAM is full), 111 KB of the heap left (about 48 KB with the two
+80-row strips, at the same frame rates within 3%).
+
+The board component (`example/cyd/components/cyd_board/`): `cyd::Panel::init(stripH,
+landscape, strips)` allocates two strips that take turns (`buffer()`, `submit()`,
+`drain()`; shader3d) or, with more than two, one block for the ring of
+`Panel::queue()`. The panel is alone on its bus and stays selected (CS low for good),
+so the strips of a frame are transfers of their own behind one RAMWR. The port
+passes every drawn strip to `spi_master` at once (`maxInFlight` = the number of
+strips; the window commands of a frame's first strip are queued before it) and
+calls `StripQueue::sent()` from the driver's `post_cb`; waiting is a semaphore per
+core.
 
 ### `example/cyd/shader3d/`
 
@@ -648,16 +665,28 @@ board header, the clocks (250 MHz at 1.20 V, the flash interface at clk_sys / 3,
 clk_peri put back on clk_sys / 2 since the SDK moves it to the 48 MHz USB PLL, the
 panel's SPI at 62.5 MHz), post-mortem diagnostics (fault record and watchdog), the panel and touch drivers and the frame loop of the
 M5Stack builds (strips of 60 rows split between the cores, two strip buffers, DMA
-to the panel with one window per frame). demo2d uses the compact layout and shows
-the frame rate; demo3d renders with two render contexts (one per core), the cores
-taking 4 rows of a strip of 40 at a time, and keeps in RAM both the code of the
+to the panel with one window per frame). With `rp2common::Config::strips` above 2 the
+frame loop sends the frame as a stream of short strips instead
+([`StripQueue`](03_basic_types.md#strip-queue-strip_queuehpp-optional)): each core
+takes the next strip with a free buffer and calls `App::drawRows()` for it; the
+panel's port (`St7789Panel::init(cfg, stripH, strips)`, `queue()`) is a DMA channel
+that takes one strip at a time (`maxInFlight` 1), its completion interrupt
+(`DMA_IRQ_0`, on core0) reports the strip sent and starts the next drawn one, the
+critical section is a hardware spinlock with the core's interrupts off, and a core
+that waits for a free strip sleeps with `__wfe()` until the interrupt's `__sev()`.
+The window of a frame (CASET, RASET down to the bottom, RAMWR) goes out before its
+first strip, after the frame before has left the FIFO. demo2d uses the compact layout and shows
+the frame rate; demo3d renders with two render contexts (one per core) through a
+ring of 8 strips of 8 rows (40 KB, where two strips of 80 rows took 100 KB and left
+the heap about 4 KB; now about 64 KB), and keeps in RAM both the code of the
 renderer and of the scenes (`DEMO3D_CODE_IN_RAM`) and the scenes' models
 (`DEMO3D_MODELS_IN_RAM`, `rp2common_rodata_in_ram()`: read through the 16 KB XIP
-cache for every pixel, the lace, then a texture, took a quarter of the frame), 31 to
-33 fps (plant by the window), 26 to 28 fps (snowy mountain) and 27 to 29 fps (nightmare
-city) on 2026-12-16, 31 to 35 fps (arowana tank) on 2026-12-17 (its code runs from RAM
-but its 115 KB of constant data stays in flash: in RAM it left the heap 40 KB, too
-little for the two strips, and the board reset over and over); demorig draws from the atlas
+cache for every pixel, the lace, then a texture, took a quarter of the frame).
+Measured on 2026-12-18 with each scene held (the first take): 34 fps (plant by the
+window), 31 fps (snowy mountain), 29 fps (nightmare city), 36 fps (arowana tank,
+whose code runs from RAM but whose 115 KB of constant data stays in flash: in RAM it
+left the heap 40 KB, too little for the two 80-row strips, and the board reset over
+and over), against 32 / 31 / 28 / 34 fps with the two 80-row strips; demorig draws from the atlas
 (`rgb_chan.hpp`), whose power-of-two stride lets the turned parts take the
 interpolator path (a little faster than the per-image textures there, 28.6
 against 28.0 fps; `DEMORIG_ATLAS=OFF` builds it from `rgb_chan_sep.hpp` instead);

@@ -21,11 +21,14 @@ struct Font {                         // font.hpp: a GFXfont or an LVGL font, fr
   const void *data; FontKind kind;    // Font(const GFXfont *), Font(const lv_font_t *), Font(nullptr)
   const GFXfont *gfx() const; const lv_font_t *lvgl() const; explicit operator bool() const;
 };
+enum class OutlineShape : uint8_t { CROSS, SQUARE, ROUND };  // |dx|+|dy| <= w, max(|dx|,|dy|) <= w, dx²+dy² <= w²
 struct TextState {
   Font font; Color color, background;
+  Color outline, shadow;              // the effects, off while TRANSPARENT (the default)
+  uint8_t outlineWidth; OutlineShape outlineShape; int8_t shadowX, shadowY;  // 1, ROUND, 1, 1
   int cursorX, cursorY, lineStartX; int16_t ascent, lineHeight;
 };
-struct GraphicsState2D {              // what pushState() saves (100 bytes on a 32-bit target)
+struct GraphicsState2D {              // what pushState() saves (112 bytes on a 32-bit target)
   affine2f transform; TextState text; Color colorKey;
   vg::Brush fillBrush, strokeBrush; vg::StrokeStyle strokeStyle;   // of the vector calls
   ucoord_t clipX, clipY, clipWidth, clipHeight;   // SHAPOGFX_COORD_BITS: 8 or 16 bits
@@ -129,7 +132,11 @@ class Graphics2D {
   // text (fonts.hpp, lvfonts.hpp)
   void setFont(Font); Font font() const; const TextState &textState() const;       // setFont(&gfxFont) or setFont(&lvFont)
   static size_t glyphScratchBytes(Font);       // scratch memory the largest glyph of an LVGL font expands to
+  static size_t glyphScratchBytes(Font, int outlineWidth, int shadowX = 0, int shadowY = 0);  // with effects under a transform
   void setTextColor(Color fg, Color bg = TRANSPARENT);
+  void setTextOutline(Color, int width = 1, OutlineShape = ROUND);  // width 1 .. 3 glyph pixels; TRANSPARENT: none
+  void setTextShadow(Color, int dx = 1, int dy = 1);                // offset -4 .. 4 glyph pixels; TRANSPARENT: none
+  void clearTextEffects();                                          // both TRANSPARENT
   void setCursor(int x, int y); vec2i cursor() const;
   int drawChar(int x, int y, int code, int next = 0);  // a code point; returns the x advance, kerned before `next`
   void drawString(const char *); void drawString(int x, int y, const char *);  // UTF-8
@@ -150,14 +157,15 @@ class Graphics2D {
 ## Semantics
 
 - **Memory**: `init()` takes an arena for the state stack (`SHAPOGFX2D_STACK_DEPTH`
-  levels of `GraphicsState2D`, 16 by default: 1.6 KB on a 32-bit target) and uses the rest as scratch memory,
+  levels of `GraphicsState2D`, 16 by default: 1.8 KB on a 32-bit target) and uses the rest as scratch memory,
   taken and released within a drawing call: polygons with more than 12 edges keep
   their edges there (24 bytes each), and a rounded rectangle under rotation its corner
   vertices when a corner takes more than 4 chords; the vector calls keep the edges of
   a path there (16 bytes each, plus 2 of bookkeeping) and the coverage of a row (2
   bytes per pixel of the path's width); a glyph of an LVGL font is expanded there
   as 8-bit coverage when it is compressed or drawn under a transform
-  (`(box_w + 2) * (box_h + 2)` bytes, `glyphScratchBytes()` for the largest). Without
+  (`(box_w + 2) * (box_h + 2)` bytes, `glyphScratchBytes()` for the largest), and the
+  outline or shadow of a glyph drawn under a transform (see "Text effects"). Without
   an arena (or with too little) everything else still draws: `pushState()` returns
   false, polygons evaluate every edge from its vertices on every row (slower, same
   pixels), turned corners use 4 chords, and a path is drawn in parts from a buffer
@@ -510,6 +518,39 @@ class Graphics2D {
   length of the transform's x axis, `height`, `ascent` and `lineAdvance` by that of its
   y axis, so along the text's own axes and unchanged by a rotation (two square
   roots).
+- **Text effects** (`setTextOutline()`, `setTextShadow()`, `SHAPOGFX2D_TEXT_EFFECT`;
+  `text_effect.cpp`) are computed in the pixels of the glyph (glyph space), so they
+  scale and turn with the text under a transform. Let F be a glyph's coverage (0 ..
+  255; a 1-bit glyph 0 or 255) and U the dilation of F by the outline's shape of
+  radius `outlineWidth` (the maximum of F over the offsets (dx, dy) of the shape; U =
+  F without an outline). The **outline** puts its color with alpha U (times the
+  color's alpha) where F < 255 (so the edge pixels of an antialiased glyph are
+  blended over it, the glyph's full pixels are not touched); the **shadow** puts its
+  color with alpha U moved by (`shadowX`, `shadowY`) where U < 255, i.e. not under
+  an opaque pixel of the glyph or its outline. With opaque colors and a 1-bit font both give the
+  same pixels as the text drawn in their color at every offset of the shape (and of
+  the shadow), which they replace; a translucent outline is blended once per pixel
+  instead of once per offset. `drawString()` draws a string in layers, each over the
+  whole string before the next: the glyph backgrounds, the shadows, the outlines, the
+  glyphs, so that an outline never covers the neighboring glyph; `drawChar()` draws the
+  layers of its one glyph. The blend mode and opacity apply to every layer.
+  Untransformed (or translated) text computes the rows of the effect a row at a time
+  within the clip rectangle, without memory: a 1-bit glyph (GFXfont, 1-bit LVGL font)
+  up to 64 - 2 x (width + |shadowX|) pixels wide as 64-bit row masks, dilated with
+  shifts and ORs and drawn as a 1-bit mask in chunks of 32 rows; an 8-bit glyph (LVGL,
+  2 bits per pixel and more) as bytes, up to 128 pixels wide with the margins. Under
+  a `SCALE` or `AFFINE` transform the effect of a glyph is written into the scratch
+  memory as 8-bit coverage inside a one-pixel transparent border (`(box_w + 2 r + 2
+  |sx| + 2) * (box_h + 2 r + |sy| + 2)` bytes, after the expanded glyph of a
+  compressed font; `glyphScratchBytes(font, width, sx, sy)` for the largest) and
+  sampled like an LVGL glyph (`drawAlpha8()`). Without the room, or for a glyph wider
+  than 128 pixels with the margins, the glyph is drawn at every offset of the shape
+  instead (the same pixels with opaque colors). A string whose line boxes, widened by
+  the effects' margins (and a line height for an LVGL font, whose glyphs may leave
+  their line box), lie entirely outside the clip rows draws nothing and only moves the
+  cursor, so text drawn into every strip of a frame costs little in the strips it does
+  not touch. With `SHAPOGFX2D_TEXT_EFFECT=0` the setters still store the state and
+  nothing is drawn for the effects.
 
 ## Format dispatch and code size
 

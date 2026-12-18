@@ -48,7 +48,9 @@ each core, waiting for core1 and waiting for the panel.
 - `panel_st7789.cpp`: the panel (Waveshare's initialization sequence, MADCTL
   0x28 for landscape, 0x48 upright), written by DMA in strips; one window per
   frame (all the rows, or those the demo asks for), so a strip costs no
-  commands
+  commands. With more than two strips (`init(cfg, stripH, strips)`) they are
+  the ring of a `shapoco::gfx2d::StripQueue` (`queue()`): the DMA's completion
+  interrupt (`DMA_IRQ_0`) reports a strip sent and starts the next one
 - `touch_cst816.cpp`: the touch controller, polled once per frame while the
   last strip is still going out (it shares its reset pin with the panel, so it
   is reset once, by the panel)
@@ -60,7 +62,9 @@ each core, waiting for core1 and waiting for the panel.
   updated. core1 runs on an 8 KB stack of its own. A demo may instead have
   the cores take a few rows of the strip at a time (`Config::turnRows`), be
   upright (`Config::portrait`) and draw only some rows of a frame
-  (`App::frameRows`).
+  (`App::frameRows`). With `Config::strips` above 2 the frame is sent as a
+  stream of that many short strips instead, each core taking the next one
+  (demo3d: 8 strips of 8 rows, as fast as two of 80 rows with 60 KB less RAM).
 - `CMakeLists.txt`: `rp2common_code_in_ram(<demo> <pattern>...)` runs the code
   of the object files named from RAM, by a linker rule that leaves them out of
   flash (from Pico SDK 2.3 by overriding `default_text_excludes.incl`, before

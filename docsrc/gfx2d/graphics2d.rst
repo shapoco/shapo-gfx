@@ -377,7 +377,11 @@ Text
 
    "``void setFont(Font font)`` / ``Font font() const``", "Sets the font (either ``&gfxFont`` or ``&lvFont`` can be passed; computes the ascent and line box height). Passing an unusable LVGL font results in no font"
    "``static size_t glyphScratchBytes(Font font)``", "Scratch memory needed to expand the largest glyph of an LVGL font (0 for GFXfont). A guide for the argument of ``arenaBytes()``"
+   "``static size_t glyphScratchBytes(Font font, int outlineWidth, int shadowX = 0, int shadowY = 0)``", "The same for text with an outline and a shadow drawn under a scale or rotation (the effect of a glyph is expanded into the arena, for GFXfonts too)"
    "``void setTextColor(Color fg, Color bg = Colors::TRANSPARENT)``", "Foreground and background colors. If the background is not ``TRANSPARENT``, glyph boxes are filled with it"
+   "``void setTextOutline(Color c, int width = 1, OutlineShape shape = OutlineShape::ROUND)``", "An outline around the glyphs, ``width`` pixels of the glyph (1 to 3) of the shape ``CROSS``, ``SQUARE`` or ``ROUND``. ``TRANSPARENT`` turns it off"
+   "``void setTextShadow(Color c, int dx = 1, int dy = 1)``", "A shadow of the glyphs and their outline, offset by (dx, dy) pixels of the glyph (-4 to 4). ``TRANSPARENT`` turns it off"
+   "``void clearTextEffects()``", "Turns off the outline and the shadow"
    "``void setCursor(int x, int y)`` / ``vec2i cursor() const``", "Cursor (top left of the line box of the next glyph)"
    "``int drawChar(int x, int y, int code, int next = 0)``", "Draws one character (code point) with its line box top left at (x, y) and returns the advance. ``next`` is the following character (0: none), used to apply LVGL font kerning to the advance"
    "``void drawString(const char *)``", "Draws from the cursor position and advances the cursor. ``'\\n'`` starts a new line. Strings are UTF-8 (``SHAPOGFX2D_UNICODE``, default)"
@@ -414,6 +418,29 @@ Strings are interpreted as UTF-8 (built with ``SHAPOGFX2D_UNICODE=0``, one byte 
 treated as Latin-1 characters, so ASCII and Latin-1 strings work as is. With LVGL fonts, kerning between glyphs is included in
 the advance (automatically in ``textMetrics()`` and ``drawString()``, via ``next`` in ``charMetrics()`` / ``drawChar()``).
 For font types and usage, see :doc:`fonts`.
+
+Outline and shadow
+--------------------------------------------------------------------------------
+
+``setTextOutline()`` draws an outline around the glyphs and ``setTextShadow()`` a shadow of the glyphs with their outline, both in a color of their own
+(``TRANSPARENT``, the default, turns them off; ``clearTextEffects()`` turns both off). They replace drawing the text several times at offsets,
+which costs as many glyph passes as offsets and blends a translucent rim several times where the offsets overlap.
+
+- The width (1 to 3) and the shadow offset (-4 to 4) are in pixels of the glyph, so the effects scale and turn with the text under a transform.
+- The shape of the outline: ``CROSS`` (``|dx| + |dy| <= width``), ``SQUARE`` (``|dx|`` and ``|dy| <= width``) or ``ROUND`` (``dx * dx + dy * dy <= width * width``, the default; the same as ``CROSS`` at width 1).
+- ``drawString()`` draws the whole string one layer at a time: the shadows, then the outlines, then the glyphs. An outline therefore never covers the next glyph.
+- The outline does not touch the glyph's opaque pixels, and an antialiased glyph's edge is blended over it. The shadow is not drawn under the glyph or the opaque outline.
+- Untransformed text needs no memory. Under a scale or rotation each glyph's effect is expanded into the arena; size it with
+  ``glyphScratchBytes(font, width, dx, dy)``. Without the room, the glyph is drawn at every offset instead.
+- A string that lies wholly outside the clip rows (with the effects' margins) only moves the cursor, so a label drawn into every strip of a frame costs little in the other strips.
+
+.. code-block:: cpp
+
+   g.setTextColor(g2::Colors::WHITE);
+   g.setTextOutline(g2::makeColor(20, 30, 40, 150), 1, g2::OutlineShape::CROSS);  // translucent dark rim
+   g.setTextShadow(g2::makeColor(0, 0, 0, 96), 2, 2);
+   g.drawString(8, 8, "34.5 fps");
+   g.clearTextEffects();
 
 .. code-block:: cpp
 
@@ -475,7 +502,7 @@ GraphicsState2D / TextState
      bool antialias;                                // anti-aliasing of vector drawing and area fills (default false)
    };
 
-``pushState()`` pushes this whole struct onto the arena (100 bytes per level on 32-bit targets, about 1.6 KB for the default 16 levels).
+``pushState()`` pushes this whole struct onto the arena (112 bytes per level on 32-bit targets, about 1.8 KB for the default 16 levels).
 A clip rectangle passed to ``setState()`` is intersected with the target surface, and the matrix kind is determined again.
 
 Implementation notes

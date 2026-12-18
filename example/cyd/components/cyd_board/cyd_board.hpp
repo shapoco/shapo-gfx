@@ -13,9 +13,10 @@ namespace cyd {
 
 class Board {
  public:
-  // False when the strip buffers do not fit. `landscape`: the screen is
-  // 320 x 240 after it (Panel::setLandscape()), else 240 x 320.
-  bool init(int stripH, bool landscape = false);
+  // False when the strip buffers do not fit (Panel::init(): two tall ones,
+  // or a ring of `strips` short ones for Panel::queue()). `landscape`: the
+  // screen is 320 x 240 after it (Panel::setLandscape()), else 240 x 320.
+  bool init(int stripH, bool landscape = false, int strips = 2);
   Panel &panel() { return panel_; }
   Touch &touch() { return touch_; }
   // True while the screen is touched, with the place in pixels of the

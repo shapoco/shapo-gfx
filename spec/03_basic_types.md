@@ -92,6 +92,94 @@ A movable, non-copyable object holding a zero-initialized heap buffer in a
 that allocates; the core headers do not include `<memory>`.
 
 
+## Strip queue (`strip_queue.hpp`, optional)
+
+`StripQueue` sends a frame to a panel with its own memory (SPI, parallel) as a stream
+of short strips: a ring of `strips` buffers of `rows` rows each (typically 4 to 8
+strips of 4 to 8 rows) in place of two tall strip buffers that take turns. It is
+header-only, knows no platform, and serves 2D and 3D drawing alike
+([`Graphics3D::beginStream()`](12_rendering_pipeline.md#streaming) is built on it).
+
+```c++
+struct Strip {
+  Surface target;        // target.height rows, target.width the frame's width, tight stride
+  int16_t x, y;          // of its first pixel on the screen
+  uint8_t slot;          // of the queue
+  bool first, last;      // of its frame
+  size_t bytes() const;
+};
+struct StripPort {       // the platform's side
+  void (*lock)(void *user); void (*unlock)(void *user);
+  void (*send)(void *user, const Strip &strip);
+  void (*wait)(void *user);
+  void *user;
+  int maxInFlight;       // default 1
+};
+enum class StripStatus : uint8_t { ACQUIRED, BUSY, DONE };
+class StripQueue {
+ public:
+  static constexpr int STRIPS_MAX = 32;
+  struct Config { PixelFormat format; int16_t width, rows, strips; void *pixels; StripPort port; };
+  static constexpr size_t pixelBytes(PixelFormat, int width, int rows, int strips);
+  bool init(const Config &);
+  bool beginFrame(int16_t x, int16_t y, int16_t w, int16_t h);
+  StripStatus acquire(Strip &);
+  void commit(const Strip &);
+  void sent();
+  void waitFree(); bool idle(); void flush();
+};
+```
+
+- `init()` takes the pixel memory from the application (`pixelBytes()` bytes, as the
+  platform's transfer wants it: DMA capable, aligned). It fails for fewer than 2 or
+  more than `STRIPS_MAX` strips, more than 255 rows, no memory, no `send`, or only
+  one of `lock` / `unlock`.
+- `beginFrame()` starts a frame of the rows `y .. y + h - 1`, `w` pixels from `x`
+  (`w` at most the queue's width, else false and a frame of no rows). Strips of the
+  frame before may still be on their way; they are sent first.
+- `acquire()` hands out the next rows of the frame (`rows` of them, fewer for the
+  last strip) with the next buffer of the ring, `BUSY` while every buffer is
+  acquired and not yet sent, `DONE` when every row of the frame has been taken.
+  Rows and buffers are given in one critical section, so the order of the buffers in
+  the ring is the order of the rows, whichever core asks.
+- `commit()` marks the strip drawn. Strips are passed to `StripPort::send` strictly in
+  the order they were acquired: a strip that is committed before one above it waits
+  for that one. `send` is called outside the critical section and never for two
+  strips at a time (a call that arrives while another is sending leaves its strips
+  to that one).
+- `sent()` is the platform's report that the oldest strip given to `send` has left;
+  its buffer is free again. It may be called from an interrupt handler.
+- `StripPort::maxInFlight` is how many strips may have been given to `send` and not
+  reported by `sent()`. 1 (the default) is a transfer that takes one buffer at a time
+  (a DMA channel with a completion interrupt: Pico SDK, STM32 HAL, nrfx): the next
+  strip is then sent from `sent()`, that is, from the interrupt. With the number of
+  strips or more, `send` is only ever called from `commit()`, for a driver that has a
+  queue of its own and must not be called from an interrupt (ESP-IDF `spi_master`,
+  `esp_lcd`).
+- `lock` / `unlock` are a critical section among the cores that draw and the context
+  `sent()` is called from; both may be null when one thread does everything
+  (`send` may then transfer blocking and call `sent()` before it returns). `wait`
+  blocks until `sent()` may have been called; without it `waitFree()` returns at
+  once and the caller spins.
+- A strip with `first` set is the first of its frame: the port sets the panel's window
+  (and starts the memory write) before its pixels. The strips of a frame must reach
+  the panel as one stream of pixels, so the port keeps the panel selected or
+  continues the write as the panel requires.
+- `idle()` is true when no strip is acquired and unsent; `flush()` waits for that,
+  before the panel is used in another way.
+
+The queue trades frame rate for RAM by what it holds (`strips x rows`): that many
+rows may be drawn ahead of the transfer where the picture is quick to draw, and that
+much of a frame is sent while the next one is built. Measured with demo3d on the CYD
+(ESP32, 320 x 240, SPI 40 MHz; against two 80-row strips, 102 KB): 8 x 8 rows (41 KB)
+-1 to +3%, 16 x 4 (41 KB) -1 to +3%, 4 x 8 (20 KB) -8 to +2%, 4 x 4 (10 KB) -2 to
+-13%, 2-row strips 4 to 19% slower; a transfer of its own costs
+about 18 us there, so a frame of 8-row strips takes 31.3 ms to send, of 4-row strips
+31.8 ms, of 1-row strips 35.1 ms. On the RP2350 (demo3d, SPI 62.5 MHz, a DMA channel
+taking one strip at a time; against two 80-row strips, 100 KB, with each scene held):
+8 x 8 -0.3 to +6%, 16 x 4 -1 to +5%, 4 x 8 -9 to +3%, 8 x 4 -10 to 0%, 4 x 4 -3 to
+-14%.
+
 ## Geometry (`math2d.hpp`)
 
 `vec2f`, `colorf` (float RGBA used by the 3D API), `vec2i`, `Rect` (with `right()`,

@@ -6,7 +6,9 @@
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
+#include "hardware/irq.h"
 #include "hardware/pwm.h"
+#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 namespace rp2common {
@@ -42,9 +44,49 @@ const uint8_t INIT_SEQUENCE[] = {
 constexpr uint8_t MADCTL_MY = 0x80, MADCTL_MX = 0x40, MADCTL_MV = 0x20,
                   MADCTL_BGR = 0x08;
 
+// The port's critical section: a hardware spinlock with the interrupts of
+// the core off, its saved state per core (the lock is never nested)
+spin_lock_t *g_lock = nullptr;
+uint32_t g_saved[2];
+St7789Panel *g_panel = nullptr;  // for the DMA interrupt
+
 }  // namespace
 
-bool St7789Panel::init(const PanelConfig &cfg, int stripH) {
+void __not_in_flash_func(St7789Panel::lockPort)(void *) {
+  const uint32_t saved = spin_lock_blocking(g_lock);
+  g_saved[get_core_num()] = saved;
+}
+
+void __not_in_flash_func(St7789Panel::unlockPort)(void *) {
+  spin_unlock(g_lock, g_saved[get_core_num()]);
+}
+
+// The interrupt sends an event to both cores when a strip has left
+void St7789Panel::waitPort(void *) { __wfe(); }
+
+void __not_in_flash_func(St7789Panel::dmaIrq)() {
+  St7789Panel &p = *g_panel;
+  if (!(dma_hw->ints0 & (1u << p.dma_))) return;
+  dma_hw->ints0 = 1u << p.dma_;
+  p.queue_.sent();  // (and the next strip, if it is drawn)
+  __sev();
+}
+
+// Called in the order of the rows, one at a time, from a core or from the
+// interrupt; the DMA is idle (one strip in flight at most)
+void __not_in_flash_func(St7789Panel::sendStrip)(void *user, const shapoco::gfx2d::Strip &strip) {
+  St7789Panel &p = *(St7789Panel *)user;
+  if (strip.first) {
+    // The frame before has left the FIFO: a new window down to the bottom,
+    // which the strips that follow fill as one write
+    p.idleBus();
+    p.window(strip.x, strip.y, strip.target.width, p.h_);
+  }
+  __dmb();  // the pixels in memory before the DMA reads them
+  p.startDma(strip.target.pixels, (uint32_t)strip.bytes());
+}
+
+bool St7789Panel::init(const PanelConfig &cfg, int stripH, int strips) {
   cfg_ = cfg;
   w_ = cfg.landscape ? cfg.nativeH : cfg.nativeW;
   h_ = cfg.landscape ? cfg.nativeW : cfg.nativeH;
@@ -100,17 +142,70 @@ bool St7789Panel::init(const PanelConfig &cfg, int stripH) {
   command(0x21);  // INVON
   command(0x29);  // DISPON
 
-  // Strip buffers
+  // Strip buffers: two blocks, or one for the ring
+  if (strips < 2) strips = 2;
   const size_t bytes = (size_t)w_ * stripH * 2;
-  for (int i = 0; i < 2; i++) {
-    buf_[i] = (uint16_t *)std::malloc(bytes);  // 8-byte aligned
-    if (!buf_[i]) return false;
-    std::memset(buf_[i], 0, bytes);
+  if (strips == 2) {
+    for (int i = 0; i < 2; i++) {
+      buf_[i] = (uint16_t *)std::malloc(bytes);  // 8-byte aligned
+      if (!buf_[i]) return false;
+      std::memset(buf_[i], 0, bytes);
+    }
+  } else {
+    buf_[0] = (uint16_t *)std::calloc((size_t)strips, bytes);
+    if (!buf_[0]) return false;
+    buf_[1] = buf_[0] + (size_t)w_ * stripH;
   }
 
   // DMA: bytes from memory to the SPI data register, paced by its TX DREQ
   dma_ = dma_claim_unused_channel(true);
+
+  if (strips > 2) {
+    g_panel = this;
+    g_lock = spin_lock_init((uint)spin_lock_claim_unused(true));
+    shapoco::gfx2d::StripPort port;
+    port.lock = lockPort, port.unlock = unlockPort;
+    port.send = sendStrip, port.wait = waitPort;
+    port.user = this;
+    port.maxInFlight = 1;  // a DMA channel takes one buffer at a time
+    if (!queue_.init({shapoco::gfx2d::PixelFormat::RGB565_SWAPPED, (int16_t)w_, (int16_t)stripH,
+                      (int16_t)strips, buf_[0], port})) {
+      return false;
+    }
+    dma_channel_set_irq0_enabled((uint)dma_, true);
+    irq_set_exclusive_handler(DMA_IRQ_0, dmaIrq);
+    irq_set_enabled(DMA_IRQ_0, true);
+  }
   return true;
+}
+
+void St7789Panel::startDma(const void *pixels, uint32_t bytes) {
+  dma_channel_config c = dma_channel_get_default_config((uint)dma_);
+  channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+  channel_config_set_read_increment(&c, true);
+  channel_config_set_write_increment(&c, false);
+  channel_config_set_dreq(&c, spi_get_dreq(cfg_.spi, true));
+  dma_channel_configure((uint)dma_, &c, &spi_get_hw(cfg_.spi)->dr, pixels,
+                        bytes, true);
+}
+
+// The last bytes out of the FIFO; the RX side, which nothing reads, emptied
+// and its overrun cleared
+void St7789Panel::idleBus() {
+  while (spi_is_busy(cfg_.spi)) tight_loop_contents();
+  while (spi_is_readable(cfg_.spi)) (void)spi_get_hw(cfg_.spi)->dr;
+  spi_get_hw(cfg_.spi)->icr = SPI_SSPICR_RORIC_BITS;
+}
+
+void St7789Panel::window(int x, int y, int w, int bottom) {
+  const int x1 = x + w - 1, last = bottom - 1;
+  const uint8_t caset[] = {(uint8_t)(x >> 8), (uint8_t)(x & 0xFF),
+                           (uint8_t)(x1 >> 8), (uint8_t)(x1 & 0xFF)};
+  const uint8_t raset[] = {(uint8_t)(y >> 8), (uint8_t)(y & 0xFF),
+                           (uint8_t)(last >> 8), (uint8_t)(last & 0xFF)};
+  command(0x2A, caset, 4);
+  command(0x2B, raset, 4);
+  command(0x2C);  // RAMWR; DC stays high for the pixels
 }
 
 void St7789Panel::command(uint8_t cmd, const uint8_t *data, int n) {
@@ -121,35 +216,23 @@ void St7789Panel::command(uint8_t cmd, const uint8_t *data, int n) {
 }
 
 void St7789Panel::beginFrame(int top, int bottom) {
-  const int last = (bottom < 0 ? h_ : bottom) - 1;
-  const uint8_t caset[] = {0, 0, (uint8_t)((w_ - 1) >> 8),
-                           (uint8_t)((w_ - 1) & 0xFF)};
-  const uint8_t raset[] = {(uint8_t)(top >> 8), (uint8_t)(top & 0xFF),
-                           (uint8_t)(last >> 8), (uint8_t)(last & 0xFF)};
-  command(0x2A, caset, 4);
-  command(0x2B, raset, 4);
-  command(0x2C);  // RAMWR; DC stays high for the pixels
+  window(0, top, w_, bottom < 0 ? h_ : bottom);
 }
 
 void St7789Panel::submit(int i, int rows) {
-  dma_channel_config c = dma_channel_get_default_config((uint)dma_);
-  channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
-  channel_config_set_read_increment(&c, true);
-  channel_config_set_write_increment(&c, false);
-  channel_config_set_dreq(&c, spi_get_dreq(cfg_.spi, true));
-  dma_channel_configure((uint)dma_, &c, &spi_get_hw(cfg_.spi)->dr, buf_[i],
-                        (uint32_t)w_ * rows * 2, true);
+  startDma(buf_[i], (uint32_t)w_ * rows * 2);
   pending_ = true;
 }
 
 void St7789Panel::drain() {
+  if (queue_.isInitialized()) {
+    queue_.flush();
+    idleBus();
+    return;
+  }
   if (!pending_) return;
   dma_channel_wait_for_finish_blocking((uint)dma_);
-  // The last bytes leave the FIFO after the DMA is done
-  while (spi_is_busy(cfg_.spi)) tight_loop_contents();
-  // Nothing reads the RX side: empty it and clear the overrun
-  while (spi_is_readable(cfg_.spi)) (void)spi_get_hw(cfg_.spi)->dr;
-  spi_get_hw(cfg_.spi)->icr = SPI_SSPICR_RORIC_BITS;
+  idleBus();
   pending_ = false;
 }
 

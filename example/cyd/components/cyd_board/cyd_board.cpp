@@ -44,7 +44,7 @@ bool store(const touchcalib::Data &d) {
 
 }  // namespace
 
-bool Board::init(int stripH, bool landscape) {
+bool Board::init(int stripH, bool landscape, int strips) {
   for (int pin : {pins::LED_R, pins::LED_G, pins::LED_B}) {
     gpio_reset_pin((gpio_num_t)pin);
     gpio_set_direction((gpio_num_t)pin, GPIO_MODE_OUTPUT);
@@ -57,7 +57,7 @@ bool Board::init(int stripH, bool landscape) {
   }
   if (err != ESP_OK) std::printf("nvs: %s\n", esp_err_to_name(err));
 
-  if (!panel_.init(stripH, landscape)) return false;
+  if (!panel_.init(stripH, landscape, strips)) return false;
   if (touch_.init(Panel::WIDTH, Panel::HEIGHT)) {
     calibrate(stripH);
   } else {

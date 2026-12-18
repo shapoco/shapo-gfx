@@ -1,7 +1,7 @@
 // demo3d on the Waveshare RP2350-Touch-LCD-2: the scenes of
-// example/common/demo3d/ on the 320x240 landscape screen, drawn in strips by
-// both cores (one render context each), 4 rows at a time. A touch goes on to
-// the next scene.
+// example/common/demo3d/ on the 320x240 landscape screen, sent to the panel
+// as a stream of short strips (rp2common::Config::strips) that both cores
+// take in turn, one render context each. A touch goes on to the next scene.
 
 #include <cstdint>
 #include <cstdio>
@@ -55,11 +55,12 @@ Demo3dApp g_app;
 int main() {
   rp2common::Config cfg = {};
   cfg.name = "demo3d";
-  // Three strips of 80 rows (two buffers of 50 KB): taller strips leave less
-  // of the frame's transfer to wait for, snowy mountain 10% faster than with
-  // 40 rows
-  cfg.stripH = 80;
-  cfg.turnRows = 4;  // the plant and the curtains fill some rows more than others
+  // A ring of 8 strips of 8 rows (40 KB): as fast as two strips of 80 rows
+  // (100 KB; -1 to +6%), which leaves about 60 KB more heap. With less the
+  // cores wait for the panel where the picture is quick to draw (4 strips of
+  // 4 rows: 3 to 14% slower)
+  cfg.stripH = 8;
+  cfg.strips = 8;
   cfg.touch = true;
   rp2common::run(g_app, cfg);
 }

@@ -44,7 +44,7 @@ test/                    self-checking tests
 ```
 
 Users include `shapoco/gfx2d/gfx2d.hpp` and/or `shapoco/gfx3d/gfx3d.hpp` (and the
-optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`, `noise.hpp`
+optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`, `strip_queue.hpp`, `noise.hpp`
 and `rig.hpp`, and `shapoco/gfx3d/shader.hpp` for custom shaders) and compile
 `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.

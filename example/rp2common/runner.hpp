@@ -13,6 +13,12 @@
 // the next frame is updated. The same as the M5Stack builds of demorig
 // (example/m5common/).
 //
+// Or, with Config::strips above 2, the frame is a stream of short strips
+// through a ring of that many buffers (shapoco::gfx2d::StripQueue): each
+// core takes the next strip with a free buffer, and the DMA interrupt sends
+// the drawn ones in order. Less RAM for the same frame rate, see
+// docsrc/gfx2d/strip_queue.rst.
+//
 // Every 2 seconds the frame rate and the time per frame spent in each part
 // go to stdio (USB).
 
@@ -60,6 +66,10 @@ struct Config {
   // n: the cores take n rows of the strip at a time until none are left,
   // for scenes whose work is uneven down the screen.
   int turnRows = 0;
+  // 2: two strips of stripH rows that take turns. More: a ring of that many
+  // strips of stripH rows (4 to 8 rows each), sent as a stream; turnRows
+  // does not apply
+  int strips = 2;
 };
 
 // Bring the board up (clocks, panel, touch), start core1 and run the frame
