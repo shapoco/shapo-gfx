@@ -2,7 +2,7 @@
 // renderer (shader.hpp). The demo itself is example/common/shader3d/.
 //
 // Built with Emscripten it exports a small C API used by
-// docs/example/viewer.js. Built natively it renders frames to PPM files.
+// docs/viewer.js. Built natively it renders frames to PPM files.
 
 #include <cstdint>
 

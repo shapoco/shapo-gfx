@@ -1,7 +1,7 @@
 // demo2d: sample program for the ShapoGFX 2D API.
 //
 // Built with Emscripten it exports a small C API used by
-// docs/example/viewer.js. Built natively it renders a single frame to a PPM
+// docs/viewer.js. Built natively it renders a single frame to a PPM
 // file.
 
 #include <cstdint>

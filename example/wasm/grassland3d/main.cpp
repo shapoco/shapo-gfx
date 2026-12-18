@@ -2,7 +2,7 @@
 // example/common/grassland3d/grassland3d.hpp).
 //
 // Built with Emscripten it exports a small C API used by
-// docs/example/viewer.js. Built natively it renders frames to PPM files for
+// docs/viewer.js. Built natively it renders frames to PPM files for
 // quick checks without a browser.
 
 #include <cstdint>

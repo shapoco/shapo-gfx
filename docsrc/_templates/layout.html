@@ -12,6 +12,8 @@
 {% endblock %}
 {% block extrahead %}
 {{ super() }}
+{# The favicon itself comes from html_favicon in conf.py #}
+<link rel="apple-touch-icon" href="{{ pathto('', 1) }}../image/apple-touch-icon.png">
 {# OGP / X card. pageurl comes from html_baseurl in conf.py. #}
 <meta property="og:type" content="{{ 'website' if pagename == root_doc else 'article' }}">
 <meta property="og:site_name" content="{{ docstitle|e }}">

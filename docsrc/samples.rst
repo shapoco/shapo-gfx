@@ -157,7 +157,7 @@ Demos running in the browser
   The button pictures are drawn at startup with the same renderer and shaders. The default screen is 360x480; change it with ``?screen=WxH``
   (portrait only; e.g. `240x320 <../example/shader3d/?screen=240x320>`__).
 
-All except shader3d draw into a 480x320 (for demorig and grassland3d, the specified size) RGB565_SWAPPED buffer, and ``docs/example/viewer.js`` expands RGB565_SWAPPED onto the canvas.
+All except shader3d draw into a 480x320 (for demorig and grassland3d, the specified size) RGB565_SWAPPED buffer, and ``docs/viewer.js`` expands RGB565_SWAPPED onto the canvas.
 
 Sources
 ================================================================================
@@ -182,7 +182,7 @@ Sources
    "``example/m5common/``", "Common components for the M5Stack versions (ShapoGFX, the common code of demorig / grassland3d, and front ends using M5Unified)"
    "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig / shader3d for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
    "``example/rp2common/``", "Common parts of the RP2350 versions (board definitions, clock setup, panel and touch drivers, dual-core frame loop)"
-   "``docs/example/``", "``viewer.js`` (common viewer), ``style.css``, and each demo's ``index.html`` and ``.wasm``"
+   "``docs/``", "``viewer.js`` (common viewer), ``site.js`` (header, demo tabs and size selector of the demo pages), ``style.css``, and each demo's ``example/<name>/index.html`` and ``.wasm``"
 
 The native versions write one frame to a PPM file (to check behavior without a browser).
 
@@ -377,7 +377,7 @@ Making a new demo
 Copy an existing demo in ``example/wasm/`` and replace ``demo3d`` in the ``Makefile`` with the new name.
 There are 5 exported functions, ``<name>_init``, ``<name>_frame(t[, yaw, pitch, dist])``, ``<name>_get_fb``,
 ``<name>_get_width`` and ``<name>_get_height``, and ``docs/example/<name>/index.html`` just calls
-``startDemoViewer({wasm, prefix, camera})``.
+``buildDemoPage({demo, sizes})`` (``site.js``; add the demo to ``SITE_DEMOS`` there) and ``startDemoViewer({wasm, prefix, camera})``.
 Passing ``screenQuery: true`` to ``startDemoViewer`` forwards the URL's ``?screen=WxH`` to ``<name>_set_screen(w, h)``, and
 ``pointer: true`` forwards mouse / touch input to ``<name>_pointer_down(x, y)``, ``<name>_pointer_move(x, y)`` and
 ``<name>_pointer_up()`` (used by demorig). If the module also exports ``<name>_pointer_hover(x, y)`` and

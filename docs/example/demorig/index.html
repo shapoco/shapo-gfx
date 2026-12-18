@@ -20,6 +20,8 @@
 </script>
 
 <title>ShapoGFX demorig</title>
+<link rel="icon" href="../../favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="../../image/apple-touch-icon.png">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="ShapoGFX">
 <meta property="og:title" content="ShapoGFX demorig">
@@ -30,28 +32,22 @@
 <meta property="og:image:height" content="450">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../../style.css">
 </head>
 <body>
-<h1>ShapoGFX demorig (2D skeletal animation for embedded systems, running in WebAssembly)</h1>
+<div class="page">
 <canvas id="screen"></canvas>
-<div class="help">
-  A DragonBones character converted by dbones2cpp and animated with rig::Instance: 24 fps keyframes
-  interpolated every frame. The (+) / (-) buttons zoom in and out (1/4 to 16 times); drag to scroll.
-  The frame rate is drawn in the top left corner.
-  <code>?screen=WxH</code> in the URL sets the frame buffer size (default 480x320, e.g.
-  <a href="?screen=320x240">320x240</a>, <a href="?screen=640x360">640x360</a>).
-</div>
 <div id="status">Loading...</div>
-<div class="help">
-  <a href="../demo2d/">demo2d</a> &nbsp;|&nbsp;
-  <a href="../demo3d/">demo3d</a> &nbsp;|&nbsp;
-  <a href="../grassland3d/">grassland3d</a> &nbsp;|&nbsp;
-  <a href="../shader3d/">shader3d</a> &nbsp;|&nbsp;
-  <a href="https://github.com/shapoco/shapo-gfx">github.com/shapoco/shapo-gfx</a>
+<div class="description">
+  <p>A DragonBones character converted by <a href="../../ref/tools/dbones2cpp.html">dbones2cpp</a> and animated with <a href="../../ref/gfx2d/rig.html">rig::Instance</a>: 24 fps keyframes interpolated every frame.</p>
+  <p>The (+) / (-) buttons zoom in and out (1/4 to 16 times); drag to scroll. The frame rate is drawn in the top left corner.</p>
+  <p>Other sizes can be given in the URL as <code>?screen=WxH</code>. How the demos are built: <a href="../../ref/samples.html#demos-running-in-the-browser">Samples</a> in the reference manual.</p>
 </div>
-<script src="../viewer.js"></script>
+</div>
+<script src="../../site.js"></script>
+<script src="../../viewer.js"></script>
 <script>
+  buildDemoPage({ demo: 'demorig', sizes: ['480x320', '320x240', '640x360'] });
   startDemoViewer({ wasm: 'demorig.wasm', prefix: 'demorig', screenQuery: true, pointer: true });
 </script>
 </body>

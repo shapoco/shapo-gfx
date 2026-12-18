@@ -20,6 +20,8 @@
 </script>
 
 <title>ShapoGFX grassland3d</title>
+<link rel="icon" href="../../favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="../../image/apple-touch-icon.png">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="ShapoGFX">
 <meta property="og:title" content="ShapoGFX grassland3d">
@@ -30,30 +32,23 @@
 <meta property="og:image:height" content="450">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../../style.css">
 </head>
 <body>
-<h1>ShapoGFX grassland3d (software 3D renderer for embedded systems, running in WebAssembly)</h1>
+<div class="page">
 <canvas id="screen"></canvas>
-<div class="help">
-  A rolling grassland with lakes in its hollows: tufts of grass around the camera, flowers, trees, white rocks, butterflies
-  shedding glitter, a huge block of metal cubes turning slowly high up that reflects the world, and the
-  sun with its lens flare. The camera cuts to a new view every twenty seconds. Drag to look around, hold still to walk forward, tap to look at a point; the play mark cuts at once.
-  The frame rate is drawn faintly in the top right corner.
-  <code>?screen=WxH</code> in the URL sets the frame buffer size (default 480x320, e.g.
-  <a href="?screen=480x480">480x480</a> as on the M5Stack CoreP4X, <a href="?screen=320x240">320x240</a>,
-  <a href="?screen=640x360">640x360</a>).
-</div>
 <div id="status">Loading...</div>
-<div class="help">
-  <a href="../demo2d/">demo2d</a> &nbsp;|&nbsp;
-  <a href="../demo3d/">demo3d</a> &nbsp;|&nbsp;
-  <a href="../demorig/">demorig</a> &nbsp;|&nbsp;
-  <a href="../shader3d/">shader3d</a> &nbsp;|&nbsp;
-  <a href="https://github.com/shapoco/shapo-gfx">github.com/shapoco/shapo-gfx</a>
+<div class="description">
+  <p>A rolling grassland with lakes in its hollows: tufts of grass around the camera, flowers, trees, white rocks, butterflies shedding glitter, a huge block of metal cubes turning slowly high up that reflects the world, and the sun with its lens flare. It is drawn by <a href="../../ref/gfx3d/graphics3d.html">Graphics3D</a>; the grass, the water and the sky are <a href="../../ref/gfx3d/shader.html">custom shaders</a>.</p>
+  <p>The camera cuts to a new view every twenty seconds. Drag to look around, hold still to walk forward, tap to look at a point; the play mark cuts at once. The frame rate is drawn faintly in the top right corner.</p>
+  <p>480x480 is the screen of the M5Stack CoreP4X, which runs this demo too.</p>
+  <p>Other sizes can be given in the URL as <code>?screen=WxH</code>. How the demos are built: <a href="../../ref/samples.html#demos-running-in-the-browser">Samples</a> in the reference manual.</p>
 </div>
-<script src="../viewer.js"></script>
+</div>
+<script src="../../site.js"></script>
+<script src="../../viewer.js"></script>
 <script>
+  buildDemoPage({ demo: 'grassland3d', sizes: ['480x320', '480x480', '320x240', '640x360'] });
   startDemoViewer({ wasm: 'grassland3d.wasm', prefix: 'grassland3d', screenQuery: true, pointer: true });
 </script>
 </body>

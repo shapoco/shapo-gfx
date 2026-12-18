@@ -5,7 +5,7 @@ The samples are 480x320 (shader3d 360x480) and render into an RGB565_SWAPPED buf
 WASM entry point (`<name>_init`, `<name>_frame`, `<name>_get_fb`, `<name>_get_width`,
 `<name>_get_height`, and where the demo takes them `<name>_set_screen(w, h)` for
 `?screen=WxH` and `<name>_pointer_down` / `_move` / `_up`) driven by
-`docs/example/viewer.js`, and a native `main()` that writes a frame (grassland3d: a
+`docs/viewer.js`, and a native `main()` that writes a frame (grassland3d: a
 series) as PPM. The WASM binaries are committed so that `docs/` can be
 served as a static site.
 

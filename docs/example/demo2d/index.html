@@ -20,6 +20,8 @@
 </script>
 
 <title>ShapoGFX demo2d</title>
+<link rel="icon" href="../../favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="../../image/apple-touch-icon.png">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="ShapoGFX">
 <meta property="og:title" content="ShapoGFX demo2d">
@@ -30,26 +32,22 @@
 <meta property="og:image:height" content="450">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../../style.css">
 </head>
 <body>
-<h1>ShapoGFX demo2d (2D drawing API for embedded systems, running in WebAssembly)</h1>
+<div class="page">
 <canvas id="screen"></canvas>
 <div id="fps"></div>
-<div class="help">
-  Shapes, lines, polygons, alpha and additive blending, images in four pixel formats and bitmap fonts,
-  drawn into an RGB565 frame buffer.
-</div>
 <div id="status">Loading...</div>
-<div class="help">
-  <a href="../demo3d/">demo3d</a> &nbsp;|&nbsp;
-  <a href="../demorig/">demorig</a> &nbsp;|&nbsp;
-  <a href="../grassland3d/">grassland3d</a> &nbsp;|&nbsp;
-  <a href="../shader3d/">shader3d</a> &nbsp;|&nbsp;
-  <a href="https://github.com/shapoco/shapo-gfx">github.com/shapoco/shapo-gfx</a>
+<div class="description">
+  <p>Shapes, lines, polygons, alpha and additive blending, images in four <a href="../../ref/gfx2d/pixel.html">pixel formats</a> and <a href="../../ref/gfx2d/fonts.html">bitmap fonts</a>, drawn into an RGB565 frame buffer by <a href="../../ref/gfx2d/graphics2d.html">Graphics2D</a>.</p>
+  <p>How the demos are built: <a href="../../ref/samples.html#demos-running-in-the-browser">Samples</a> in the reference manual.</p>
 </div>
-<script src="../viewer.js"></script>
+</div>
+<script src="../../site.js"></script>
+<script src="../../viewer.js"></script>
 <script>
+  buildDemoPage({ demo: 'demo2d' });
   startDemoViewer({ wasm: 'demo2d.wasm', prefix: 'demo2d' });
 </script>
 </body>

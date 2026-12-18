@@ -21,6 +21,8 @@ html_title = "ShapoGFX Reference Manual"
 # og:url of the OGP tags in _templates/layout.html
 html_baseurl = "https://shapoco.github.io/shapo-gfx/ref/"
 html_short_title = "ShapoGFX"
+# Shared with the hand-written pages under docs/; Sphinx copies it into _static/
+html_favicon = "../docs/favicon.ico"
 html_show_sourcelink = False
 html_copy_source = False
 

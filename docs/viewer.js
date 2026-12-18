@@ -1,4 +1,5 @@
-// ShapoGFX demo viewer (shared by the demos under docs/example/).
+// ShapoGFX demo viewer (shared by the demos under docs/example/; the page
+// around it is built by site.js).
 //
 // Loads a STANDALONE_WASM module that exports
 //   <prefix>_init()
@@ -6,9 +7,12 @@
 //   <prefix>_get_fb(), <prefix>_get_width(), <prefix>_get_height()
 // and copies its RGB565_SWAPPED frame buffer to the <canvas id="screen"> every frame.
 //
-// startDemoViewer({ wasm: 'demo3d.wasm', prefix: 'demo3d', scale: 2,
+// startDemoViewer({ wasm: 'demo3d.wasm', prefix: 'demo3d',
 //                   camera: { yaw, pitch, dist, pitchMin, pitchMax, distMin, distMax },
 //                   screenQuery: false, pointer: false })
+//
+// The canvas fills the width of the page (style.css); an upright screen is
+// narrowed so that it fits the height of the window.
 //
 // screenQuery: take the frame buffer size from ?screen=WxH in the URL and pass it to
 //   <prefix>_set_screen(w, h) (returns 0 if rejected) before <prefix>_init().
@@ -28,7 +32,6 @@ for (let i = 0; i < 64; i++) LUT6[i] = Math.round(i * 255 / 63);
 async function startDemoViewer(opts) {
   const statusEl = document.getElementById('status');
   const fpsEl = document.getElementById('fps');
-  const scale = opts.scale || 2;
   const cam = opts.camera ? Object.assign({}, opts.camera) : null;
 
   function clampCam() {
@@ -67,11 +70,11 @@ async function startDemoViewer(opts) {
     const canvas = document.getElementById('screen');
     canvas.width = W;
     canvas.height = H;
-    // Display size: W*scale wide, but never wider than the viewport; the height
-    // follows from the canvas aspect ratio (style.css sets height: auto).
-    canvas.style.width = `min(${W * scale}px, 100%)`;
-    canvas.style.height = 'auto';
+    // Display size: the width of the page; the height follows from the aspect
+    // ratio (style.css sets height: auto). An upright screen is narrowed so
+    // that it fits the window together with the header.
     canvas.style.aspectRatio = `${W} / ${H}`;
+    if (H > W) canvas.style.width = `min(100%, calc((100vh - 150px) * ${W / H}))`;
     const ctx = canvas.getContext('2d');
     const imgData = ctx.createImageData(W, H);
     const rgba = imgData.data;
