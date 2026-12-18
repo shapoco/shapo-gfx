@@ -114,6 +114,9 @@ On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float o
   general 4 x 4 product (in every build, with the same result), a float becomes fixed point from its bits (about 25 instructions instead of 300),
   the parallel light is taken to model space once per matrix instead of once per primitive, and lines and points use the material colors converted for
   the primitive. Scene builds of demo3d: 0.74 (plant) to 0.97 (snowy mountain) times the instructions.
+- **Not on a core with an FPU.** There a float operation is one instruction and the 64-bit products of the fixed-point stage are the slower ones:
+  demo3d on the CYD (ESP32, single-precision FPU) with ``SHAPOGFX3D_FIXED_POINT=1`` built its scenes in 17 to 21 ms instead of 11 to 14,
+  19.3-26.3 → 16.1-22.0 fps, with 10 KB more code in IRAM. Keep the default float build there.
 - ``SHAPOGFX_ARCH_SPLIT_MUL64`` (automatic on Cortex-M0/M0+ and the ESP8266) builds 64-bit products without a library call.
 - **ESP8266:** ``SHAPOGFX_ARCH_WORD_LOADS`` (automatic) reads source pixels, bitmaps and glyphs from flash as 32-bit words; 8 and 16-bit loads from flash
   trap and are emulated (about 0.9 µs versus 0.09 µs).
