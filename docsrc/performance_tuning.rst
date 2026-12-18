@@ -96,6 +96,19 @@ On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float o
   Vertex shaders compute in ``scalar``, which is 16.16 fixed point in that build, so they join the integer stage without a conversion:
   write constants as ``0.3_s`` and keep float out of them (uniforms converted once per frame). The demo3d scene builds take 0.37 to 0.65 times the instructions
   on the RP2040, 6.9 → 7.9 to 8.9 → 13.7 fps on the PicoSystem (:ref:`shader-scalar`).
+- **Span shaders: no float per pixel or per run.** A span shader that turns ``SpanArgs`` values into float computes with library calls for every knot it
+  evaluates. Written in ``scalar`` instead (``scalar::fromRaw(a.u)`` is the 16.16 value as it is), the same source stays float on cores with an FPU and
+  becomes integer here. The window sill of demo3d's plant scene (sunlight and shadows by formulas, every 8 pixels) took 30% of a core, 23% of it in the float
+  library: the scene went from 7.9 to 11.9 fps on the PicoSystem, the city scene (reflections on the wet road) from 9.1 to 11.9.
+  Where 16.16 is not enough, use integers of your own: 24-bit weights for a perspective correction, a 64-bit product for a distance beyond the range,
+  and a bounding box in integers instead of a quadratic in float to clip a span to a disc.
+- **The scene's own float code is next.** Each matrix product is 112 float operations (about 9000 instructions on a Cortex-M0+), ``sinf()`` / ``cosf()`` thousands.
+  Write a chain of rotations, a translation and a scale out as one matrix instead of multiplying four (the leaves of the plant scene: update 56.6 → 41.2 ms
+  together with the library changes below), use an approximation where 0.001 is enough, and take divisions out of per-particle loops.
+- The library keeps its own float out of the way in this build: ``translate()`` / ``scale()`` / ``rotate()`` / ``transform()`` skip the products by 0 and 1 of a
+  general 4 x 4 product (in every build, with the same result), a float becomes fixed point from its bits (about 25 instructions instead of 300),
+  the parallel light is taken to model space once per matrix instead of once per primitive, and lines and points use the material colors converted for
+  the primitive. Scene builds of demo3d: 0.74 (plant) to 0.97 (snowy mountain) times the instructions.
 - ``SHAPOGFX_ARCH_SPLIT_MUL64`` (automatic on Cortex-M0/M0+ and the ESP8266) builds 64-bit products without a library call.
 - **ESP8266:** ``SHAPOGFX_ARCH_WORD_LOADS`` (automatic) reads source pixels, bitmaps and glyphs from flash as 32-bit words; 8 and 16-bit loads from flash
   trap and are emulated (about 0.9 µs versus 0.09 µs).
@@ -293,8 +306,9 @@ Custom shaders are slow
 
 Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache misses and expensive functions evaluated every pixel (:doc:`gfx3d/shader`).
 
-- **On a core without an FPU, write vertex shaders in** ``scalar`` (16.16 fixed point with ``SHAPOGFX3D_FIXED_POINT=1``): a float operation there is a
-  library call of 50 to 100 cycles, and a vertex shader runs for every vertex. See "Slow on a core without an FPU" above and :ref:`shader-scalar`.
+- **On a core without an FPU, write shaders in** ``scalar`` (16.16 fixed point with ``SHAPOGFX3D_FIXED_POINT=1``), vertex and span shaders alike: a float
+  operation there is a library call of 50 to 100 cycles, a vertex shader runs for every vertex and a span shader for every run of pixels.
+  See "Slow on a core without an FPU" above and :ref:`shader-scalar`.
 - **Compute expensive values every few pixels and interpolate.** shader3d evaluates its 3D noise every 4 pixels; grassland3d computes the water's slope every 8 pixels
   and moved a noise lookup per 32 pixels (8 ms per frame on the P4) to a coarse grid.
 - **Reuse neighbors' results.** grassland3d's grass search starts near the hits of the left neighbor and the row above, and two pixels share one search (about 1.5 lookups per pixel).

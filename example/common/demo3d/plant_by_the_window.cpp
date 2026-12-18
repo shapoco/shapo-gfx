@@ -159,6 +159,25 @@ mat4f standingOn(const vec3f &at, const vec3f &axis) {
   return m;
 }
 
+// a * b of two matrices without perspective (rows 0, 0, 0, 1): a third of
+// the products of the general one, which count where float is a library call
+mat4f placed(const mat4f &a, const mat4f &b) {
+  mat4f r;
+  for (int col = 0; col < 4; col++) {
+    const float x = b.m[col * 4], y = b.m[col * 4 + 1], z = b.m[col * 4 + 2];
+    for (int row = 0; row < 3; row++) {
+      r.m[col * 4 + row] = a.m[row] * x + a.m[4 + row] * y + a.m[8 + row] * z + (col == 3 ? a.m[12 + row] : 0.0f);
+    }
+    r.m[col * 4 + 3] = col == 3 ? 1.0f : 0.0f;
+  }
+  return r;
+}
+// The cosine and the sine of an angle as wave() has them (to about 0.001)
+struct Turn {
+  float c, s;
+  explicit Turn(float angle) : c(wave(angle + PI / 2)), s(wave(angle)) {}
+};
+
 // 1 / n for the steps between two knots of a span
 constexpr int32_t RECIPROCAL[9] = {0, 65536, 32768, 21845, 16384, 13107, 10923, 9362, 8192};
 
@@ -220,8 +239,11 @@ void gardenSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // bars), by the distance to the pot's shadow, a capsule, and in the round
 // blots of the groups of leaves, which move with them.
 
+// (In the shaders' numbers, like the vertex shaders: no float operation per
+// point where the library works in fixed point.)
+
 // 0..1 for d from -0.5 to 0.5
-inline float edge(float d) { return d < -0.5f ? 0.0f : (d > 0.5f ? 1.0f : d + 0.5f); }
+inline scalar edge(scalar d) { return d < -0.5_s ? 0_s : (d > 0.5_s ? 1_s : d + 0.5_s); }
 
 // What of the plant can shade the points of a span: found once for the span,
 // so that most points have little to ask
@@ -231,60 +253,61 @@ struct SillShade {
   bool pot;
 };
 
-inline float sunOnSill(const Uniforms &u, const SillShade &shade, float x, float z) {
+inline scalar sunOnSill(const Uniforms &u, const SillShade &shade, scalar x, scalar z) {
   // Where the ray to the sun passes the plane of the window's frame. The
   // shadow of an edge gets softer the farther it falls.
-  const float back = z - M::BAR_FRONT;
-  const float xw = x - back * (SUNLIGHT.x / SUNLIGHT.z), yw = back * (-SUNLIGHT.y / SUNLIGHT.z);
-  const float sharp = inverse(0.006f + back * 0.05f);
-  float sun = edge((yw - M::RAIL_HEIGHT) * sharp);
-  sun *= edge((std::fabs(xw - M::MULLION_X) - M::BAR * 0.5f) * sharp);
-  sun *= edge((xw - (M::WINDOW_LEFT + M::BAR)) * sharp) * edge((M::WINDOW_RIGHT - M::BAR - xw) * sharp);
+  const scalar back = z - scalar(M::BAR_FRONT);
+  const scalar xw = x - back * scalar(SUNLIGHT.x / SUNLIGHT.z), yw = back * scalar(-SUNLIGHT.y / SUNLIGHT.z);
+  const scalar sharp = inverse(0.006_s + back * 0.05_s);
+  scalar sun = edge((yw - scalar(M::RAIL_HEIGHT)) * sharp);
+  sun *= edge((absolute(xw - scalar(M::MULLION_X)) - scalar(M::BAR * 0.5f)) * sharp);
+  sun *= edge((xw - scalar(M::WINDOW_LEFT + M::BAR)) * sharp) * edge((scalar(M::WINDOW_RIGHT - M::BAR) - xw) * sharp);
   // The leaves
   if (shade.blobCount > 0) {
-    float dark = 0;
+    scalar dark = 0;
     for (int i = 0; i < shade.blobCount; i++) {
       const PlantByTheWindow::Blob &b = *shade.blobs[i];
-      const float bx = x - b.x, bz = z - b.z;
-      const float f = 1.0f - (bx * bx + bz * bz) * b.invR2;
+      const scalar bx = x - b.x, bz = z - b.z;
+      const scalar f = 1_s - (bx * bx + bz * bz) * b.invR2;
       if (f > 0) dark += f * f;
     }
-    sun *= 1.0f - smaller(dark * 1.1f, 0.82f);
+    sun *= 1_s - smaller(dark * 1.1_s, 0.82_s);
   }
   if (!shade.pot) return sun;
   // The pot: its shadow reaches as far as it is high
   constexpr float AX = M::POT_HEIGHT * SHADOW_X, AZ = M::POT_HEIGHT * SHADOW_Z;
   constexpr float INV_LENGTH2 = 1.0f / (AX * AX + AZ * AZ);
-  const float px = x - u.potX, pz = z - u.potZ;
-  const float along = clamp01((px * AX + pz * AZ) * INV_LENGTH2);
-  const float dx = px - AX * along, dz = pz - AZ * along;
-  const float d2 = dx * dx + dz * dz;
+  const scalar px = x - u.potX, pz = z - u.potZ;
+  const scalar along = clamp01((px * scalar(AX) + pz * scalar(AZ)) * scalar(INV_LENGTH2));
+  const scalar dx = px - scalar(AX) * along, dz = pz - scalar(AZ) * along;
+  const scalar d2 = dx * dx + dz * dz;
   constexpr float R = 0.5f * (M::POT_RIM_RADIUS + M::SAUCER_RADIUS);
-  if (d2 < (R + 0.02f) * (R + 0.02f)) sun *= edge((squareRoot(d2) - R) * 70.0f);
+  if (d2 < scalar((R + 0.02f) * (R + 0.02f))) sun *= edge((squareRoot(d2) - scalar(R)) * 70_s);
   // Around the saucer's foot it is darker than open shade: -0.35 there
-  const float around = 1.0f - (px * px + pz * pz) * (1.0f / (POT_REACH * POT_REACH));
-  return around > 0 ? sun - 0.35f * around * around : sun;
+  const scalar around = 1_s - (px * px + pz * pz) * scalar(1.0f / (POT_REACH * POT_REACH));
+  return around > 0 ? sun - 0.35_s * around * around : sun;
 }
 
 void sillSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   const Uniforms &u = uniformsOf(a);
-  constexpr float TO_METERS = 1.0f / (65536.0f * M::SILL_UV_PER_METER);
+  // (16.16 texture units to meters)
+  auto meters = [](int32_t uv) { return fromQ16(uv) * scalar(1.0f / M::SILL_UV_PER_METER); };
   // The part of the sill the span crosses, and what shades it
-  const float xa = (float)a.u * TO_METERS, za = (float)a.v * TO_METERS;
-  const float xb = (float)g3::SpanArgs::step(a.u, a.du, a.n) * TO_METERS;
-  const float zb = (float)g3::SpanArgs::step(a.v, a.dv, a.n) * TO_METERS;
-  const float xMin = smaller(xa, xb), xMax = larger(xa, xb), zMin = smaller(za, zb), zMax = larger(za, zb);
-  auto distance2 = [&](float x, float z) {  // from the part to a point
-    const float dx = larger(larger(xMin - x, x - xMax), 0.0f), dz = larger(larger(zMin - z, z - zMax), 0.0f);
+  const scalar xa = meters(a.u), za = meters(a.v);
+  const scalar xb = meters(g3::SpanArgs::step(a.u, a.du, a.n));
+  const scalar zb = meters(g3::SpanArgs::step(a.v, a.dv, a.n));
+  const scalar xMin = smaller(xa, xb), xMax = larger(xa, xb), zMin = smaller(za, zb), zMax = larger(za, zb);
+  auto distance2 = [&](scalar x, scalar z) {  // from the part to a point
+    const scalar dx = larger(larger(xMin - x, x - xMax), 0_s), dz = larger(larger(zMin - z, z - zMax), 0_s);
     return dx * dx + dz * dz;
   };
   SillShade shade;
   shade.blobCount = 0;
   for (int i = 0; i < u.blobCount; i++) {
     const PlantByTheWindow::Blob &b = u.blobs[i];
-    if (distance2(b.x, b.z) * b.invR2 < 1.0f) shade.blobs[shade.blobCount++] = &b;
+    if (distance2(b.x, b.z) * b.invR2 < 1) shade.blobs[shade.blobCount++] = &b;
   }
-  shade.pot = distance2(u.potX, u.potZ) < POT_SHADE_REACH * POT_SHADE_REACH;
+  shade.pot = distance2(u.potX, u.potZ) < scalar(POT_SHADE_REACH * POT_SHADE_REACH);
 
   // The color of a point: from the deep shade at the pot's foot (-0.35) over
   // open shade (0), bluish, to the warm white in the sun (1)
@@ -292,14 +315,13 @@ void sillSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
     int32_t r, g, b;  // as the fields of RGB565 << 16
   };
   auto knot = [&](int i) {
-    const float x = (float)g3::SpanArgs::step(a.u, a.du, i) * TO_METERS;
-    const float z = (float)g3::SpanArgs::step(a.v, a.dv, i) * TO_METERS;
-    const float sun = sunOnSill(u, shade, x, z);
+    const scalar x = meters(g3::SpanArgs::step(a.u, a.du, i)), z = meters(g3::SpanArgs::step(a.v, a.dv, i));
+    const scalar sun = sunOnSill(u, shade, x, z);
     if (sun < 0) {
-      const int v = (int)(90.0f * (1.0f + sun * (1.0f / 0.35f)));
+      const int v = floorInt(larger(90_s * (1_s + sun * scalar(1.0f / 0.35f)), 0_s));
       return Color{(int32_t)toField5(100 + v), (int32_t)toField6(108 + v), (int32_t)toField5(134 + v)};
     }
-    const int w = (int)(sun * 256.0f);
+    const int w = floorInt(sun * 256);
     return Color{(int32_t)toField5(190 + (w * 65 >> 8)), (int32_t)toField6(198 + (w * 54 >> 8)),
                  (int32_t)toField5(224 + (w * 16 >> 8))};
   };
@@ -589,7 +611,7 @@ void glintVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uin
 void PlantByTheWindow::start(int width, int height, int take) {
   width_ = width, height_ = height, take_ = take;
   Uniforms &u = u_;
-  u.potX = POT_X, u.potZ = POT_Z;
+  u.potX = scalar(POT_X), u.potZ = scalar(POT_Z);
 
   // Tables
   for (int i = 0; i < 256; i++) u.sine[i] = (int8_t)(std::sin((float)i * (2 * PI / 256)) * 127.0f);
@@ -670,9 +692,9 @@ void PlantByTheWindow::putGarden(g3::Graphics3D &r) {
 void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
   Uniforms &u = u_;
   const float t = u.time;
-  const mat4f potAt = mat4f::translation(POT_X, 0, POT_Z);
+  const vec3f potAt = {POT_X, 0, POT_Z};
   r.pushState();
-  r.transform(potAt);
+  r.translate(potAt.x, potAt.y, potAt.z);
   put(r, M::node_Pot, clayMat_);
   r.putNode(M::node_Soil);
   // (the stems and stalks are lit the standard way)
@@ -691,11 +713,12 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
     const float push = wind * wind;
     const float swing = wave(t * 1.05f + (float)i * 1.7f), swing2 = wave(t * 0.68f + (float)i * 2.9f + 1.0f);
     const float give = 0.02f + 0.20f * push;
-    const float cy = std::cos(d.yaw), sy = std::sin(d.yaw), cr = std::cos(d.rise), sr = std::sin(d.rise);
-    const vec3f dir = unit(vec3f{cy * cr + give * (0.30f + 0.25f * swing2), sr, sy * cr + give * (0.95f + 0.30f * swing)});
+    const Turn yaw(d.yaw), rise(d.rise);
+    const vec3f dir = unit(vec3f{yaw.c * rise.c + give * (0.30f + 0.25f * swing2), rise.s,
+                                 yaw.s * rise.c + give * (0.95f + 0.30f * swing)});
     const vec3f tip = d.base + dir * d.length;
     r.pushState();
-    r.transform(potAt * standingOn(d.base, dir));
+    r.transform(standingOn(potAt + d.base, dir));
     r.scale(STALK_RADIUS, d.length, STALK_RADIUS);
     r.putNode(M::node_Petiole);
     r.popState();
@@ -704,7 +727,7 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
     // that leans the way the stalk points. Their matrices are made here, so
     // that the glints can be put where their drops are, in a later layer.
     const vec3f axis = unit(vec3f{dir.x * 0.55f, 1.0f, dir.z * 0.55f});
-    const mat4f umbrella = potAt * standingOn(tip, axis);
+    const mat4f umbrella = standingOn(potAt + tip, axis);
     for (int j = 0; j < d.leaflets; j++) {
       const uint32_t h = g2::hash32((uint32_t)(i * 16 + j + 1));
       const float around = ((float)j + 0.35f * (float)(h & 255) * (1.0f / 255)) * (2 * PI / (float)d.leaflets) + (float)i;
@@ -713,8 +736,17 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
                             0.03f * push * wave(t * 21.0f + (float)(h >> 14 & 63));
       const float droop = d.droop + 0.20f * ((float)(h >> 16 & 255) * (1.0f / 255) - 0.5f) + flutter;
       const float size = d.leafLength * (0.86f + 0.24f * (float)(h >> 24) * (1.0f / 255));
-      const mat4f leaf = umbrella * mat4f::rotation(around, {0, 1, 0}) * mat4f::rotation(droop, {1, 0, 0}) *
-                         mat4f::translation(0, 0, 0.010f) * mat4f::scaling(size, size, size);
+      // Turned about the umbrella's axis (y), drooping (about x), 1 cm out
+      // from the axis, and of its size: written out, not as the product of
+      // the four matrices
+      const Turn ar(around), dr(droop);
+      mat4f local = mat4f::identity();
+      local.m[0] = ar.c * size, local.m[2] = -ar.s * size;
+      local.m[4] = ar.s * dr.s * size, local.m[5] = dr.c * size, local.m[6] = ar.c * dr.s * size;
+      const vec3f out = {ar.s * dr.c, -dr.s, ar.c * dr.c};
+      local.m[8] = out.x * size, local.m[9] = out.y * size, local.m[10] = out.z * size;
+      local.m[12] = out.x * 0.010f, local.m[13] = out.y * 0.010f, local.m[14] = out.z * 0.010f;
+      const mat4f leaf = placed(umbrella, local);
       r.pushState();
       r.transform(leaf);
       const float leafTone = d.tone + 0.06f * ((float)(h >> 4 & 15) * (1.0f / 15) - 0.5f);
@@ -759,7 +791,8 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
     // Where the umbrella shades the sill
     Blob &b = u.blobs[u.blobCount++];
     const float radius = d.leafLength * 0.92f;
-    b = {POT_X + tip.x + tip.y * SHADOW_X, POT_Z + tip.z + tip.y * SHADOW_Z, 1.0f / (radius * radius)};
+    b = {toScalar(POT_X + tip.x + tip.y * SHADOW_X), toScalar(POT_Z + tip.z + tip.y * SHADOW_Z),
+         toScalar(1.0f / (radius * radius))};
   }
 }
 

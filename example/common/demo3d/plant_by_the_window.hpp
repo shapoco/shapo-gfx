@@ -35,8 +35,9 @@ class PlantByTheWindow : public Scene {
   static constexpr int UMBRELLA_MAX = 8, DUST_COUNT = 24, GLINT_MAX = 12, MIDRIB_SHADES = 16;
 
   // Where a group of leaves shades the sill: 1 - d^2 * invR2, squared
+  // (in the shaders' numbers)
   struct Blob {
-    float x, z, invR2;
+    scalar x, z, invR2;
   };
   // What the shaders know of the frame (Shader::user)
   struct Uniforms {
@@ -53,7 +54,7 @@ class PlantByTheWindow : public Scene {
     scalar glint = 0;     // the next glint: its size in the view's units
     vec3s dropAt = {};    // the next drop billboard: its middle (model space)
     scalar dropSize = 0;  // and its radius in the view's units
-    float potX = 0, potZ = 0;
+    scalar potX = 0, potZ = 0;
     Blob blobs[UMBRELLA_MAX] = {};
     int blobCount = 0;
     const g2::Texture *clay = nullptr;

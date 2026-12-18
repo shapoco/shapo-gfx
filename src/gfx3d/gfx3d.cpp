@@ -878,12 +878,38 @@ static inline int64_t mulFit(int64_t a, int64_t b) {
 // float -> fixed with `shift` fraction bits, saturating; NaN maps to 0
 [[maybe_unused]] static inline int32_t fToFix(float v, int shift,
                                               int32_t maxAbs) {
+#if SHAPOGFX3D_FIXED_POINT
+  // From the bits of the float: this build is for cores without an FPU,
+  // where the product, the three comparisons and the conversion below are
+  // library calls (some 300 instructions on a Cortex-M0+ against 25). The
+  // same number: the product by a power of two is exact.
+  uint32_t bits;
+  std::memcpy(&bits, &v, sizeof(bits));
+  const bool neg = (bits >> 31) != 0;
+  const int e = (int)((bits >> 23) & 0xff);
+  if (e == 0) return 0;  // 0, or too small for any shift
+  if (e == 0xff && (bits & 0x7fffffu) != 0) return 0;  // NaN
+  // |v| = m x 2^(e - 150)
+  const uint32_t m = (bits & 0x7fffffu) | 0x800000u;
+  const int up = e - 150 + shift;
+  uint32_t mag;
+  if (up >= 8) {
+    mag = (uint32_t)maxAbs;
+  } else if (up >= 0) {
+    mag = m << up;
+  } else {
+    mag = up > -24 ? m >> -up : 0;
+  }
+  if (mag >= (uint32_t)maxAbs) mag = (uint32_t)maxAbs;
+  return neg ? -(int32_t)mag : (int32_t)mag;
+#else
   const float s = v * (float)((int64_t)1 << shift);
   const float lim = (float)maxAbs;
   if (s != s) return 0;
   if (s <= -lim) return -maxAbs;
   if (s >= lim) return maxAbs;
   return (int32_t)s;
+#endif
 }
 // Leading zeros of a nonzero 64-bit value, from 32-bit counts (one
 // instruction each from the Cortex-M3 on)
@@ -1201,37 +1227,59 @@ void Graphics3D::loadIdentity() {
   curQDirty_ = true;
 }
 
-void Graphics3D::translate(const vec3f &v) {
-  cur_ = cur_ * mat4f::translation(v.x, v.y, v.z);
-  curQDirty_ = true;
+// The products of the matrix calls, with what a general 4 x 4 product would
+// multiply by 0 or 1 left out: the same numbers for a fraction of the float
+// operations, which are library calls on a core without an FPU.
+
+// a * b for a `b` without perspective (rows 0, 0, 0, 1)
+static mat4f mulAffine(const mat4f &a, const mat4f &b) {
+  mat4f r;
+  for (int col = 0; col < 4; col++) {
+    const float x = b.m[col * 4], y = b.m[col * 4 + 1], z = b.m[col * 4 + 2];
+    for (int row = 0; row < 4; row++) {
+      float sum = a.m[row] * x;
+      sum += a.m[4 + row] * y;
+      sum += a.m[8 + row] * z;
+      if (col == 3) sum += a.m[12 + row];
+      r.m[col * 4 + row] = sum;
+    }
+  }
+  return r;
 }
+
+void Graphics3D::translate(const vec3f &v) { translate(v.x, v.y, v.z); }
 void Graphics3D::translate(float x, float y, float z) {
-  cur_ = cur_ * mat4f::translation(x, y, z);
+  for (int row = 0; row < 4; row++) {
+    float sum = cur_.m[row] * x;
+    sum += cur_.m[4 + row] * y;
+    sum += cur_.m[8 + row] * z;
+    cur_.m[12 + row] = sum + cur_.m[12 + row];
+  }
   curQDirty_ = true;
 }
 void Graphics3D::rotate(float angle, const vec3f &axis) {
-  cur_ = cur_ * mat4f::rotation(angle, axis);
+  cur_ = mulAffine(cur_, mat4f::rotation(angle, axis));
   curQDirty_ = true;
 }
 void Graphics3D::rotate(float angle, float x, float y, float z) {
-  cur_ = cur_ * mat4f::rotation(angle, {x, y, z});
-  curQDirty_ = true;
+  rotate(angle, vec3f{x, y, z});
 }
-void Graphics3D::scale(const vec3f &v) {
-  cur_ = cur_ * mat4f::scaling(v.x, v.y, v.z);
-  curQDirty_ = true;
-}
+void Graphics3D::scale(const vec3f &v) { scale(v.x, v.y, v.z); }
 void Graphics3D::scale(float x, float y, float z) {
-  cur_ = cur_ * mat4f::scaling(x, y, z);
+  for (int row = 0; row < 4; row++) {
+    cur_.m[row] *= x, cur_.m[4 + row] *= y, cur_.m[8 + row] *= z;
+  }
   curQDirty_ = true;
 }
 void Graphics3D::transform(const mat4f &m) {
-  cur_ = cur_ * m;
+  const bool affine =
+      m.m[3] == 0.0f && m.m[7] == 0.0f && m.m[11] == 0.0f && m.m[15] == 1.0f;
+  cur_ = affine ? mulAffine(cur_, m) : cur_ * m;
   curQDirty_ = true;
 }
 void Graphics3D::lookAt(const vec3f &eye, const vec3f &target,
                         const vec3f &up) {
-  cur_ = cur_ * mat4f::lookAt(eye, target, up);
+  cur_ = mulAffine(cur_, mat4f::lookAt(eye, target, up));
   curQDirty_ = true;
   if (stackTop_ == 0) setEnvironmentMapAxes();
 }
@@ -1258,6 +1306,7 @@ void Graphics3D::enableParallelLight(const vec3f &dir, const colorf &col) {
   lightEnabled_ = true;
   lightDir_ = normalize(cur_.transformDir(dir));
   lightCol_ = col;
+  lightModelDirty_ = true;
 #if SHAPOGFX3D_FIXED_POINT
   lightQ_.dir[0] = fToFix(lightDir_.x, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
   lightQ_.dir[1] = fToFix(lightDir_.y, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
@@ -1403,6 +1452,7 @@ void Graphics3D::refreshFixed() {
       curQ_.t[r] = fToFix(cur_.m[12 + r], FP_SHIFT, INT32_MAX);
     }
     curQDirty_ = false;
+    lightModelDirty_ = true;
   }
   if (projQDirty_) {
     ProjQ &p = projQ_;
@@ -1781,17 +1831,16 @@ struct detail::VertexStage {
 #endif
 
   // The color of a vertex of a line or a point
-  static void unlitColor(const VertexQ &in, const Material *mat,
+  // The color of a vertex of a line or a point (the material's, as the
+  // primitive's setup converted it: no float operation per vertex)
+  static void unlitColor(const VertexQ &in, const PrimSetup &ps,
                          UnlitVertex &out) {
-    const bool useVertex = (mat->flags & MaterialFlags::VERTEX_COLOR) != 0;
-    const bool add = mat->blendMode == BlendMode::ADD;
-    const int32_t alpha256 = fToFix(clamp01(mat->diffuse.a), 8, 256);
-    out.r = vertexColorQ(fToFix(mat->diffuse.r, COLOR_SHIFT, 1 << 15),
-                         gfx2d::colorR(in.color), useVertex, add, alpha256);
-    out.g = vertexColorQ(fToFix(mat->diffuse.g, COLOR_SHIFT, 1 << 15),
-                         gfx2d::colorG(in.color), useVertex, add, alpha256);
-    out.b = vertexColorQ(fToFix(mat->diffuse.b, COLOR_SHIFT, 1 << 15),
-                         gfx2d::colorB(in.color), useVertex, add, alpha256);
+    out.r = vertexColorQ(ps.dif[0], gfx2d::colorR(in.color), ps.vertexColor,
+                         ps.add, ps.alpha256);
+    out.g = vertexColorQ(ps.dif[1], gfx2d::colorG(in.color), ps.vertexColor,
+                         ps.add, ps.alpha256);
+    out.b = vertexColorQ(ps.dif[2], gfx2d::colorB(in.color), ps.vertexColor,
+                         ps.add, ps.alpha256);
   }
 };
 #else
@@ -1852,8 +1901,9 @@ struct detail::VertexStage {
 #endif
 #endif
 
-  static void unlitColor(const Vertex &in, const Material *mat,
+  static void unlitColor(const Vertex &in, const PrimSetup &ps,
                          UnlitVertex &out) {
+    const Material *mat = ps.mat;
     float r = mat->diffuse.r, g = mat->diffuse.g, b = mat->diffuse.b;
     if (mat->flags & MaterialFlags::VERTEX_COLOR) {
       r *= gfx2d::colorR(in.color) * (1.0f / 255.0f);
@@ -1908,10 +1958,10 @@ void Graphics3D::shadeVertex(const StageVertex &in, const PrimSetup &ps,
 }
 
 #if SHAPOGFX3D_UNLIT
-void Graphics3D::unlitVertex(const StageVertex &in, const Material *mat,
+void Graphics3D::unlitVertex(const StageVertex &in, const PrimSetup &ps,
                              UnlitVertex &out) const {
   out.view = VertexStage{*this}.viewPosition(in);
-  VertexStage::unlitColor(in, mat, out);
+  VertexStage::unlitColor(in, ps, out);
 }
 #endif
 
@@ -3332,13 +3382,13 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
 
 #if SHAPOGFX3D_UNLIT
 bool Graphics3D::fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
-                                  const Material *mat, UnlitVertex &out) {
+                                  const PrimSetup &ps, UnlitVertex &out) {
   if (vi >= vb.vertexCount) {
     badIndices_++;
     return false;
   }
   StageVertex tmp;
-  unlitVertex(stageVertexAt(vb, vi, nullptr, tmp), mat, out);
+  unlitVertex(stageVertexAt(vb, vi, nullptr, tmp), ps, out);
   return true;
 }
 #endif
@@ -3479,13 +3529,30 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   ps.lit = envEnabled_ || lightEnabled_;
   ps.viewNormal = ps.envMap;
   ps.lightModel = {0, 0, 0};
+#if SHAPOGFX3D_FIXED_POINT
+  // (the light in model space changes with the matrix and with the light,
+  // not with the primitive: its float arithmetic is done once for the
+  // primitives of an object)
+  ps.lightModelQ[0] = ps.lightModelQ[1] = ps.lightModelQ[2] = 0;
+  if (lightEnabled_) {
+    if (lightModelDirty_) {
+      lightModel_ = {0, 0, 0};
+      lightModelOk_ = lightToModelSpace(cur_, lightDir_, lightModel_);
+      lightModelQ_[0] = fToFix(lightModel_.x, LIGHT_SHIFT, INT32_MAX);
+      lightModelQ_[1] = fToFix(lightModel_.y, LIGHT_SHIFT, INT32_MAX);
+      lightModelQ_[2] = fToFix(lightModel_.z, LIGHT_SHIFT, INT32_MAX);
+      lightModelDirty_ = false;
+    }
+    ps.lightModel = lightModel_;
+    for (int k = 0; k < 3; k++) ps.lightModelQ[k] = lightModelQ_[k];
+    if (!lightModelOk_) ps.viewNormal = true;
+  }
+#else
   if (lightEnabled_ && !lightToModelSpace(cur_, lightDir_, ps.lightModel)) {
     ps.viewNormal = true;
   }
+#endif
 #if SHAPOGFX3D_FIXED_POINT
-  ps.lightModelQ[0] = fToFix(ps.lightModel.x, LIGHT_SHIFT, INT32_MAX);
-  ps.lightModelQ[1] = fToFix(ps.lightModel.y, LIGHT_SHIFT, INT32_MAX);
-  ps.lightModelQ[2] = fToFix(ps.lightModel.z, LIGHT_SHIFT, INT32_MAX);
   ps.amb[0] = fToFix(mat->ambient.r, COLOR_SHIFT, 1 << 15);
   ps.amb[1] = fToFix(mat->ambient.g, COLOR_SHIFT, 1 << 15);
   ps.amb[2] = fToFix(mat->ambient.b, COLOR_SHIFT, 1 << 15);
@@ -3574,7 +3641,7 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
 #if SHAPOGFX3D_UNLIT
       // Unlit vertices are cheap, so they are computed on the fly (no cache)
       auto fetchUnlit = [&](uint16_t vi, UnlitVertex &out) -> bool {
-        return fetchUnlitVertex(vb, vi, mat, out);
+        return fetchUnlitVertex(vb, vi, ps, out);
       };
       UnlitVertex a, b;
       (void)a, (void)b;

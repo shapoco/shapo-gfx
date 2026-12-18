@@ -179,6 +179,48 @@ void towerVertex(const g3::VertexShaderContext &, const g3::VertexIn &in, uint16
 // depth (NDC) is linear on the screen, and with it 1/w, as A - z, where
 // A = (far + near) / (far - near) of the projection.
 struct Perspective {
+#if SHAPOGFX3D_FIXED_POINT
+  // (In integers: no float operation per run where float is a library call.
+  // The weights of the two ends are taken to 24 bits, as a float has, or the
+  // floors far away would change by rows at a time.)
+  int32_t u0, v0, du, dv;
+  uint32_t w0, w1;
+  int last;
+  bool on;
+  Perspective(const g3::SpanArgs &a, float near, float far) : on(a.n > 8 && a.dz != 0) {
+    if (!on) return;
+    const int32_t k = (int32_t)((far + near) / (far - near) * 16777216.0f);
+    const int32_t wa = k - a.z, wb = k - g3::SpanArgs::step(a.z, a.dz, a.n - 1);
+    on = wa > 0 && wb > 0;
+    if (!on) return;
+    // (so that a weight times the pixels of the span fits 32 bits)
+    int down = 0;
+    while (((uint32_t)(wa | wb) >> down) * (uint32_t)a.n >= 0x40000000u) down++;
+    w0 = (uint32_t)wa >> down, w1 = (uint32_t)wb >> down;
+    if (w0 == 0 || w1 == 0) w0 |= 1, w1 |= 1;
+    last = a.n - 1;
+    u0 = a.u, v0 = a.v;
+    du = g3::SpanArgs::step(a.u, a.du, last) - a.u, dv = g3::SpanArgs::step(a.v, a.dv, last) - a.v;
+  }
+  // At pixel j of the span
+  void at(int j, int32_t &s, int32_t &t) const {
+    // The weight of the far end, q / sum: 0..1 in 24 bits. (One pixel beyond
+    // the span, where the runs end, it is 1 + w0 / sum.)
+    const bool beyond = j > last;
+    uint32_t q = w1 * (uint32_t)j, sum = beyond ? q - w0 : w0 * (uint32_t)(last - j) + q;
+    if (beyond) q = q > 2 * w0 ? w0 : 0;
+    while (sum >= 0x1000000u) sum >>= 1, q >>= 1;
+    uint32_t k = 0;
+    for (int digit = 0; digit < 3; digit++) {  // (three digits of 8 bits)
+      q <<= 8;
+      const uint32_t d = q / sum;
+      k = k << 8 | d, q -= d * sum;
+    }
+    if (beyond) k += 1u << 24;
+    auto part = [k](int32_t d) { return (int32_t)(((int64_t)d * (int32_t)k) >> 24); };
+    s = u0 + part(du), t = v0 + part(dv);
+  }
+#else
   float u0, v0, u1, v1, w0, w1, step;
   bool on;
   Perspective(const g3::SpanArgs &a, float near, float far) : on(a.n > 8 && a.dz != 0) {
@@ -195,6 +237,7 @@ struct Perspective {
     const float k = (float)j * step, p = w0 * (1.0f - k), q = w1 * k, d = inverse(p + q);
     s = (int32_t)((u0 * p + u1 * q) * d), t = (int32_t)((v0 * p + v1 * q) * d);
   }
+#endif
 };
 
 // How much of a pixel `h` high (in bands, 16.16) at f (0..1 of a band, 16.16)
@@ -273,11 +316,31 @@ void roadVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint
   out.uv = {in.position.x, -in.position.z};
 }
 
+// (a * b of the shaders' fixed-point numbers, as wide as it gets)
+#if SHAPOGFX3D_FIXED_POINT
+inline int64_t wideProduct(scalar a, scalar b) { return g2::mulWide(a, b).raw >> 16; }
+#endif
+
 // Where the water mirrors the far city: the place in the picture ENV
 // (16.16 texels) of the reflection at ground point (x, z) (16.16 meters)
 struct EnvPlace {
   int32_t col, row;
 };
+#if SHAPOGFX3D_FIXED_POINT
+// (In the shaders' fixed-point numbers. The distances along the passage are
+// beyond what a square takes, so they are lengths and quotients.)
+inline EnvPlace envPlace(const Uniforms &u, int32_t su, int32_t tv) {
+  const scalar hx = scalar::fromRaw(su) - u.vsEye.x, hz = -scalar::fromRaw(tv) - u.vsEye.z;
+  const scalar dist = g3::length(vec3s{hx, 0, hz});
+  constexpr scalar ROW_MAX = 200_s;
+  const scalar row = dist < 0.01_s ? ROW_MAX : smaller(u.vsEye.y * scalar(M::ENV_H / M::ENV_Y) / dist, ROW_MAX);
+  const scalar ahead = -hz > 0.5_s ? -hz : 0.5_s;
+  // (the picture is 1.125 of ENV_X to either side)
+  const scalar across = g3::clamp(hx / ahead, -2_s, 2_s);
+  const scalar col = g3::clamp((across * scalar(1.0f / M::ENV_X) + 1_s) * (M::ENV_W / 2), -8_s, scalar(M::ENV_W + 8));
+  return {col.raw, row.raw};
+}
+#else
 inline EnvPlace envPlace(const Uniforms &u, int32_t su, int32_t tv) {
   const float hx = (float)su * (1.0f / 65536) - u.eye.x, hz = -(float)tv * (1.0f / 65536) - u.eye.z;
   const float inv = inverseSqrt(hx * hx + hz * hz + 1e-4f);
@@ -288,6 +351,7 @@ inline EnvPlace envPlace(const Uniforms &u, int32_t su, int32_t tv) {
   col = clampf(col, -8.0f, M::ENV_W + 8.0f);
   return {(int32_t)(col * 65536), (int32_t)(row * 65536)};
 }
+#endif
 // How bright the picture is at texel (col, row), 0..15
 inline uint32_t envAt(int32_t col, int32_t row) {
   col = col < 0 ? 0 : (col > M::ENV_W - 1 ? M::ENV_W - 1 : col);
@@ -297,6 +361,31 @@ inline uint32_t envAt(int32_t col, int32_t row) {
 }
 // The row of the picture below which the water at (x, z) mirrors the wall
 // it looks at (16.16), or 0 where it looks along the passage
+#if SHAPOGFX3D_FIXED_POINT
+inline int32_t wallCut(const Uniforms &u, int32_t su, int32_t tv) {
+  const scalar px = scalar::fromRaw(su), pz = -scalar::fromRaw(tv);
+  const scalar hx = px - u.vsEye.x, hz = pz - u.vsEye.z;
+  if (hx > -0.02_s && hx < 0.02_s) return 0;
+  const int side = hx > 0 ? 1 : 0;
+  const scalar k = (scalar(side ? M::STREET_HALF : -M::STREET_HALF) - px) / hx;
+  if (k <= 0) return 0;
+  // Where the ray meets the wall, along the passage (it may be far beyond
+  // the numbers' range: in 64 bits, and limited)
+  constexpr int64_t LIMIT = 0x7fffffff;
+  int64_t back = (int64_t)scalar(M::Z_NEAR).raw - (pz.raw + ((wideProduct(k, hz))));
+  back = back > LIMIT ? LIMIT : (back < -LIMIT ? -LIMIT : back);
+  constexpr int32_t STEP = (int32_t)(M::WALL_STEP * 65536);
+  const int i = back <= -STEP ? -1 : (back < 0 ? 0 : (int)((int32_t)back / STEP));
+  const int h = i < 0 ? 0 : (i >= M::WALL_COUNT ? 16 : (int)M::WALL_HEIGHT[side * M::WALL_COUNT + i]);
+  int64_t across = wideProduct(k, g3::length(vec3s{hx, 0, hz})) + scalar(0.01f).raw;
+  if (across > LIMIT) across = LIMIT;
+  // (h x ENV_H / ENV_Y / across, at most 200: where the quotient would be
+  // more, across is below h x 128 / 200)
+  constexpr int ROWS = (int)(M::ENV_H / M::ENV_Y);
+  if (across <= (int64_t)h * (ROWS * 65536 / 200 + 1)) return (200_s).raw;
+  return smaller(scalar(h * ROWS) / scalar::fromRaw((int32_t)across), 200_s).raw;
+}
+#else
 inline int32_t wallCut(const Uniforms &u, int32_t su, int32_t tv) {
   const float px = (float)su * (1.0f / 65536), pz = -(float)tv * (1.0f / 65536);
   const float hx = px - u.eye.x, hz = pz - u.eye.z;
@@ -311,6 +400,7 @@ inline int32_t wallCut(const Uniforms &u, int32_t su, int32_t tv) {
   const float row = h * inverse(across + 0.01f) * (M::ENV_H / M::ENV_Y);
   return (int32_t)(std::min(row, 200.0f) * 65536);
 }
+#endif
 
 // The level of the water at v (16.16 meters along the passage), against the
 // height of the ground (see roadSpan())
@@ -514,21 +604,24 @@ void glowSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
     return;
   }
   const uint8_t *table = mode ? u.lamp : u.glow;
-  // Only where the span crosses the disc that glows (the tables are 0 from a
-  // radius of 0.8 on): |(s, t) + j (du, dv)|^2 < 0.64
-  const float s0 = (float)(a.u - middle) * (1.0f / 65536), t0 = (float)a.v * (1.0f / 65536);
-  const float ds = (float)a.du * (1.0f / 65536), dt = (float)a.dv * (1.0f / 65536);
-  const float qa = ds * ds + dt * dt, qb = s0 * ds + t0 * dt, qc = s0 * s0 + t0 * t0 - 0.64f;
+  // Only where the span crosses the square around the disc that glows (the
+  // tables are 0 from a radius of 0.8 on): the pixels j with |v0 + j dv| < 0.8
+  // on both axes, in integers
   int j0 = 0, j1 = a.n;
-  if (qa > 1e-12f) {
-    const float disc = qb * qb - qa * qc;
-    if (disc <= 0) return;
-    const float root = squareRoot(disc), inv = inverse(qa);
-    j0 = std::max(0, (int)((-qb - root) * inv) - 1);
-    j1 = std::min(a.n, (int)((-qb + root) * inv) + 2);
-  } else if (qc >= 0) {
-    return;
-  }
+  auto within = [&](int32_t v0, int32_t dv) {
+    constexpr int64_t R = 52429;  // 0.8
+    int64_t lo = -R - v0, hi = R - v0;  // lo < j dv < hi
+    if (dv == 0) return lo < 0 && hi > 0;
+    if (dv < 0) {
+      const int64_t l = -hi;
+      hi = -lo, lo = l, dv = -dv;
+    }
+    if (hi <= 0 || lo >= (int64_t)dv * a.n) return false;
+    if (lo >= 0) j0 = std::max(j0, (int)((uint32_t)lo / (uint32_t)dv) + 1);
+    if (hi < (int64_t)dv * a.n) j1 = std::min(j1, (int)((uint32_t)(hi - 1) / (uint32_t)dv) + 1);
+    return true;
+  };
+  if (!within(a.u - middle, a.du) || !within(a.v, a.dv)) return;
   int32_t s = g3::SpanArgs::step(a.u - middle, a.du, j0), t = g3::SpanArgs::step(a.v, a.dv, j0);
   for (int j = j0; j < j1; j++, s += a.du, t += a.dv) {
     const int32_t x = s >> 8, y = t >> 8;
@@ -861,6 +954,9 @@ void NightmareCity::putRain(g3::Graphics3D &r) {
     const float side = l.p.x < 0 ? -1.0f : 1.0f, column = l.up + l.down;
     const float r = (float)(l.rgb >> 16 & 255), g = (float)(l.rgb >> 8 & 255), b = (float)(l.rgb & 255);
     const uint32_t seed = g2::hash32((int)(l.p.z * 16.0f), (int)(l.p.y * 16.0f), 4111u);
+    // (the divisions of a light, not of each of its drops)
+    const float invColumn = inverse(column), invAcross = inverse(l.across);
+    const float invUp = inverse(l.up + 0.3f), invDown = inverse(l.down);
     for (int k = 0; k < l.drops && n < RAIN_MAX; k++, n++) {
       const uint32_t h = g2::hash32(seed + (uint32_t)k * 0x9e3779b9u);
       const float fx = (float)(h & 255) * (1.0f / 255), fz = (float)(h >> 8 & 255) * (1.0f / 255);
@@ -870,15 +966,15 @@ void NightmareCity::putRain(g3::Graphics3D &r) {
       if (x > M::STREET_HALF - 0.05f) x = M::STREET_HALF - 0.05f;
       if (x < -M::STREET_HALF + 0.05f) x = -M::STREET_HALF + 0.05f;
       const float z = l.p.z + (fz * 2.0f - 1.0f) * l.across;
-      float fall = (t * FALL + fy * column) * inverse(column);
+      float fall = (t * FALL + fy * column) * invColumn;
       fall -= (float)(int)fall;
       const float y = l.p.y + l.up - fall * column;
       // How bright at each end: by how far it is from the light
-      const float ax = (x - l.p.x) * inverse(l.across), az = (z - l.p.z) * inverse(l.across);
+      const float ax = (x - l.p.x) * invAcross, az = (z - l.p.z) * invAcross;
       g3::Vertex *v = &rain_[n * 2];
       for (int e = 0; e < 2; e++) {
         const float ye = y + (float)e * LENGTH, dy = ye - l.p.y;
-        const float ay = dy * inverse(dy > 0 ? l.up + 0.3f : l.down);
+        const float ay = dy * (dy > 0 ? invUp : invDown);
         float f = 1.0f - (ax * ax + ay * ay + az * az);
         f = f > 0 ? f * l.k * BRIGHT : 0.0f;
         v[e].position = {x + (float)e * 0.03f, ye, z};

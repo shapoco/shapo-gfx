@@ -205,7 +205,12 @@ once, at the boundary:
   perspective or orthographic mapping needs (a focal length in 8.8 px, the
   screen center, `m[10]` and `m[14]`); a matrix set any other way goes through
   a Q18 4x4 path. Lights are converted when enabled, material colors once per
-  primitive.
+  primitive (the vertices of lines and points use those, not the material's
+  floats). The parallel light in model space, which a primitive's diffuse
+  factors are computed with, is derived when the matrix or the light has
+  changed, not for every primitive. A float is converted from its bits (sign,
+  exponent, mantissa: a shift and a limit, exactly what the product by a power
+  of two, the comparisons and the cast would give), with no float operation.
 - A vertex is converted when it is fetched (three float-to-int conversions; a
   `PackedVertex` is decoded in integers instead, its buffer's scale as a
   normalized fixed-point value and its bias in 16.16 converted once per

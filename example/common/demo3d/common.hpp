@@ -100,6 +100,16 @@ inline S wave(S x) {
   return y * (S(0.775f) + S(0.225f) * absolute(y));
 }
 
+// A 16.16 number of a span (texture coordinates, a color) in the shaders'
+// numbers
+inline scalar fromQ16(int32_t v) {
+#if SHAPOGFX3D_FIXED_POINT
+  return scalar::fromRaw(v);
+#else
+  return (float)v * (1.0f / 65536);
+#endif
+}
+
 // The time as a vertex shader takes it. In fixed point it starts over after
 // 68 minutes, when what moves by it jumps once.
 inline scalar shaderTime(float t) {

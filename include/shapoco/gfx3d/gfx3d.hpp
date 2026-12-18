@@ -657,6 +657,12 @@ class Graphics3D {
       {1 << 15, 0, 0}, {0, 1 << 15, 0}, {0, 0, 1 << 15}};
   bool curQDirty_ = true;
   bool projQDirty_ = true;
+  // The parallel light in the model space of the current matrix, kept from
+  // one primitive to the next while neither changes (fixed-point stage)
+  bool lightModelDirty_ = true;
+  bool lightModelOk_ = false;
+  vec3f lightModel_ = {};
+  int32_t lightModelQ_[3] = {};
   void refreshFixed();  // bring curQ_ / projQ_ up to date with cur_ / proj_
   // A view-space point to the screen, its depth and 1 / w, in the numbers
   // of the build; false when w <= 0
@@ -674,7 +680,7 @@ class Graphics3D {
   const detail::CachedVertex &fetchVertex(const VertexBuffer &vb, uint16_t vi,
                                           const detail::PrimSetup &ps);
   bool fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
-                        const Material *mat, detail::UnlitVertex &out);
+                        const detail::PrimSetup &ps, detail::UnlitVertex &out);
   void shadeVertex(const Vertex &in, const detail::PrimSetup &ps,
                    detail::CachedVertex &out) const;
   // The lit color (0..1) of a vertex with the diffuse factor d
@@ -690,7 +696,7 @@ class Graphics3D {
   // build defines the one that takes its vertices (detail::StageVertex)
   void shadeVertex(const detail::VertexQ &in, const detail::PrimSetup &ps,
                    detail::CachedVertex &out) const;
-  void unlitVertex(const detail::VertexQ &in, const Material *mat,
+  void unlitVertex(const detail::VertexQ &in, const detail::PrimSetup &ps,
                    detail::UnlitVertex &out) const;
   void emitTriangle(const detail::CachedVertex &a,
                     const detail::CachedVertex &b,
@@ -721,7 +727,7 @@ class Graphics3D {
                          const detail::CachedVertex &c,
                          const detail::PrimSetup &prim);
   uint8_t layerByte();  // id of the current layer, opening one if needed
-  void unlitVertex(const Vertex &in, const Material *mat,
+  void unlitVertex(const Vertex &in, const detail::PrimSetup &ps,
                    detail::UnlitVertex &out) const;
   void emitLine(detail::UnlitVertex a, detail::UnlitVertex b,
                 const Material *mat);

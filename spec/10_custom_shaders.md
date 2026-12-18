@@ -107,6 +107,10 @@ it. A host build with `SHAPOGFX_FIXED_CHECK=1` counts the results that left the 
 (`gfx2d::fixedOverflowCount`): run the scene once with it. `modelView` and the
 material stay float in both builds.
 
+A span shader may compute in the same types (`scalar::fromRaw(args.u)` is a 16.16
+value of `SpanArgs` in a fixed-point build), for what it works out by formulas per run
+of pixels: the shaders of demo3d do so for sunlight, shadows and reflections.
+
 `SHAPOGFX3D_FIXED_POINT` must have the same value for the library and for the
 application, as the types of the interface depend on it. The CMake target and the
 ESP-IDF component pass it on to what links them; elsewhere it is defined for the whole

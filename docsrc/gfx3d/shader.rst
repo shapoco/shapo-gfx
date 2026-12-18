@@ -119,6 +119,11 @@ Things to keep in mind for the fixed-point build:
   it on; with PlatformIO / Arduino put it in the global build flags. A mismatch stops at link time
   (``undefined reference to ... SCALAR_IS_FLOAT`` / ``SCALAR_IS_FIXED_POINT``).
 
+``scalar`` is not tied to vertex shaders. A span shader that works out values by formulas (a position on a surface from ``u, v``, a shadow, a reflection)
+can compute in it too: ``scalar::fromRaw(args.u)`` is the 16.16 value of ``SpanArgs`` in a fixed-point build (``(float)args.u * (1.0f / 65536)`` in a float build),
+so the per-run arithmetic costs no float library call on cores without an FPU and stays float elsewhere. See "Slow on a core without an FPU" in
+:doc:`../performance_tuning` for what it gained in demo3d.
+
 The four demo3d scenes on the PicoSystem (RP2040, 250 MHz, 240 x 240) with their 16 vertex shaders in ``scalar``, against the float interface of 1.24.0:
 
 .. csv-table::
