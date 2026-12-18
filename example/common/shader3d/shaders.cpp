@@ -258,17 +258,22 @@ inline Broken brokenAt(const Field &f, const vec3f &p) {
 // ---------------------------------------------------------------------------
 // The vertex shader: the normal goes where the color would, 128 + 127 n
 
-void passNormal(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void passNormal(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  using g3::absolute;
+  using g3::scalar;
+  using g3::vec3s;
+  using namespace g3::literals;
   const Uniforms &u = *(const Uniforms *)ctx.user;
-  constexpr float SCALE = 127.0f / 255, ZERO = 128.0f / 255;
+  constexpr scalar SCALE = scalar(127.0f / 255), ZERO = scalar(128.0f / 255);
   out.color = {in.normal.x * SCALE + ZERO, in.normal.y * SCALE + ZERO, in.normal.z * SCALE + ZERO};
   // Blown up by `grow` along the normal; at the corner of a cube, where the
   // faces have normals of their own, along all three axes
   out.position = in.position;
-  if (u.grow != 0) {
-    const vec3f a = {std::fabs(in.position.x), std::fabs(in.position.y), std::fabs(in.position.z)};
-    const bool corner = std::fabs(a.x - CUBE_HALF) + std::fabs(a.y - CUBE_HALF) + std::fabs(a.z - CUBE_HALF) < 1e-3f;
-    out.position = corner ? in.position * (1.0f + u.grow / CUBE_HALF) : in.position + in.normal * u.grow;
+  if (u.grow != 0_s) {
+    constexpr scalar HALF = scalar(CUBE_HALF);
+    const vec3s a = {absolute(in.position.x), absolute(in.position.y), absolute(in.position.z)};
+    const bool corner = absolute(a.x - HALF) + absolute(a.y - HALF) + absolute(a.z - HALF) < scalar(1e-3f);
+    out.position = corner ? in.position * (1_s + u.grow / HALF) : in.position + in.normal * u.grow;
   }
 }
 
@@ -653,9 +658,10 @@ void toon(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 }
 
 // The outline needs no span shader: one color, and the standard rasterizer
-void ink(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t index, g3::VertexOut &out) {
+void ink(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t index, g3::VertexOut &out) {
+  using namespace g3::literals;
   passNormal(ctx, in, index, out);
-  out.color = {0.11f, 0.07f, 0.09f};
+  out.color = {0.11_s, 0.07_s, 0.09_s};
 }
 
 // ---------------------------------------------------------------------------
@@ -766,14 +772,14 @@ void Shaders::put(g3::Graphics3D &r, const Models &models, ShaderId id) {
   // Without a shader: gray, lit by the renderer
   mat_ = {{0.72f, 0.72f, 0.72f, 1}, {0.72f, 0.72f, 0.72f, 1}, nullptr, g3::BlendMode::NONE, 0, 0, 0, 0};
   if (id != ShaderId::NONE) {
-    uniforms_.grow = id == ShaderId::GRASS ? GRASS_HEIGHT : 0.0f;
+    uniforms_.grow = g3::toScalar(id == ShaderId::GRASS ? GRASS_HEIGHT : 0.0f);
     shader_ = {passNormal, spanShaderOf(id, models.selected()), &uniforms_};
     mat_.shader = &shader_;
     if (id == ShaderId::GRASS) mat_.blendMode = g3::BlendMode::ALPHA;
   }
   if (id == ShaderId::TOON) {
     outline_ = uniforms_;
-    outline_.grow = OUTLINE;
+    outline_.grow = g3::toScalar(OUTLINE);
     outlineShader_ = {ink, nullptr, &outline_};
     outlineMat_ = mat_;
     outlineMat_.shader = &outlineShader_;

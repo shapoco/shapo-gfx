@@ -144,8 +144,12 @@ their `--dump` JSONs. The tests check:
 The test includes the internal header for the helpers.
 
 - `fixed<T, S>` (`fixed.hpp`): the conversions and operators at compile time, and
-  products, exact products, sums and comparisons of random values against 64-bit
-  arithmetic on the raw values.
+  products, exact products, sums, quotients (exact for a small divisor, within the
+  stated bits beyond; by zero; limited) and comparisons of random values against
+  64-bit arithmetic on the raw values; the roots against float.
+- `scalar`, `vec2s` and `vec3s` (`scalar.hpp`) in either build against float: the
+  operators and functions, `length()` and `normalize()` of vectors whose squares
+  leave the range, of a zero vector, and the colors' `byteToUnit()`.
 - The division of 64 by 32 bits, the reciprocal, the shifted products (against
   128-bit arithmetic), the conversions between float and fixed point and the
   `AffineQ` product (against float, and what does not fit).
@@ -233,7 +237,8 @@ The test includes the internal header for the helpers.
   material, in whole spans and in pieces, with records of the same size.
 - Every visible pixel shaded exactly once, also in an offset region; two contexts on
   two threads.
-- Position, view offset, limited colors and the vertex cache.
+- Position, view offset, limited colors and the vertex cache, in the numbers of the
+  build (`scalar`): the suite is run with `SHAPOGFX3D_FIXED_POINT` both ways.
 - Coordinates of an untextured material, depth, another texture, a row buffer in
   another format, the table of seven.
 - Without the option `Material::shader` changes nothing.

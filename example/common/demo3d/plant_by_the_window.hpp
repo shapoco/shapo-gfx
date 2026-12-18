@@ -41,15 +41,18 @@ class PlantByTheWindow : public Scene {
   // What the shaders know of the frame (Shader::user)
   struct Uniforms {
     float time = 0;
-    float gust = 0;       // the strength of the breeze, 0..1
-    vec3f sun = {};       // towards the sun, view space
-    vec3f window = {};    // towards the window, the same
-    vec3f up = {};
-    vec3f tint = {};      // the color of the next plain primitive
-    float leafTone = 0;   // the next leaflet's own shade, added
-    float glint = 0;      // the next glint: its size in the view's units
-    vec3f dropAt = {};    // the next drop billboard: its middle (model space)
-    float dropSize = 0;   // and its radius in the view's units
+    // For the vertex shaders, in their numbers (float, or fixed point where
+    // the library's vertex stage is)
+    scalar vsTime = 0;
+    scalar gust = 0;      // the strength of the breeze, 0..1
+    vec3s sun = {};       // towards the sun, view space
+    vec3s window = {};    // towards the window, the same
+    vec3s up = {};
+    vec3s tint = {};      // the color of the next plain primitive
+    scalar leafTone = 0;  // the next leaflet's own shade, added
+    scalar glint = 0;     // the next glint: its size in the view's units
+    vec3s dropAt = {};    // the next drop billboard: its middle (model space)
+    scalar dropSize = 0;  // and its radius in the view's units
     float potX = 0, potZ = 0;
     Blob blobs[UMBRELLA_MAX] = {};
     int blobCount = 0;

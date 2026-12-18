@@ -133,6 +133,12 @@ target_compile_features(shapogfx PUBLIC cxx_std_17)
 if(SHAPOGFX_FEATURE_DEFS)
     target_compile_definitions(shapogfx PRIVATE ${SHAPOGFX_FEATURE_DEFS})
 endif()
+# The type of a vertex shader's numbers depends on it (scalar.hpp), so the
+# application must see it too
+if(NOT "${SHAPOGFX3D_FIXED_POINT}" STREQUAL "")
+    target_compile_definitions(shapogfx PUBLIC
+        SHAPOGFX3D_FIXED_POINT=${SHAPOGFX3D_FIXED_POINT})
+endif()
 if(NOT "${SHAPOGFX_COORD_BITS}" STREQUAL "")
     target_compile_definitions(shapogfx PUBLIC
         SHAPOGFX_COORD_BITS=${SHAPOGFX_COORD_BITS})

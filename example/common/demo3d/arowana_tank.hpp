@@ -48,10 +48,13 @@ class ArowanaTank : public Scene {
   struct Uniforms {
     float time = 0;
     vec3f eye = {};
+    // The same for the vertex shaders, in their numbers
+    scalar vsTime = 0;
+    vec3s vsEye = {};
     // The fish: along its spine, from the snout back, where it is and its
     // axes (forward, its right side, up)
-    vec3f spineAt[SPINE] = {}, spineForward[SPINE] = {}, spineSide[SPINE] = {}, spineUp[SPINE] = {};
-    float finBeat = 0;  // the pectoral fins, -1..1
+    vec3s spineAt[SPINE] = {}, spineForward[SPINE] = {}, spineSide[SPINE] = {}, spineUp[SPINE] = {};
+    scalar finBeat = 0;  // the pectoral fins, -1..1
     // The caustics' tiles: where each is (1 << 16 a meter)
     int32_t causticU[2] = {}, causticV[2] = {};
     // The surface's three layers of waves: where each is (1 << 16 a texel

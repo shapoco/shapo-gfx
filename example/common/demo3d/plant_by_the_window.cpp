@@ -343,17 +343,17 @@ void sillSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // triangle is the smallest that carries three values), and the span shader
 // looks the clay up itself.
 
-void clayVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void clayVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f n = ctx.viewNormal(in.normal);
+  const vec3s n = ctx.viewNormal(in.normal);
   // The sun, the sky through the window, the room, and the white sill below
-  const float sun = larger(0.0f, dot(n, u.sun));
-  const float sky = 0.5f + 0.5f * dot(n, u.window);
-  const float below = 0.5f - 0.5f * dot(n, u.up);
-  const float low = clamp01(1.0f - in.position.y * (1.0f / M::POT_HEIGHT));
-  const float shade = (float)g2::colorR(in.color) * (1.0f / 255);
-  const float light = (0.34f + 0.26f * sky + 0.30f * below * low) * shade + 0.72f * sun;
-  out.color = {light * 0.8f, in.uv.x * 0.5f, in.uv.y};
+  const scalar sun = larger(0_s, dot(n, u.sun));
+  const scalar sky = 0.5_s + 0.5_s * dot(n, u.window);
+  const scalar below = 0.5_s - 0.5_s * dot(n, u.up);
+  const scalar low = clamp01(1_s - in.position.y * scalar(1.0f / M::POT_HEIGHT));
+  const scalar shade = byteToUnit(g2::colorR(in.color));
+  const scalar light = (0.34_s + 0.26_s * sky + 0.30_s * below * low) * shade + 0.72_s * sun;
+  out.color = {light * 0.8_s, in.uv.x * 0.5_s, in.uv.y};
 }
 
 void claySpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -387,42 +387,46 @@ void claySpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 
 // The light on a leaf with the normal n, seen from toEye, in any space that
 // sun and window are in: the place on the ramp, and the gloss
+// (for the scene's floats, which shade the midribs, and for the vertex
+// shader's numbers: V is vec3f or vec3s)
+template <typename S>
 struct LeafLight {
-  float tone, gloss;
+  S tone, gloss;
 };
-inline LeafLight leafLight(vec3f n, const vec3f &toEye, const vec3f &sun, const vec3f &window) {
-  float facing = dot(n, toEye);
-  if (facing < 0) n = -n, facing = -facing;  // the side that shows
-  const float lit = dot(n, sun);
-  const float sky = 0.5f + 0.5f * dot(n, window);
-  LeafLight l = {0, 0};
-  if (lit >= 0) {
-    l.tone = 0.20f + 0.20f * sky + 0.34f * lit;
+template <typename V>
+inline auto leafLight(V n, const V &toEye, const V &sun, const V &window) {
+  using S = decltype(n.x);
+  S facing = dot(n, toEye);
+  if (facing < S(0)) n = -n, facing = -facing;  // the side that shows
+  const S lit = dot(n, sun);
+  const S sky = S(0.5f) + S(0.5f) * dot(n, window);
+  LeafLight<S> l = {S(0), S(0)};
+  if (lit >= S(0)) {
+    l.tone = S(0.20f) + S(0.20f) * sky + S(0.34f) * lit;
     // The sun's image: where the normal is halfway between it and the eye
-    const float half = larger(0.0f, dot(n, unit(sun + toEye)));
-    const float h2 = half * half, h8 = h2 * h2 * h2 * h2;
-    l.gloss = h8 * h8 * h8 * 0.65f;
+    const S half = larger(S(0), dot(n, unit(sun + toEye)));
+    const S h2 = half * half, h8 = h2 * h2 * h2 * h2;
+    l.gloss = h8 * h8 * h8 * S(0.65f);
   } else {
     // Through the leaf, more so against the light
-    const float against = larger(0.0f, -dot(toEye, sun));
-    l.tone = 0.30f + 0.12f * sky - lit * (0.40f + 0.30f * against);
+    const S against = larger(S(0), -dot(toEye, sun));
+    l.tone = S(0.30f) + S(0.12f) * sky - lit * (S(0.40f) + S(0.30f) * against);
   }
   // The sky's image at a flat angle, if the mirrored line of sight goes to the window
-  const float flat = 1.0f - facing;
-  const float mirrored = dot(n, window) * 2 * facing - dot(toEye, window);
-  l.gloss = smaller(l.gloss + flat * flat * flat * clamp01(0.3f + mirrored) * 0.50f, 1.0f);
+  const S flat = S(1) - facing;
+  const S mirrored = dot(n, window) * S(2) * facing - dot(toEye, window);
+  l.gloss = smaller(l.gloss + flat * flat * flat * clamp01(S(0.3f) + mirrored) * S(0.50f), S(1));
   return l;
 }
 
-void leafVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void leafVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f p = ctx.viewPosition(in.position);
-  const LeafLight l = leafLight(ctx.viewNormal(in.normal), unit(-p), u.sun, u.window);
-  const uint32_t c = u.leafRamp[(int)(clamp01(l.tone + u.leafTone) * 63.0f)];
-  const vec3f green = {(float)(c >> 16) * (1.0f / 255), (float)(c >> 8 & 255) * (1.0f / 255),
-                       (float)(c & 255) * (1.0f / 255)};
+  const vec3s p = ctx.viewPosition(in.position);
+  const LeafLight<scalar> l = leafLight(ctx.viewNormal(in.normal), unit(-p), u.sun, u.window);
+  const uint32_t c = u.leafRamp[floorInt(clamp01(l.tone + u.leafTone) * 63_s)];
+  const vec3s green = {byteToUnit((int)(c >> 16)), byteToUnit((int)(c >> 8 & 255)), byteToUnit((int)(c & 255))};
   // The gloss: towards the pale blue of the sky
-  out.color = green + (vec3f{0.925f, 0.965f, 1.0f} - green) * l.gloss;
+  out.color = green + (vec3s{0.925_s, 0.965_s, 1_s} - green) * l.gloss;
 }
 
 // ---------------------------------------------------------------------------
@@ -435,14 +439,14 @@ void leafVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16
 // the leaf through. The vertex shader sends where the image is and how much
 // sun the leaf gets in the color.
 
-void dropVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void dropVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
   out.position = u.dropAt;
   out.viewOffset = {in.position.x * u.dropSize, in.position.y * u.dropSize, u.dropSize};
-  const vec3f p = ctx.viewPosition(u.dropAt);
-  const vec3f h = unit(u.sun + unit(-p));
-  const float sun = clamp01(dot(ctx.viewNormal({0, 1, 0}), u.sun) * 1.6f + 0.25f);
-  out.color = {0.5f + 0.35f * h.x, 0.5f + 0.35f * h.y, sun};
+  const vec3s p = ctx.viewPosition(u.dropAt);
+  const vec3s h = unit(u.sun + unit(-p));
+  const scalar sun = clamp01(dot(ctx.viewNormal({0, 1, 0}), u.sun) * 1.6_s + 0.25_s);
+  out.color = {0.5_s + 0.35_s * h.x, 0.5_s + 0.35_s * h.y, sun};
 }
 
 void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -502,27 +506,28 @@ void dropSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // that the lace does not glitter. Nothing of it is opaque, so the material
 // blends (BlendMode::ALPHA) and the shader reads what is behind.
 
-void laceVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void laceVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const float across = (float)g2::colorR(in.color) * (1.0f / 255), down = (float)g2::colorG(in.color) * (1.0f / 255);
-  const bool right = in.position.x > POT_X;  // which half
-  const float phase = right ? 0.0f : 2.4f;
-  const float w1 = wave(u.time * 1.15f - down * 2.8f + across * 2.1f + phase);
-  const float w2 = wave(u.time * 2.05f - down * 4.6f - across * 3.3f + phase * 1.7f);
+  const scalar across = byteToUnit(g2::colorR(in.color)), down = byteToUnit(g2::colorG(in.color));
+  const bool right = in.position.x > scalar(POT_X);  // which half
+  const scalar phase = right ? 0_s : 2.4_s;
+  const scalar w1 = wave(u.vsTime * 1.15_s - down * 2.8_s + across * 2.1_s + phase);
+  const scalar w2 = wave(u.vsTime * 2.05_s - down * 4.6_s - across * 3.3_s + phase * 1.7_s);
   // Loose at the hem, held at the top
-  const float loose = down * squareRoot(down);
-  const float push = loose * (0.020f + 0.115f * u.gust) * (1.0f + 0.55f * w1 + 0.22f * w2);
+  const scalar loose = down * squareRoot(down);
+  const scalar push = loose * (0.020_s + 0.115_s * u.gust) * (1_s + 0.55_s * w1 + 0.22_s * w2);
   // Away from the window, and from the wall each half hangs before
-  const vec3f p = {in.position.x + push * (right ? -0.55f : 0.45f), in.position.y + push * 0.18f, in.position.z + push};
+  const vec3s p = {in.position.x + push * (right ? -0.55_s : 0.45_s), in.position.y + push * 0.18_s,
+                   in.position.z + push};
   out.position = p;
   // The sun reaches the cloth where the way back to it leads through the
   // window; elsewhere it has the light of the sky, more where a wave turns
   // it to the window
-  const float xw = p.x - p.z * (SUNLIGHT.x / SUNLIGHT.z), yw = p.y + p.z * (-SUNLIGHT.y / SUNLIGHT.z);
-  const float sun = clamp01((M::WINDOW_TOP - M::BAR - yw) * 2.5f) * clamp01((xw - M::WINDOW_LEFT) * 6.0f) *
-                    clamp01((M::WINDOW_RIGHT - xw) * 6.0f);
-  const float turned = wave(u.time * 1.15f - down * 2.8f + across * 2.1f + phase + 1.3f);
-  const float light = 0.72f + 0.10f * loose * turned + 0.24f * sun;
+  const scalar xw = p.x - p.z * scalar(SUNLIGHT.x / SUNLIGHT.z), yw = p.y + p.z * scalar(-SUNLIGHT.y / SUNLIGHT.z);
+  const scalar sun = clamp01((scalar(M::WINDOW_TOP - M::BAR) - yw) * 2.5_s) *
+                     clamp01((xw - scalar(M::WINDOW_LEFT)) * 6_s) * clamp01((scalar(M::WINDOW_RIGHT) - xw) * 6_s);
+  const scalar turned = wave(u.vsTime * 1.15_s - down * 2.8_s + across * 2.1_s + phase + 1.3_s);
+  const scalar light = 0.72_s + 0.10_s * loose * turned + 0.24_s * sun;
   out.color = {light, light, light};
   out.uv = in.uv;
 }
@@ -563,17 +568,17 @@ void laceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // Vertex shaders without a span shader
 
 // Uniforms::tint times the mesh's own colors (white in the middle of a spot)
-void tintVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
-  out.color = uniformsOf(ctx).tint * ((float)g2::colorR(in.color) * (1.0f / 255));
+void tintVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  out.color = uniformsOf(ctx).tint * byteToUnit(g2::colorR(in.color));
 }
 
 // A glint: the star faces the viewer, as large as Uniforms::glint says, in
 // Uniforms::tint times the mesh's own colors (white in the middle)
-void glintVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void glintVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
   out.position = {0, 0, 0};
   out.viewOffset = {in.position.x * u.glint, in.position.y * u.glint, 0};
-  const float k = (float)g2::colorR(in.color) * (1.0f / 255);
+  const scalar k = byteToUnit(g2::colorR(in.color));
   out.color = u.tint * k;
 }
 
@@ -653,7 +658,7 @@ void PlantByTheWindow::putGarden(g3::Graphics3D &r) {
   // Spots of light between the leaves of the trees, coming and going
   for (const Spot &s : SPOTS) {
     const float k = 0.5f + 0.5f * wave(u_.time * s.rate + s.phase);
-    u_.tint = s.color * (0.35f + 0.65f * k * k);
+    u_.tint = toVec3s(s.color * (0.35f + 0.65f * k * k));
     r.pushState();
     r.translate(s.x, s.y, M::GARDEN_Z + 0.05f);
     r.scale(s.radius, s.radius, 1);
@@ -712,15 +717,16 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
                          mat4f::translation(0, 0, 0.010f) * mat4f::scaling(size, size, size);
       r.pushState();
       r.transform(leaf);
-      u.leafTone = d.tone + 0.06f * ((float)(h >> 4 & 15) * (1.0f / 15) - 0.5f);
+      const float leafTone = d.tone + 0.06f * ((float)(h >> 4 & 15) * (1.0f / 15) - 0.5f);
+      u.leafTone = toScalar(leafTone);
       put(r, M::node_Leaflet, leafMat_);
 
       // The midrib, in the light of the leaf's middle
       const vec3f middle = leaf.transformPoint({0, leafletY(0.5f), 0.5f});
       const vec3f normal = unit(leaf.transformDir({0, 1, 0}));
       const vec3f toEye = unit(eye_ - middle);
-      const LeafLight light = leafLight(normal, toEye, -SUNLIGHT, {0, 0, -1});
-      const int shade = (int)(clamp01(light.tone + u.leafTone) * (float)(MIDRIB_SHADES - 1) + 0.5f);
+      const LeafLight<float> light = leafLight(normal, toEye, -SUNLIGHT, vec3f{0, 0, -1});
+      const int shade = (int)(clamp01(light.tone + leafTone) * (float)(MIDRIB_SHADES - 1) + 0.5f);
       r.setDepthBias(-0.001f);
       const g3::Primitive midrib = {g3::PrimitiveType::LINES, 0, 6, &MIDRIB_BUFFER, MIDRIB_INDICES, &midribMats_[shade]};
       r.putPrimitive(midrib);
@@ -732,8 +738,8 @@ void PlantByTheWindow::putPlant(g3::Graphics3D &r) {
       for (int k = 0; k < DROP_COUNTS[set]; k++) {
         const int place = DROP_SETS[set][k];
         const DropPlace &at = DROP_PLACES[place];
-        u.dropAt = {at.x, leafletY(at.z) + 0.006f, at.z};
-        u.dropSize = at.radius * size;
+        u.dropAt = toVec3s({at.x, leafletY(at.z) + 0.006f, at.z});
+        u.dropSize = toScalar(at.radius * size);
         const g3::Primitive drop = {g3::PrimitiveType::TRIANGLES, 0, 6, &BILLBOARD_BUFFER, BILLBOARD_INDICES, &dropMat_};
         r.putPrimitive(drop);
         const uint32_t g = g2::hash32(h + (uint32_t)k * 977u);
@@ -764,8 +770,8 @@ void PlantByTheWindow::putGlints(g3::Graphics3D &r) {
     const Glint &g = glints_[i];
     r.pushState();
     r.translate(g.at.x, g.at.y, g.at.z);
-    u_.glint = 0.007f + 0.021f * g.bright;
-    u_.tint = vec3f{1.0f, 0.98f, 0.90f} * (0.18f + 0.32f * g.bright);
+    u_.glint = toScalar(0.007f + 0.021f * g.bright);
+    u_.tint = toVec3s(vec3f{1.0f, 0.98f, 0.90f} * (0.18f + 0.32f * g.bright));
     put(r, M::node_Star, glintMat_);
     r.popState();
   }
@@ -796,7 +802,8 @@ void PlantByTheWindow::build(g3::Graphics3D &r, float t) {
   Uniforms &u = u_;
   u.time = t;
   // The breeze comes in gusts
-  u.gust = breeze(t, 1);
+  u.vsTime = shaderTime(t);
+  u.gust = toScalar(breeze(t, 1));
 
   // The camera
   const Take &take = TAKES[((take_ % TAKE_COUNT) + TAKE_COUNT) % TAKE_COUNT];
@@ -804,9 +811,9 @@ void PlantByTheWindow::build(g3::Graphics3D &r, float t) {
   eye_ = lerp(take.eye0, take.eye1, k);
   const vec3f at = lerp(take.at0, take.at1, k);
   const mat4f view = mat4f::lookAt(eye_, at, {0, 1, 0});
-  u.sun = view.transformDir(-SUNLIGHT);
-  u.window = view.transformDir({0, 0, -1});
-  u.up = view.transformDir({0, 1, 0});
+  u.sun = toVec3s(view.transformDir(-SUNLIGHT));
+  u.window = toVec3s(view.transformDir({0, 0, -1}));
+  u.up = toVec3s(view.transformDir({0, 1, 0}));
 
   r.beginScene();
   r.setClearColor({1, 1, 1, 1});

@@ -679,9 +679,12 @@ class Graphics3D {
                    detail::CachedVertex &out) const;
   // The lit color (0..1) of a vertex with the diffuse factor d
   inline vec3f litColor(const Vertex &in, float d, const Material &mat) const;
-  // shadeVertex() by way of the material's vertex shader, in both builds
+  // shadeVertex() by way of the material's vertex shader
   void shadeVertexCustom(const Vertex &in, uint16_t index, const VertexBuffer &vb,
                          const detail::PrimSetup &ps,
+                         detail::CachedVertex &out) const;
+  void shadeVertexCustom(const detail::VertexQ &in, uint16_t index,
+                         const VertexBuffer &vb, const detail::PrimSetup &ps,
                          detail::CachedVertex &out) const;
   // The fixed-point stage's forms of shadeVertex() and unlitVertex(): each
   // build defines the one that takes its vertices (detail::StageVertex)

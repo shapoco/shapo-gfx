@@ -795,7 +795,7 @@ static inline uintptr_t alignUp8(uintptr_t p) {
 
 // Float to int for screen coordinates (the range is limited first)
 static constexpr float COORD_MAX = 1e8f;
-[[maybe_unused]] static inline int floorInt(float v) {
+[[maybe_unused]] static inline int floorCoord(float v) {
   // (floor() is a library call on most microcontrollers)
   v = clampf(v, -COORD_MAX, COORD_MAX);
   const int i = (int)v;
@@ -1271,7 +1271,7 @@ void Graphics3D::enableParallelLight(const vec3f &dir, const colorf &col) {
 void Graphics3D::setEnvironmentMapAxes() {
   for (int k = 0; k < 3; k++) {
     const float *c = &cur_.m[k * 4];
-    envAxes_[k] = normalize({c[0], c[1], c[2]});
+    envAxes_[k] = normalize(vec3f{c[0], c[1], c[2]});
 #if SHAPOGFX3D_FIXED_POINT
     envAxesQ_[k][0] = fToFix(envAxes_[k].x, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
     envAxesQ_[k][1] = fToFix(envAxes_[k].y, NORMAL_SHIFT, 1 << NORMAL_SHIFT);
@@ -1373,7 +1373,7 @@ static inline int32_t recordDepth(depth_t z, depth_bias_t bias) {
   return fixF(z + bias, Z_ONE, Z_MAX_FP);
 }
 static inline int pointOrigin(screen_t s, int size) {
-  return floorInt(s - size * 0.5f + 0.5f);
+  return floorCoord(s - size * 0.5f + 0.5f);
 }
 static inline fraction_t clipFraction(view_t z, view_t a, view_t b) {
   return (z - a) / (b - a);
@@ -1578,7 +1578,7 @@ static bool lightToModelSpace(const mat4f &m, const vec3f &lightDirView,
   return true;
 }
 
-#if !SHAPOGFX3D_FIXED_POINT || SHAPOGFX3D_SHADER
+#if !SHAPOGFX3D_FIXED_POINT
 inline vec3f Graphics3D::litColor(const Vertex &in, float d,
                                   const Material &mat) const {
   float r, g, b;
@@ -1633,10 +1633,10 @@ struct detail::VertexStage {
     return transformQ(g.curQ_, in.p);
   }
 
-  // The unit normal in view space
-  Normal viewNormal(const VertexQ &in) const {
+  // The unit normal in view space, of a normal in Q15
+  Normal viewNormal(const VertexQ &in) const { return viewNormal(in.n); }
+  Normal viewNormal(const int32_t *nq) const {
     const MatQ &m = g.curQ_;
-    const int32_t *nq = in.n;
     int32_t n[3];
     normalizeQ15((arch::mul64(m.r[0], nq[0]) + arch::mul64(m.r[3], nq[1]) +
                   arch::mul64(m.r[6], nq[2])) >>
@@ -1680,8 +1680,17 @@ struct detail::VertexStage {
   // vertex, so a flat face still varies across itself under perspective.
   void envTexel(const ViewPos &view, const Normal &normal, const PrimSetup &ps,
                 ShadedVertex &sv) const {
+    int32_t h[3];
+    envDir(view, normal, h);
+    sv.u = texel_t::fromRaw(clampFix(
+        arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq), TEX_MAX_FP));
+    sv.v = texel_t::fromRaw(clampFix(
+        arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq), TEX_MAX_FP));
+  }
+  // h of the comment below (Q15): the coordinates are (h + 1) / 2
+  void envDir(const ViewPos &view, const Normal &normal, int32_t h[3]) const {
     const int32_t n[3] = {normal.x, normal.y, normal.z};
-    int32_t i[3], r[3], w[3], h[3];
+    int32_t i[3], r[3], w[3];
     normalizeQ15(view.x.raw, view.y.raw, view.z.raw, i);
     const int32_t ni2 =
         (int32_t)((arch::mul64(n[0], i[0]) + arch::mul64(n[1], i[1]) +
@@ -1702,10 +1711,6 @@ struct detail::VertexStage {
     const int32_t ry = (1 << NORMAL_SHIFT) - w[1];
     if ((w[0] | w[2] | ry) == 0) w[2] = 1;  // straight up: on the rim
     normalizeQ15(w[0], w[2], ry, h);
-    sv.u = texel_t::fromRaw(clampFix(
-        arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq), TEX_MAX_FP));
-    sv.v = texel_t::fromRaw(clampFix(
-        arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq), TEX_MAX_FP));
   }
 #endif
 
@@ -1733,6 +1738,47 @@ struct detail::VertexStage {
     sv.b = vertexColorQ(channel(2), gfx2d::colorB(in.color), ps.vertexColor,
                         ps.add, ps.alpha256);
   }
+
+#if SHAPOGFX3D_SHADER
+  // A vertex shader's input and what it returns: scalar is 16.16
+  static VertexIn shaderInput(const VertexQ &in) {
+    return {{scalar::fromRaw(in.p[0]), scalar::fromRaw(in.p[1]),
+             scalar::fromRaw(in.p[2])},
+            {scalar::fromRaw(in.n[0] * (1 << (16 - NORMAL_SHIFT))),
+             scalar::fromRaw(in.n[1] * (1 << (16 - NORMAL_SHIFT))),
+             scalar::fromRaw(in.n[2] * (1 << (16 - NORMAL_SHIFT)))},
+            {scalar::fromRaw(in.u), scalar::fromRaw(in.v)},
+            in.color};
+  }
+  static VertexQ stageVertex(const VertexIn &in) {
+    return {{in.position.x.raw, in.position.y.raw, in.position.z.raw},
+            {in.normal.x.raw >> (16 - NORMAL_SHIFT),
+             in.normal.y.raw >> (16 - NORMAL_SHIFT),
+             in.normal.z.raw >> (16 - NORMAL_SHIFT)},
+            in.uv.x.raw,
+            in.uv.y.raw,
+            in.color};
+  }
+  ViewPos shaderView(const VertexOut &vo) const {
+    const int32_t p[3] = {vo.position.x.raw, vo.position.y.raw,
+                          vo.position.z.raw};
+    const ViewPos v = transformQ(g.curQ_, p);
+    return {v.x + vo.viewOffset.x, v.y + vo.viewOffset.y,
+            v.z + vo.viewOffset.z};
+  }
+  // 0..1 to 0..255 in 8.8
+  static vcolor_t shaderChannel(scalar c) {
+    const int32_t unit = c.raw < 0 ? 0 : (c.raw > 65536 ? 65536 : c.raw);
+    return vcolor_t::fromRaw((unit * 255) >> (16 - COLOR_SHIFT));
+  }
+#if SHAPOGFX3D_TEXTURE
+  static void shaderTexel(const vec2s &uv, const PrimSetup &ps,
+                          ShadedVertex &sv) {
+    sv.u = texel_t::fromRaw(clampFix(arch::mul64(uv.x.raw, ps.texWq), TEX_MAX_FP));
+    sv.v = texel_t::fromRaw(clampFix(arch::mul64(uv.y.raw, ps.texHq), TEX_MAX_FP));
+  }
+#endif
+#endif
 
   // The color of a vertex of a line or a point
   static void unlitColor(const VertexQ &in, const Material *mat,
@@ -1790,6 +1836,21 @@ struct detail::VertexStage {
     sv.g = clamp01(c.y) * 255.0f;
     sv.b = clamp01(c.z) * 255.0f;
   }
+
+#if SHAPOGFX3D_SHADER
+  static const VertexIn &shaderInput(const Vertex &in) { return in; }
+  ViewPos shaderView(const VertexOut &vo) const {
+    return g.cur_.transformPoint(vo.position) + vo.viewOffset;
+  }
+  static vcolor_t shaderChannel(scalar c) { return clamp01(c) * 255.0f; }
+#if SHAPOGFX3D_TEXTURE
+  static void shaderTexel(const vec2s &uv, const PrimSetup &ps,
+                          ShadedVertex &sv) {
+    sv.u = uv.x * ps.texW;
+    sv.v = uv.y * ps.texH;
+  }
+#endif
+#endif
 
   static void unlitColor(const Vertex &in, const Material *mat,
                          UnlitVertex &out) {
@@ -1857,48 +1918,108 @@ void Graphics3D::unlitVertex(const StageVertex &in, const Material *mat,
 // ---------------------------------------------------------------------------
 // Vertex shaders
 
+// What Shader::scalarTag refers to (shader.hpp)
+const char detail::SHAPOGFX3D_SCALAR_TAG = 0;
+
 #if SHAPOGFX3D_SHADER
 
-// Shaders see floats in both builds: the fixed-point one converts what they
-// return, and reads the buffer's vertices as floats (fetchVertex())
-void Graphics3D::shadeVertexCustom(const Vertex &in, uint16_t index,
+// Shaders compute with scalar (scalar.hpp): the stage's own numbers in
+// either build, so nothing is converted on the way in or out
+void Graphics3D::shadeVertexCustom(const StageVertex &in, uint16_t index,
                                    const VertexBuffer &vb,
                                    const PrimSetup &ps,
                                    CachedVertex &out) const {
+  const VertexStage stage = {*this};
   out.ok = false;
   const Shader &shader = *ps.mat->shader;
   const VertexShaderContext ctx(*this, ps, *ps.mat, cur_, shader.user, vb);
-  VertexOut vo = {in.position, {0, 0, 0}, {1, 1, 1}, in.uv};
-  shader.vertex(ctx, in, index, vo);
+  const VertexIn &vin = VertexStage::shaderInput(in);
+  VertexOut vo = {vin.position, {0, 0, 0}, {1, 1, 1}, vin.uv};
+  shader.vertex(ctx, vin, index, vo);
 
-  const vec3f view = cur_.transformPoint(vo.position) + vo.viewOffset;
+  const ViewPos view = stage.shaderView(vo);
   // Triangles crossing or in front of the near plane are dropped
-  if (!(view.z <= -zNear_)) return;
+  if (!(view.z <= nearViewOf(projQ_, zNear_))) return;
   ShadedVertex &sv = out.sv;
-#if SHAPOGFX3D_FIXED_POINT
-  const view_t vz = view_t::fromRaw(fToFix(view.z, FP_SHIFT, INT32_MAX));
-  const ViewPos vq = {view_t::fromRaw(fToFix(view.x, FP_SHIFT, INT32_MAX)),
-                      view_t::fromRaw(fToFix(view.y, FP_SHIFT, INT32_MAX)), vz};
-  auto channel = [](float c) {
-    return vcolor_t::fromRaw(fToFix(clamp01(c) * 255.0f, COLOR_SHIFT, COLOR_MAX));
-  };
-#else
-  const ViewPos vq = view;
-  auto channel = [](float c) { return clamp01(c) * 255.0f; };
-#endif
-  if (!project(vq, sv)) return;
-  sv.r = channel(vo.color.x);
-  sv.g = channel(vo.color.y);
-  sv.b = channel(vo.color.z);
+  if (!project(view, sv)) return;
+  sv.r = VertexStage::shaderChannel(vo.color.x);
+  sv.g = VertexStage::shaderChannel(vo.color.y);
+  sv.b = VertexStage::shaderChannel(vo.color.z);
 #if SHAPOGFX3D_TEXTURE
-  sv.u = toTexel(vo.uv.x * ps.texW);
-  sv.v = toTexel(vo.uv.y * ps.texH);
+  VertexStage::shaderTexel(vo.uv, ps, sv);
 #endif
-  out.viewZ = vq.z;
+  out.viewZ = view.z;
   out.ok = true;
 }
 
-vec3f VertexShaderContext::shade(const Vertex &in) const {
+#if SHAPOGFX3D_FIXED_POINT
+vec3s VertexShaderContext::viewPosition(const vec3s &p) const {
+  const int32_t raw[3] = {p.x.raw, p.y.raw, p.z.raw};
+  const ViewPos v = transformQ(gfx_.curQ_, raw);
+  return {v.x, v.y, v.z};
+}
+
+static inline vec3s unitVec3s(const VertexStage::Normal &n) {
+  return {scalar::fromRaw(n.x * (1 << (16 - NORMAL_SHIFT))),
+          scalar::fromRaw(n.y * (1 << (16 - NORMAL_SHIFT))),
+          scalar::fromRaw(n.z * (1 << (16 - NORMAL_SHIFT)))};
+}
+
+vec3s VertexShaderContext::viewNormal(const vec3s &n) const {
+  const int32_t nq[3] = {n.x.raw >> (16 - NORMAL_SHIFT),
+                         n.y.raw >> (16 - NORMAL_SHIFT),
+                         n.z.raw >> (16 - NORMAL_SHIFT)};
+  return unitVec3s(VertexStage{gfx_}.viewNormal(nq));
+}
+
+vec3s VertexShaderContext::shade(const VertexIn &in) const {
+  const VertexStage stage = {gfx_};
+  const VertexQ q = VertexStage::stageVertex(in);
+  VertexStage::diffuse_t d = 0;
+  if (gfx_.lightEnabled_) {
+    d = setup_.viewNormal ? stage.diffuse(stage.viewNormal(q))
+                          : stage.diffuse(q, setup_);
+  }
+  ShadedVertex sv;
+  stage.litColor(q, d, setup_, sv);
+  // 0..255 in 8.8 to 0..1: x 65536 / 65280
+  auto unit = [](vcolor_t c) { return scalar::fromRaw((c.raw * 257) >> 8); };
+  return {unit(sv.r), unit(sv.g), unit(sv.b)};
+}
+
+vec2s VertexShaderContext::environmentUV(const VertexIn &in) const {
+#if SHAPOGFX3D_TEXTURE
+  const VertexStage stage = {gfx_};
+  const VertexQ q = VertexStage::stageVertex(in);
+  int32_t h[3];
+  stage.envDir(stage.viewPosition(q), stage.viewNormal(q), h);
+  return {scalar::fromRaw(h[0] + (1 << NORMAL_SHIFT)),
+          scalar::fromRaw(h[1] + (1 << NORMAL_SHIFT))};
+#else
+  return in.uv;
+#endif
+}
+
+vec3s VertexShaderContext::parallelLight() const {
+  if (!gfx_.lightEnabled_) return {0, 0, 0};
+  const int32_t *c = gfx_.lightQ_.col;  // Q8
+  return {scalar::fromRaw(c[0] * 256), scalar::fromRaw(c[1] * 256),
+          scalar::fromRaw(c[2] * 256)};
+}
+vec3s VertexShaderContext::parallelLightDir() const {
+  const int32_t *d = gfx_.lightQ_.dir;
+  return {scalar::fromRaw(d[0] * (1 << (16 - NORMAL_SHIFT))),
+          scalar::fromRaw(d[1] * (1 << (16 - NORMAL_SHIFT))),
+          scalar::fromRaw(d[2] * (1 << (16 - NORMAL_SHIFT)))};
+}
+vec3s VertexShaderContext::environmentLight() const {
+  if (!gfx_.envEnabled_) return {0, 0, 0};
+  const int32_t *c = gfx_.lightQ_.env;  // Q8
+  return {scalar::fromRaw(c[0] * 256), scalar::fromRaw(c[1] * 256),
+          scalar::fromRaw(c[2] * 256)};
+}
+#else
+vec3s VertexShaderContext::shade(const VertexIn &in) const {
   float d = 0.0f;
   if (gfx_.lightEnabled_) {
     d = setup_.viewNormal ? dot(viewNormal(in.normal), -gfx_.lightDir_)
@@ -1907,20 +2028,23 @@ vec3f VertexShaderContext::shade(const Vertex &in) const {
   return gfx_.litColor(in, d, material);
 }
 
-vec2f VertexShaderContext::environmentUV(const Vertex &in) const {
+vec2s VertexShaderContext::environmentUV(const VertexIn &in) const {
   const vec3f r = reflect(normalize(viewPosition(in.position)),
                           viewNormal(in.normal));
   const vec3f *const ax = gfx_.envAxes_;
   return envMapUV({dot(r, ax[0]), dot(r, ax[1]), dot(r, ax[2])});
 }
 
-colorf VertexShaderContext::parallelLight() const {
-  return gfx_.lightEnabled_ ? gfx_.lightCol_ : colorf{0, 0, 0, 1};
+vec3s VertexShaderContext::parallelLight() const {
+  if (!gfx_.lightEnabled_) return {0, 0, 0};
+  return {gfx_.lightCol_.r, gfx_.lightCol_.g, gfx_.lightCol_.b};
 }
-vec3f VertexShaderContext::parallelLightDir() const { return gfx_.lightDir_; }
-colorf VertexShaderContext::environmentLight() const {
-  return gfx_.envEnabled_ ? gfx_.envCol_ : colorf{0, 0, 0, 1};
+vec3s VertexShaderContext::parallelLightDir() const { return gfx_.lightDir_; }
+vec3s VertexShaderContext::environmentLight() const {
+  if (!gfx_.envEnabled_) return {0, 0, 0};
+  return {gfx_.envCol_.r, gfx_.envCol_.g, gfx_.envCol_.b};
 }
+#endif
 
 // The handle of a span shader in this scene: its place in shaders_ plus 1,
 // taken at its first use. 0, the standard rasterizer, without one or when
@@ -1944,13 +2068,17 @@ uint8_t Graphics3D::shaderHandle(const Shader *shader) {
 
 // Never called by a library without shaders, but the shaders of a scene that
 // is drawn without them refer to these
-vec3f VertexShaderContext::shade(const Vertex &) const { return {1, 1, 1}; }
-vec2f VertexShaderContext::environmentUV(const Vertex &in) const {
+vec3s VertexShaderContext::shade(const VertexIn &) const { return {1, 1, 1}; }
+vec2s VertexShaderContext::environmentUV(const VertexIn &in) const {
   return in.uv;
 }
-colorf VertexShaderContext::parallelLight() const { return {0, 0, 0, 1}; }
-vec3f VertexShaderContext::parallelLightDir() const { return {0, 0, -1}; }
-colorf VertexShaderContext::environmentLight() const { return {0, 0, 0, 1}; }
+vec3s VertexShaderContext::parallelLight() const { return {0, 0, 0}; }
+vec3s VertexShaderContext::parallelLightDir() const { return {0, 0, -1}; }
+vec3s VertexShaderContext::environmentLight() const { return {0, 0, 0}; }
+#if SHAPOGFX3D_FIXED_POINT
+vec3s VertexShaderContext::viewPosition(const vec3s &p) const { return p; }
+vec3s VertexShaderContext::viewNormal(const vec3s &n) const { return n; }
+#endif
 void SpanShaderContext::drawStandard(const SpanArgs &) const {}
 
 #endif
@@ -2543,9 +2671,9 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     const int wPot = 1 << ps.log2w;
     const int hPot = 1 << ps.log2h;
     const float uOff =
-        (float)(floorInt(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
+        (float)(floorCoord(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
     const float vOff =
-        (float)(floorInt(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
+        (float)(floorCoord(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
     if (!SHAPOGFX3D_SHADER || tex) {  // (a shader's own values stay as they are)
       for (int i = 0; i < 3; i++) {
         u[i] = clampf(u[i] - uOff, 0.0f, 30000.0f);
@@ -3189,8 +3317,8 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
   if (cv.tag != vi) {
 #if SHAPOGFX3D_SHADER
     if (ps.mat->shader && ps.mat->shader->vertex) {
-      Vertex in;
-      shadeVertexCustom(vertexAt(vb, vi, in), vi, vb, ps, cv);
+      StageVertex in;
+      shadeVertexCustom(stageVertexAt(vb, vi, &ps, in), vi, vb, ps, cv);
       cv.tag = vi;
       return cv;
     }

@@ -18,7 +18,7 @@ constexpr int SPINE = ArowanaTank::SPINE;
 
 // The way to the ceiling's light (it is a panel over the whole tank: from
 // above, a little from the front, where the cameras are)
-constexpr vec3f LIGHT = {0.0f, 0.958f, 0.287f};
+constexpr vec3s LIGHT = {0_s, 0.958_s, 0.287_s};
 
 // The fish: its snout at x = +FISH_FRONT of the model, FISH_LENGTH long
 constexpr float FISH_FRONT = 0.30f, FISH_LENGTH = 0.60f;
@@ -145,11 +145,10 @@ void wallSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // layers of one tile at sizes that do not divide each other, each drifting its
 // own way, so that the pattern does not show where it repeats.
 
-void surfaceVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void surfaceVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f d = in.position - u.eye;
-  const float steep = d.y * inverseSqrt(dot(d, d));  // the sine of the look upwards
-  out.color = {clamp01((steep - 0.06f) * 32.0f) * 0.55f, 0, 0};
+  const scalar steep = unit(in.position - u.vsEye).y;  // the sine of the look upwards
+  out.color = {clamp01((steep - 0.06_s) * 32_s) * 0.55_s, 0, 0};
 }
 
 inline const int8_t *rippleAt(int32_t s, int32_t t) {
@@ -194,36 +193,36 @@ void surfaceSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // to gold and white, which makes the scales shimmer as they turn. The
 // caustics drift over it where the light falls.
 
-void fishVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t index, g3::VertexOut &out) {
+void fishVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t index, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  float f = (FISH_FRONT - in.position.x) * ((float)(SPINE - 1) / FISH_LENGTH);
-  f = clampf(f, 0.0f, (float)(SPINE - 1) - 0.001f);
-  const int i = (int)f;
-  const float k = f - (float)i;
-  const vec3f at = lerp(u.spineAt[i], u.spineAt[i + 1], k);
-  const vec3f forward = lerp(u.spineForward[i], u.spineForward[i + 1], k);
-  const vec3f side = lerp(u.spineSide[i], u.spineSide[i + 1], k);
-  const vec3f up = lerp(u.spineUp[i], u.spineUp[i + 1], k);
-  vec3f p = in.position;
+  scalar f = (scalar(FISH_FRONT) - in.position.x) * scalar((float)(SPINE - 1) / FISH_LENGTH);
+  f = g3::clamp(f, 0_s, scalar((float)(SPINE - 1) - 0.001f));
+  const int i = floorInt(f);
+  const scalar k = f - scalar(i);
+  const vec3s at = lerp(u.spineAt[i], u.spineAt[i + 1], k);
+  const vec3s forward = lerp(u.spineForward[i], u.spineForward[i + 1], k);
+  const vec3s side = lerp(u.spineSide[i], u.spineSide[i + 1], k);
+  const vec3s up = lerp(u.spineUp[i], u.spineUp[i + 1], k);
+  vec3s p = in.position;
   // The paired fins (by their places in the texture) beat, more at the tip
-  const float tu = in.uv.x * (float)M::SKIN_W, tv = in.uv.y * (float)M::SKIN_H;
-  if (tv > 90.0f && tu < 156.0f) {
-    const bool pectoral = tu < 106.0f;
-    const float a = pectoral ? (tu - 4.0f) * (1.0f / 100) : (tu - 110.0f) * (1.0f / 44);
-    const float swing = (1.0f - clamp01(a)) * u.finBeat * (pectoral ? 1.0f : 0.5f);
-    p.z += (p.z > 0 ? 0.020f : -0.020f) * swing;
-    p.y += 0.010f * swing;
+  const scalar tu = in.uv.x * scalar(M::SKIN_W), tv = in.uv.y * scalar(M::SKIN_H);
+  if (tv > 90_s && tu < 156_s) {
+    const bool pectoral = tu < 106_s;
+    const scalar a = pectoral ? (tu - 4_s) * scalar(1.0f / 100) : (tu - 110_s) * scalar(1.0f / 44);
+    const scalar swing = (1_s - clamp01(a)) * u.finBeat * (pectoral ? 1_s : 0.5_s);
+    p.z += (p.z > 0_s ? 0.020_s : -0.020_s) * swing;
+    p.y += 0.010_s * swing;
   }
-  const vec3f world = at + up * p.y + side * p.z;
-  const vec3f n = forward * in.normal.x + up * in.normal.y + side * in.normal.z;
-  float w;
-  const vec3f tm = ctx.tangent(index, &w);
-  const vec3f t = forward * tm.x + up * tm.y + side * tm.z;
-  const vec3f b = cross(n, t) * w;
-  const vec3f h = unit(LIGHT + unit(u.eye - world));
-  const float light = 0.34f + 0.66f * clamp01(0.45f + 0.55f * dot(n, LIGHT));
+  const vec3s world = at + up * p.y + side * p.z;
+  const vec3s n = forward * in.normal.x + up * in.normal.y + side * in.normal.z;
+  scalar w;
+  const vec3s tm = ctx.tangent(index, &w);
+  const vec3s t = forward * tm.x + up * tm.y + side * tm.z;
+  const vec3s b = cross(n, t) * w;
+  const vec3s h = unit(LIGHT + unit(u.vsEye - world));
+  const scalar light = 0.34_s + 0.66_s * clamp01(0.45_s + 0.55_s * dot(n, LIGHT));
   out.position = world;
-  out.color = {0.5f + 0.5f * dot(h, t), 0.5f + 0.5f * dot(h, b), light};
+  out.color = {0.5_s + 0.5_s * dot(h, t), 0.5_s + 0.5_s * dot(h, b), light};
 }
 
 void fishSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -269,19 +268,20 @@ void fishSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // The plants sway in the water's current, more the higher above their roots
 // (uv: the height, and a phase of their own); lit from above on either side
 
-inline vec3f swayOf(float time, float height, float phase) {
-  const float k = height * height * 9.0f;
-  const float s = k * (0.024f * wave(time * 0.7f + phase) + 0.008f * wave(time * 1.9f + phase * 1.7f));
-  return {s, -0.3f * std::fabs(s), s * 0.4f};
+inline vec3s swayOf(scalar time, scalar height, scalar phase) {
+  const scalar k = height * height * 9_s;
+  const scalar s = k * (0.024_s * wave(time * 0.7_s + phase) + 0.008_s * wave(time * 1.9_s + phase * 1.7_s));
+  return {s, -0.3_s * absolute(s), s * 0.4_s};
 }
 
-void plantVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void plantVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  out.position = in.position + swayOf(u.time, in.uv.x, in.uv.y);
-  const float lit = std::fabs(dot(in.normal, LIGHT));
-  const float back = 1.0f - 0.22f * (M::TANK_Z - in.position.z) * (0.5f / M::TANK_Z);
-  const float k = (0.42f + 0.58f * lit) * back * (1.0f / 255);
-  out.color = {(float)g2::colorR(in.color) * k, (float)g2::colorG(in.color) * k, (float)g2::colorB(in.color) * k};
+  out.position = in.position + swayOf(u.vsTime, in.uv.x, in.uv.y);
+  const scalar lit = absolute(dot(in.normal, LIGHT));
+  const scalar back = 1_s - 0.22_s * (scalar(M::TANK_Z) - in.position.z) * scalar(0.5f / M::TANK_Z);
+  // (the color's 0..255 times the light, then to 0..1)
+  const scalar k = (0.42_s + 0.58_s * lit) * back;
+  out.color = {byteToUnit(g2::colorR(in.color), k), byteToUnit(g2::colorG(in.color), k), byteToUnit(g2::colorB(in.color), k)};
 }
 
 // ---------------------------------------------------------------------------
@@ -461,22 +461,24 @@ void ArowanaTank::swim(float t) {
   Uniforms &u = u_;
   const float head = swimFrom_ + M::SWIM_SPEED * t;
   const float step = FISH_LENGTH / (float)(SPINE - 1);
+  vec3f spine[SPINE];
   for (int i = 0; i < SPINE; i++) {
     vec3f at, forward;
     pathAt(head - step * (float)i, at, forward);
     const float along = (float)i * (1.0f / (SPINE - 1));
     const float swing = 0.016f * along * squareRoot(along) * wave(along * 5.0f - t * 2.4f);
-    u.spineAt[i] = at + vec3f{forward.z, 0, -forward.x} * swing;
+    spine[i] = at + vec3f{forward.z, 0, -forward.x} * swing;
+    u.spineAt[i] = toVec3s(spine[i]);
   }
   for (int i = 0; i < SPINE; i++) {
-    const vec3f &a = u.spineAt[i > 0 ? i - 1 : 0], &b = u.spineAt[i < SPINE - 1 ? i + 1 : SPINE - 1];
+    const vec3f &a = spine[i > 0 ? i - 1 : 0], &b = spine[i < SPINE - 1 ? i + 1 : SPINE - 1];
     const vec3f forward = unit(a - b);
-    const vec3f side = unit(cross(forward, {0, 1, 0}));
-    u.spineForward[i] = forward;
-    u.spineSide[i] = side;
-    u.spineUp[i] = cross(side, forward);
+    const vec3f side = unit(cross(forward, vec3f{0, 1, 0}));
+    u.spineForward[i] = toVec3s(forward);
+    u.spineSide[i] = toVec3s(side);
+    u.spineUp[i] = toVec3s(cross(side, forward));
   }
-  u.finBeat = wave(t * 3.1f) * (0.6f + 0.4f * wave(t * 0.37f));
+  u.finBeat = toScalar(wave(t * 3.1f) * (0.6f + 0.4f * wave(t * 0.37f)));
 }
 
 void ArowanaTank::putFish(g3::Graphics3D &r) {
@@ -495,7 +497,8 @@ void ArowanaTank::putStems(g3::Graphics3D &r) {
     const g3::PackedVertex &v = vb.packed[i];
     const vec3f at = {v.position[0] * vb.scale.x + vb.bias.x, v.position[1] * vb.scale.y + vb.bias.y,
                       v.position[2] * vb.scale.z + vb.bias.z};
-    stems_[i].position = at + swayOf(u_.time, v.uv[0] * g3::PACKED_UV_SCALE, v.uv[1] * g3::PACKED_UV_SCALE);
+    stems_[i].position = at + toVec3f(swayOf(u_.vsTime, toScalar(v.uv[0] * g3::PACKED_UV_SCALE),
+                                             toScalar(v.uv[1] * g3::PACKED_UV_SCALE)));
     stems_[i].normal = {0, 1, 0};
     stems_[i].color = g2::makeColor(v.color[0], v.color[1], v.color[2]);
   }
@@ -582,6 +585,7 @@ void ArowanaTank::putReflections(g3::Graphics3D &r) {
 void ArowanaTank::build(g3::Graphics3D &r, float t) {
   Uniforms &u = u_;
   u.time = t;
+  u.vsTime = shaderTime(t);
   // The caustics drift, each tile its own way; the surface's ripples
   u.causticU[0] = (int32_t)(t * 0.021f * 65536.0f), u.causticV[0] = (int32_t)(t * 0.013f * 65536.0f);
   u.causticU[1] = (int32_t)(t * -0.016f * 65536.0f), u.causticV[1] = (int32_t)(t * 0.019f * 65536.0f);
@@ -619,6 +623,7 @@ void ArowanaTank::build(g3::Graphics3D &r, float t) {
     fov = M::ORBIT_FOV;
   }
   u.eye = eye;
+  u.vsEye = toVec3s(eye);
   const vec3f forward = unit(at - eye);
   const vec3f right = unit(cross(forward, {0, 1, 0})), up = cross(right, forward);
   // Meters a pixel at a meter's distance

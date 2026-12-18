@@ -70,7 +70,7 @@ struct Uniforms {
   vec3f axis[3] = {};                  // the axes of the model, in view space
   vec3f axisZ = {};                    // towards the viewer, in model space
   vec3f light = {};                    // towards the light, in model space
-  float grow = 0;                      // how far the mesh is blown up
+  g3::scalar grow = 0;                 // how far the mesh is blown up (in the vertex shader's numbers)
 
   vec3f toModel(const vec3f &v) const { return {dot(axis[0], v), dot(axis[1], v), dot(axis[2], v)}; }
   vec3f toView(const vec3f &m) const { return axis[0] * m.x + axis[1] * m.y + axis[2] * m.z; }

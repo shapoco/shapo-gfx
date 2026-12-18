@@ -93,7 +93,9 @@ On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float o
   A frame of rig drawing: 10.0M → 2.1M instructions on a Cortex-M3 (:doc:`intro/getting_started`, "Performance Guide" in :doc:`gfx2d/rig`).
 - **3D:** ``SHAPOGFX3D_FIXED_POINT=1`` makes the vertex stage and the triangle setup integer; the API stays float
   (`Fixed-point vertex stage <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point>`__).
-  Vertex shaders keep a float interface, so materials with one are slower there (:doc:`gfx3d/shader`).
+  Vertex shaders compute in ``scalar``, which is 16.16 fixed point in that build, so they join the integer stage without a conversion:
+  write constants as ``0.3_s`` and keep float out of them (uniforms converted once per frame). The demo3d scene builds take 0.37 to 0.65 times the instructions
+  on the RP2040, 6.9 → 7.9 to 8.9 → 13.7 fps on the PicoSystem (:ref:`shader-scalar`).
 - ``SHAPOGFX_ARCH_SPLIT_MUL64`` (automatic on Cortex-M0/M0+ and the ESP8266) builds 64-bit products without a library call.
 - **ESP8266:** ``SHAPOGFX_ARCH_WORD_LOADS`` (automatic) reads source pixels, bitmaps and glyphs from flash as 32-bit words; 8 and 16-bit loads from flash
   trap and are emulated (about 0.9 µs versus 0.09 µs).
@@ -291,6 +293,8 @@ Custom shaders are slow
 
 Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache misses and expensive functions evaluated every pixel (:doc:`gfx3d/shader`).
 
+- **On a core without an FPU, write vertex shaders in** ``scalar`` (16.16 fixed point with ``SHAPOGFX3D_FIXED_POINT=1``): a float operation there is a
+  library call of 50 to 100 cycles, and a vertex shader runs for every vertex. See "Slow on a core without an FPU" above and :ref:`shader-scalar`.
 - **Compute expensive values every few pixels and interpolate.** shader3d evaluates its 3D noise every 4 pixels; grassland3d computes the water's slope every 8 pixels
   and moved a noise lookup per 32 pixels (8 ms per frame on the P4) to a coarse grid.
 - **Reuse neighbors' results.** grassland3d's grass search starts near the hits of the left neighbor and the row above, and two pixels share one search (about 1.5 lookups per pixel).

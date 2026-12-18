@@ -193,7 +193,10 @@ of 50 to 100 cycles, and a kite of two triangles was measured at 60 us.
 
 With `SHAPOGFX3D_FIXED_POINT=1` all of it is integer. The public API does not
 change: positions, matrices and materials stay float, and existing scenes
-compile and draw as they are. What changes is where the conversion happens --
+compile and draw as they are. (The one exception is the interface of a vertex
+shader, whose numbers are 16.16 fixed point in this build so that the shader
+joins the integer stage without a conversion: see
+[The numbers of a vertex shader](10_custom_shaders.md#the-numbers-of-a-vertex-shader-scalarhpp).) What changes is where the conversion happens --
 once, at the boundary:
 
 - The current matrix is converted to fixed point (rotation and scale Q18,

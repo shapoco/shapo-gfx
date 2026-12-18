@@ -10,22 +10,25 @@ struct Shader {
   SpanShader span;       // nullptr: the standard rasterizer
   void *user = nullptr;  // passed to both
   uint32_t flags = 0;    // ShaderFlags
+  const char *scalarTag; // set by the header, not by the application (below)
 };
-using VertexShader = void (*)(const VertexShaderContext &ctx, const Vertex &in,
+using VertexShader = void (*)(const VertexShaderContext &ctx, const VertexIn &in,
                               uint16_t index, VertexOut &out);
 using SpanShader = void (*)(const SpanShaderContext &ctx, SpanArgs &args);
 namespace ShaderFlags { constexpr uint32_t UV = 1u << 0; }
 constexpr int SPAN_SHADER_MAX = 7;
 
-struct VertexOut { vec3f position, viewOffset, color; vec2f uv; };
+// scalar, vec2s, vec3s: float, vec2f, vec3f, or 16.16 fixed point (below)
+struct VertexIn { vec3s position, normal; vec2s uv; gfx2d::Color color; };  // = Vertex in a float build
+struct VertexOut { vec3s position, viewOffset, color; vec2s uv; };
 class VertexShaderContext {
  public:
   const Material &material; const mat4f &modelView; void *const user;
-  vec3f shade(const Vertex &) const; vec2f environmentUV(const Vertex &) const;
-  vec3f viewPosition(const vec3f &) const; vec3f viewNormal(const vec3f &) const;
-  vec3f tangent(uint16_t index, float *handedness = nullptr) const;  // VertexBuffer::tangents
-  colorf parallelLight() const; vec3f parallelLightDir() const;  // view space, the way the light travels
-  colorf environmentLight() const;
+  vec3s shade(const VertexIn &) const; vec2s environmentUV(const VertexIn &) const;
+  vec3s viewPosition(const vec3s &) const; vec3s viewNormal(const vec3s &) const;
+  vec3s tangent(uint16_t index, scalar *handedness = nullptr) const;  // VertexBuffer::tangents
+  vec3s parallelLight() const; vec3s parallelLightDir() const;  // r, g, b; view space, the way the light travels
+  vec3s environmentLight() const;
 };
 struct SpanArgs {
   void *row; PixelFormat format; BlendMode blend; uint8_t alpha64, ctx;
@@ -50,7 +53,7 @@ points and lines are drawn the standard way.
 ## Vertex shader
 
 `Shader::vertex` is called by `putPrimitive()` once per vertex and primitive, behind the
-vertex cache, with the vertex decoded to a `Vertex` whatever the form of the buffer. It
+vertex cache, with the vertex decoded to a `VertexIn` whatever the form of the buffer. It
 fills in
 
 | `VertexOut` | Initially | |
@@ -69,10 +72,61 @@ lights. `ctx.tangent(index, &w)` decodes the vertex's entry of the buffer's
 `tangents` (model space, unit length to about 1%; the handedness +1 or -1 in `w`),
 or returns {0, 0, 0} and +1 when the buffer has none: with the normal it gives the
 tangent frame of a [normal map](08_graphics3d.md#data-structures), which the shader
-may hand to its span shader through the color or uv (below). The interface is in floats in both builds: with `SHAPOGFX3D_FIXED_POINT` the
-vertices of materials with a vertex shader are converted on the way in and out, which is
-a library call per operation on a core without an FPU; other materials keep the
-integer stage.
+may hand to its span shader through the color or uv (below).
+
+### The numbers of a vertex shader (`scalar.hpp`)
+
+A vertex shader computes in `scalar` and its vectors `vec2s` and `vec3s`
+(`shapoco/gfx3d/scalar.hpp`, included by `shader.hpp`). In a float build they are
+`float`, `vec2f` and `vec3f` under other names, and `VertexIn` is `Vertex`. With
+`SHAPOGFX3D_FIXED_POINT=1` `scalar` is `gfx2d::fixed16q16`
+([Fixed-point numbers](03_basic_types.md#fixed-point-numbers-fixedhpp-optional)):
++-32768 in steps of 1/65536. The fixed-point vertex stage then hands its own numbers
+to the shader and takes the shader's back by shifts alone, and a shader written in
+these types runs without a float operation: on a core without an FPU a float interface
+costs a library call per operation, and the scene builds of the demo3d scenes take
+0.37 to 0.65 times the instructions on a Cortex-M0+ (see below). One source serves
+both builds when it keeps to the following:
+
+| | |
+|---|---|
+| Constants | `0.3_s`, `2_s` (`using namespace shapoco::gfx3d::literals`) or `scalar(0.3f)`: converted by the compiler. A `float` does not convert by itself (`x * 0.5f` does not compile in a fixed-point build); a whole number does (`x * 2`, `x > 0`) |
+| Operators | `+ - * /` and comparisons of `scalar`; `+ -` of vectors, a vector times a `scalar` |
+| Functions | `dot()`, `cross()`, `length()`, `normalize()`, `lerp()`, `clamp()`, `clamp01()`, `absolute()`, `squareRoot()`, `inverseSqrt()`, `floorInt()`, `roundInt()`. The last six also take a `float` in either build. (Not `abs()`, `sqrt()` or `floor()`: the C library's would take a fixed-point number as an `int` or a `double` without a word) |
+| Colors | `byteToUnit(c)`: a channel 0..255 as 0..1; `byteToUnit(c, k)`: the same times `k` (below 128) |
+| To and from float | `toScalar()`, `toVec2s()`, `toVec3s()`, `toFloat()`, `toVec2f()`, `toVec3f()`: conversions at run time (a library call each without an FPU), for uniforms that the application computes in float once per frame |
+
+In fixed point the shader has to mind the range, since nothing but the division
+saturates: a product or a sum beyond +-32768 wraps around, so `dot(v, v)` of a vector
+longer than 181 does. `length()` and `normalize()` sum their squares in 64 bits and
+take any vector (`length()` is limited to the range, `normalize()` is good to about 14
+bits and returns {0, 0, 0} for a zero vector); `dot()` and `cross()` sum their
+products in 64 bits and shift once. A division is two 32-bit divisions and good to
+about 15 bits; a time in seconds that only grows loses its use after 9 hours, so wrap
+it. A host build with `SHAPOGFX_FIXED_CHECK=1` counts the results that left the range
+(`gfx2d::fixedOverflowCount`): run the scene once with it. `modelView` and the
+material stay float in both builds.
+
+`SHAPOGFX3D_FIXED_POINT` must have the same value for the library and for the
+application, as the types of the interface depend on it. The CMake target and the
+ESP-IDF component pass it on to what links them; elsewhere it is defined for the whole
+build. A `Shader` holds a reference to a symbol that only a library with the same
+`scalar` defines (`scalarTag`, not to be set), so a program whose two halves disagree
+does not link (`undefined reference to SCALAR_IS_FLOAT` or `SCALAR_IS_FIXED_POINT`).
+
+Measured on the scene build of the demo3d scenes (PicoSystem, RP2040 at 250 MHz,
+240 x 240), against the float interface of 1.24.0:
+
+| Scene | Instructions (Cortex-M0+) | update | fps |
+|---|---|---|---|
+| Plant by the window | 18.7M -> 11.8M | 73.3 -> 56.6 ms | 6.9 -> 7.9 |
+| Snowy mountain | 21.8M -> 8.2M | 77.7 -> 38.8 ms | 8.9 -> 13.7 |
+| Nightmare city | 15.0M -> 9.7M | 59.2 -> 44.7 ms | 8.0 -> 9.1 |
+| Arowana tank | 18.3M -> 9.5M | 72.1 -> 46.2 ms | 9.6 -> 13.9 |
+
+A float build draws the same pictures as before, byte for byte; a fixed-point build
+differs from its predecessor in 0.04 to 2.1% of the pixels of the demo scenes
+(rounding of colors and of positions computed by the shaders).
 
 ## Span shader
 

@@ -46,10 +46,11 @@ Vertex Shaders
 
 .. code-block:: cpp
 
-   void vertexShader(const g3::VertexShaderContext &ctx, const g3::Vertex &in,
+   void vertexShader(const g3::VertexShaderContext &ctx, const g3::VertexIn &in,
                      uint16_t index, g3::VertexOut &out);
 
-Called once per vertex inside ``putPrimitive()`` (the vertex cache applies).
+Called once per vertex inside ``putPrimitive()`` (the vertex cache applies). ``VertexIn`` has the members of ``Vertex``
+(``position``, ``normal``, ``uv``, ``color``); its numbers and those of ``VertexOut`` are ``scalar`` (see :ref:`shader-scalar`).
 
 .. csv-table::
    :header: "``VertexOut``", "Initial value", "Description"
@@ -68,8 +69,65 @@ within about 1%; the handedness +1 or -1 in ``w``). Without tangents it returns 
 With the normal it gives the tangent frame of a normal map (``Material::normalMap``), which can be passed on
 to the span shader through ``color`` or ``uv``.
 
-The interface is float even with ``SHAPOGFX3D_FIXED_POINT=1``. Only vertices of materials with a vertex shader are converted,
-so those are slower on cores without an FPU.
+.. _shader-scalar:
+
+The Numbers of a Vertex Shader (``scalar``)
+--------------------------------------------------------------------------------
+
+A vertex shader computes in ``scalar`` and its vectors ``vec2s`` / ``vec3s`` (``shapoco/gfx3d/scalar.hpp``, included by ``shader.hpp``).
+In the default float build they are ``float``, ``vec2f`` and ``vec3f`` under other names, and ``VertexIn`` is ``Vertex``.
+With ``SHAPOGFX3D_FIXED_POINT=1`` ``scalar`` is a 16.16 fixed-point number (``gfx2d::fixed16q16``, ±32768 in steps of 1/65536),
+the same numbers the fixed-point vertex stage works in, so a shader runs without a single float library call on cores without an FPU.
+Written as below, one source serves both builds.
+
+.. code-block:: cpp
+
+   using namespace shapoco::gfx3d::literals;  // 0.3_s
+
+   // a leaf that sways and is lit from one side
+   static void leaf(const g3::VertexShaderContext &ctx, const g3::VertexIn &in,
+                    uint16_t, g3::VertexOut &out) {
+     const Uniforms &u = *(const Uniforms *)ctx.user;
+     out.position = in.position + u.sway * (in.position.y * 0.1_s);  // u.sway: vec3s
+     const g3::scalar lit = 0.4_s + 0.6_s * g3::clamp01(g3::dot(in.normal, u.light));
+     out.color = {g3::byteToUnit(g2::colorR(in.color), lit),
+                  g3::byteToUnit(g2::colorG(in.color), lit),
+                  g3::byteToUnit(g2::colorB(in.color), lit)};
+   }
+
+.. csv-table::
+   :header: "", "Description"
+
+   "Constants", "``0.3_s``, ``2_s`` or ``scalar(0.3f)``; converted at compile time. A ``float`` does not convert by itself (``x * 0.5f`` is a compile error in a fixed-point build), a whole number does (``x * 2``, ``x > 0``)"
+   "Operators", "``+ - * /`` and comparisons of ``scalar``; ``+ -`` of vectors and vector × ``scalar``"
+   "Functions", "``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``, ``clamp()``, ``clamp01()``, ``absolute()``, ``squareRoot()``, ``inverseSqrt()``, ``floorInt()``, ``roundInt()``. Do not use ``abs()``, ``sqrt()`` or ``floor()``: the C library's would silently take a fixed-point number as an ``int``"
+   "Colors", "``byteToUnit(c)`` turns a channel (0 to 255) into 0 to 1; ``byteToUnit(c, k)`` also multiplies by ``k`` (below 128)"
+   "Conversions", "``toScalar()``, ``toVec2s()``, ``toVec3s()``, ``toFloat()``, ``toVec2f()``, ``toVec3f()``. These convert at run time (a library call each without an FPU): use them once per frame for the uniforms, not per vertex"
+
+Things to keep in mind for the fixed-point build:
+
+- **Mind the range.** Nothing but the division saturates, so a sum or a product beyond ±32768 wraps around.
+  ``dot(v, v)`` overflows for a vector longer than 181; use ``length()`` and ``normalize()``, which take any vector.
+  Reorder expressions whose intermediate results are large (``d / (d + 7000)`` of a distance up to 30000 → compute with ``d / 2``).
+- **Check once on the PC.** A host build with ``-DSHAPOGFX_FIXED_CHECK=1`` counts every result that left the range in
+  ``shapoco::gfx2d::fixedOverflowCount``; run the scene with it and confirm the count stays 0.
+- **Precision.** A division and ``normalize()`` are good to about 14 to 15 bits, and 1/65536 is the smallest step: wrap a time in seconds that
+  only grows (after 9 hours it leaves the range), and scale very small factors up before multiplying.
+- **Pass uniforms as** ``scalar`` / ``vec3s``. Convert the eye position, the time and the like once per frame (``toVec3s(eye)``).
+  ``ctx.modelView`` and the material stay float in both builds.
+- **Build the application with the same** ``SHAPOGFX3D_FIXED_POINT`` **as the library.** CMake (``target_link_libraries(... shapogfx)``) and ESP-IDF pass
+  it on; with PlatformIO / Arduino put it in the global build flags. A mismatch stops at link time
+  (``undefined reference to ... SCALAR_IS_FLOAT`` / ``SCALAR_IS_FIXED_POINT``).
+
+The four demo3d scenes on the PicoSystem (RP2040, 250 MHz, 240 x 240) with their 16 vertex shaders in ``scalar``, against the float interface of 1.24.0:
+
+.. csv-table::
+   :header: "Scene", "Scene build (instructions, Cortex-M0+)", "update", "fps"
+
+   "Plant by the window", "18.7M → 11.8M", "73.3 → 56.6 ms", "6.9 → 7.9"
+   "Snowy mountain", "21.8M → 8.2M", "77.7 → 38.8 ms", "8.9 → 13.7"
+   "Nightmare city", "15.0M → 9.7M", "59.2 → 44.7 ms", "8.0 → 9.1"
+   "Arowana tank", "18.3M → 9.5M", "72.1 → 46.2 ms", "9.6 → 13.9"
 
 Span Shaders
 ================================================================================

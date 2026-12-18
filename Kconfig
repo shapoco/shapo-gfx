@@ -198,7 +198,9 @@ menu "ShapoGFX"
             default n
             help
                 For cores without an FPU. Pictures are not pixel-identical
-                to the float path.
+                to the float path. The numbers of a vertex shader (scalar)
+                become 16.16 fixed point; passed on to the components that
+                require this one.
 
         config SHAPOGFX3D_CORRECT_PERSPECTIVE
             int "Perspective correction level"

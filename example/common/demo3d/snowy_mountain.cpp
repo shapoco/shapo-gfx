@@ -91,14 +91,13 @@ void skySpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // there (green: up to 191; from 192 the glacier, 255 its middle); the vertex
 // shader adds the haze (blue).
 
-void groundVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void groundVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f d = in.position - u.eye;
-  const float dist = squareRoot(dot(d, d));
+  const scalar dist = lengthOf(in.position - u.vsEye);
   // Thicker far away, and low down: the air is clear high up
-  const float low = clamp01(1.0f - in.position.y * (1.0f / 7.5f));
-  const float haze = clamp01(dist / (dist + 9.0f) * low * low * 1.3f);
-  out.color = {(float)g2::colorR(in.color) * (1.0f / 255), (float)g2::colorG(in.color) * (1.0f / 255), haze};
+  const scalar low = clamp01(1_s - in.position.y * scalar(1.0f / 7.5f));
+  const scalar haze = clamp01(dist / (dist + 9_s) * low * low * 1.3_s);
+  out.color = {byteToUnit(g2::colorR(in.color)), byteToUnit(g2::colorG(in.color)), haze};
 }
 
 // Rock, snow or ice by the noise (two sizes, at the place given by uv)
@@ -163,8 +162,8 @@ void groundSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // at, the sizes drifting at their own speeds; lit (red) from above, darker
 // where they are thin
 
-void cloudVertex(const g3::VertexShaderContext &, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
-  out.color = {(float)g2::colorR(in.color) * (1.0f / 255), (float)g2::colorG(in.color) * (1.0f / 255), 0};
+void cloudVertex(const g3::VertexShaderContext &, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  out.color = {byteToUnit(g2::colorR(in.color)), byteToUnit(g2::colorG(in.color)), 0};
 }
 
 void cloudSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -299,6 +298,7 @@ void SnowyMountain::build(g3::Graphics3D &r, float t) {
   const Take &take = TAKES[((take_ % TAKE_COUNT) + TAKE_COUNT) % TAKE_COUNT];
   const float k = ease(t * (1.0f / MOVE_SECONDS)) * 0.6f + clamp01(t * (1.0f / MOVE_SECONDS)) * 0.4f;
   u.eye = lerp(take.eye0, take.eye1, k);
+  u.vsEye = toVec3s(u.eye);
   const vec3f at = lerp(take.at0, take.at1, k);
   const float fov = take.fov0 + (take.fov1 - take.fov0) * k;
 

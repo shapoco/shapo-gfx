@@ -20,15 +20,21 @@ enum { PAINT_TREE, PAINT_ROCK, PAINT_FLOWER };
 // The models near the camera get the cloud shadow and the haze of everything
 // around them: a vertex shader puts them over the renderer's lighting, one
 // value of each per object (neutral while the pictures are painted)
+// (the vertex shaders compute with g3::scalar: float, or fixed point where
+// the library's vertex stage is)
+using g3::scalar;
+using g3::vec3s;
+using namespace g3::literals;
 struct ObjectShade {
   colorf tint = {1, 1, 1, 1}, haze = {0, 0, 0, 1};  // color x tint + haze
+  vec3s vsTint = {1, 1, 1}, vsHaze = {0, 0, 0};     // the same for the shader
 };
 ObjectShade g_objectShade;
-void shadeObject(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t,
+void shadeObject(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t,
                  g3::VertexOut &out) {
   const ObjectShade &o = *(const ObjectShade *)ctx.user;
-  const vec3f c = ctx.shade(in);
-  out.color = {c.x * o.tint.r + o.haze.r, c.y * o.tint.g + o.haze.g, c.z * o.tint.b + o.haze.b};
+  const vec3s c = ctx.shade(in);
+  out.color = {c.x * o.vsTint.x + o.vsHaze.x, c.y * o.vsTint.y + o.vsHaze.y, c.z * o.vsTint.z + o.vsHaze.z};
 }
 const g3::Shader SHADER_OBJECT = {shadeObject, nullptr, &g_objectShade};
 // For the object at p, put next
@@ -37,6 +43,8 @@ void setObjectShade(const Frame &f, const vec3f &p, float dist) {
   const float h = f.haze(dist), k = 1.0f - h;
   g_objectShade.tint = {t.r * k, t.g * k, t.b * k, 1};
   g_objectShade.haze = {f.hazeColor.r * h, f.hazeColor.g * h, f.hazeColor.b * h, 1};
+  g_objectShade.vsTint = g3::toVec3s({g_objectShade.tint.r, g_objectShade.tint.g, g_objectShade.tint.b});
+  g_objectShade.vsHaze = g3::toVec3s({g_objectShade.haze.r, g_objectShade.haze.g, g_objectShade.haze.b});
 }
 
 const g3::Material MAT_BARK = {{0.35f, 0.29f, 0.23f, 1}, {0.35f, 0.29f, 0.23f, 1}, nullptr,
@@ -55,23 +63,23 @@ const g3::Material MAT_STEM = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr, g3::BlendMod
 // over it, which is linear in the model's position (`above` meters at the
 // model's origin, `perModel` per unit of x, y and z).
 struct RockShade {
-  colorf tint, haze;     // as ObjectShade
-  colorf ground;         // lit, divided by the texture's average, with the tint's share of haze
-  vec3f perModel;
-  float above;
-  float invBand;         // 1 / the height at which the stone is bare
+  vec3s tint, haze;      // as ObjectShade
+  vec3s ground;          // lit, divided by the texture's average, with the tint's share of haze
+  vec3s perModel;
+  scalar above;
+  scalar invBand;        // 1 / the height at which the stone is bare
 };
 RockShade g_rockShade;
-void shadeRock(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void shadeRock(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const RockShade &o = *(const RockShade *)ctx.user;
-  const vec3f c = ctx.shade(in);
+  const vec3s c = ctx.shade(in);
   // The edge is uneven: the alpha of the vertex color, 0..255, is a noise
-  const float uneven = g2::colorA(in.color) * (0.9f / 255.0f) - 0.35f;
-  const float t = clampf((o.above + g3::dot(o.perModel, in.position)) * o.invBand - uneven, 0, 1);
-  const float w = t * t * (3.0f - 2.0f * t);
-  auto mix = [&](float stone, float ground, float tint, float haze) { return lerp(ground, stone * tint, w) + haze; };
-  out.color = {mix(c.x, o.ground.r, o.tint.r, o.haze.r), mix(c.y, o.ground.g, o.tint.g, o.haze.g),
-               mix(c.z, o.ground.b, o.tint.b, o.haze.b)};
+  const scalar uneven = scalar((int)g2::colorA(in.color)) * scalar(0.9f / 255.0f) - 0.35_s;
+  const scalar t = g3::clamp((o.above + g3::dot(o.perModel, in.position)) * o.invBand - uneven, 0_s, 1_s);
+  const scalar w = t * t * (3_s - 2_s * t);
+  auto mix = [&](scalar stone, scalar ground, scalar tint, scalar haze) { return lerp(ground, stone * tint, w) + haze; };
+  out.color = {mix(c.x, o.ground.x, o.tint.x, o.haze.x), mix(c.y, o.ground.y, o.tint.y, o.haze.y),
+               mix(c.z, o.ground.z, o.tint.z, o.haze.z)};
 }
 const g3::Shader SHADER_ROCK = {shadeRock, nullptr, &g_rockShade};
 constexpr colorf STONE = {0.83f, 0.79f, 0.73f, 1}, MOSS = {0.42f, 0.52f, 0.20f, 1};
@@ -556,15 +564,15 @@ void Flora::setRockShade(const Frame &f, const Rock &k, const vec3f &foot, const
   RockShade &o = g_rockShade;
   const colorf t = f.shadowTint(cover), g = Grass::averageColor(f, n, cover, sand, patch);
   const float h = f.haze(dist), clear = 1.0f - h;
-  o.tint = {t.r * clear, t.g * clear, t.b * clear, 1};
-  o.haze = {f.hazeColor.r * h, f.hazeColor.g * h, f.hazeColor.b * h, 1};
-  o.ground = {g.r * clear / stoneMean_.r, g.g * clear / stoneMean_.g, g.b * clear / stoneMean_.b, 1};
+  o.tint = g3::toVec3s({t.r * clear, t.g * clear, t.b * clear});
+  o.haze = g3::toVec3s({f.hazeColor.r * h, f.hazeColor.g * h, f.hazeColor.b * h});
+  o.ground = g3::toVec3s({g.r * clear / stoneMean_.r, g.g * clear / stoneMean_.g, g.b * clear / stoneMean_.b});
   // The height over the ground's plane at a point of the model, which is
   // scaled, turned by the yaw and moved
   const float sx = n.x / n.y, sz = n.z / n.y, c = std::cos(k.yaw), s = std::sin(k.yaw);
-  o.perModel = {k.size.x * (sx * c - sz * s), k.size.y, k.size.z * (sx * s + sz * c)};
-  o.above = k.pos.y - foot.y;
-  o.invBand = 1.0f / (0.10f + 0.32f * k.size.y);
+  o.perModel = g3::toVec3s({k.size.x * (sx * c - sz * s), k.size.y, k.size.z * (sx * s + sz * c)});
+  o.above = g3::toScalar(k.pos.y - foot.y);
+  o.invBand = g3::toScalar(1.0f / (0.10f + 0.32f * k.size.y));
 }
 
 void Flora::putRock(g3::Graphics3D &r, const Rock &k) const {

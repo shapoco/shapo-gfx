@@ -36,6 +36,7 @@ class SnowyMountain : public Scene {
   struct Uniforms {
     float time = 0;
     vec3f eye = {};
+    vec3s vsEye = {};  // (for the vertex shaders, in their numbers)
     // The sky: its table's entry at the screen's row y is skyAt + skyPerRow * y
     float skyAt = 0, skyPerRow = 0;
     int32_t cloudDrift[2] = {};  // of the clouds' two sizes of noise, as SpanArgs::u

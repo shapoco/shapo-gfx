@@ -35,7 +35,7 @@ static uint16_t tex16[16 * 16], texA[16 * 16];
 static const g3::Texture T16 = {Pf::RGB565_SWAPPED, 16, 16, 32, tex16};
 static const g3::Texture TA = {Pf::ARGB4444, 16, 16, 32, texA};
 
-static void vsStandard(const g3::VertexShaderContext &ctx, const g3::Vertex &in,
+static void vsStandard(const g3::VertexShaderContext &ctx, const g3::VertexIn &in,
                        uint16_t, g3::VertexOut &out) {
   out.color = ctx.shade(in);
   if (ctx.material.flags & g3::MaterialFlags::ENV_MAP) {
@@ -269,7 +269,7 @@ static void beginScreen(g3::Graphics3D &r) {
 
 #if SHAPOGFX3D_TEXTURE
 // The vertex shader's own coordinates reach the span shader as they are
-static void vsPosition(const g3::VertexShaderContext &, const g3::Vertex &in,
+static void vsPosition(const g3::VertexShaderContext &, const g3::VertexIn &in,
                        uint16_t, g3::VertexOut &out) {
   out.uv = {in.position.x * 10 - 300, in.position.y * 10};
 }
@@ -368,12 +368,12 @@ static void testSetTexture() {
 #endif
 
 // Position, view offset, color and the index of the vertex
-static void vsMove(const g3::VertexShaderContext &ctx, const g3::Vertex &in,
+static void vsMove(const g3::VertexShaderContext &ctx, const g3::VertexIn &in,
                    uint16_t index, g3::VertexOut &out) {
   const int *const mode = (const int *)ctx.user;
   seen.ok &= index < 4 && in.position.x == ((index == 1 || index == 2) ? W : 0);
   seen.calls++;
-  out.position = in.position * 0.5f;  // the upper left quarter
+  out.position = in.position * g3::scalar(0.5f);  // the upper left quarter
   if (*mode == 1) out.viewOffset = {W / 2, -H / 2, 0};
   if (*mode == 2) out.position.z = 0;  // in front of the near plane
   out.color = {2, -1, 1};              // limited to 0..1
@@ -410,13 +410,14 @@ static void testVertexShader() {
 
 // The tangents of the buffer being drawn (VertexBuffer::tangents), and none
 // for a buffer without them; the color shows them
-static g3::vec3f gotTangent[4];
-static float gotHandedness[4];
-static void vsTangent(const g3::VertexShaderContext &ctx, const g3::Vertex &,
+static g3::vec3s gotTangent[4];
+static g3::scalar gotHandedness[4];
+static void vsTangent(const g3::VertexShaderContext &ctx, const g3::VertexIn &,
                       uint16_t index, g3::VertexOut &out) {
+  using namespace g3::literals;
   if (index < 4) gotTangent[index] = ctx.tangent(index, &gotHandedness[index]);
-  const g3::vec3f t = ctx.tangent(index);
-  out.color = {0.5f + 0.5f * t.x, 0.5f + 0.5f * t.y, 0.5f + 0.5f * t.z};
+  const g3::vec3s t = ctx.tangent(index);
+  out.color = {0.5_s + 0.5_s * t.x, 0.5_s + 0.5_s * t.y, 0.5_s + 0.5_s * t.z};
 }
 static void testTangents() {
   static const g3::Shader s = {vsTangent, nullptr, nullptr};
@@ -444,8 +445,12 @@ static void testTangents() {
       const g3::vec3f want = withTangents ? g3::vec3f{tangents[i].xyz[0] / 127.0f, tangents[i].xyz[1] / 127.0f,
                                                       tangents[i].xyz[2] / 127.0f}
                                           : g3::vec3f{0, 0, 0};
-      CHECK(gotTangent[i].x == want.x && gotTangent[i].y == want.y && gotTangent[i].z == want.z);
-      CHECK_EQ(gotHandedness[i], withTangents && tangents[i].w < 0 ? -1.0f : 1.0f);
+      // (1/127 is a little off in 16.16)
+      const g3::vec3f got = g3::toVec3f(gotTangent[i]);
+      const float tol = SHAPOGFX3D_FIXED_POINT ? 1e-3f : 0.0f;
+      CHECK(std::fabs(got.x - want.x) <= tol && std::fabs(got.y - want.y) <= tol &&
+            std::fabs(got.z - want.z) <= tol);
+      CHECK_EQ(g3::toFloat(gotHandedness[i]), withTangents && tangents[i].w < 0 ? -1.0f : 1.0f);
     }
     // Without tangents the color is mid grey all over; with them it runs
     // from vertex to vertex

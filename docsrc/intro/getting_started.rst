@@ -95,7 +95,7 @@ In either case, list it in ``REQUIRES`` of the components that use ShapoGFX.
    idf_component_register(SRCS "app_main.cpp" REQUIRES shapo-gfx)
 
 Compile-time options are set under "ShapoGFX" in ``idf.py menuconfig``. Symbol names are the macro names prefixed with
-``CONFIG_``; in ``sdkconfig.defaults`` write them as follows. The pixel formats and ``SHAPOGFX_COORD_BITS`` are
+``CONFIG_``; in ``sdkconfig.defaults`` write them as follows. The pixel formats, ``SHAPOGFX_COORD_BITS`` and ``SHAPOGFX3D_FIXED_POINT`` are
 passed with the same values to components that ``REQUIRES`` it, so they cannot disagree between translation units.
 
 .. code-block:: kconfig
@@ -193,6 +193,7 @@ Compile-time options
    "``SHAPOGFX3D_GOURAUD``", "1", "0 gives flat shading (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_BLEND``", "1", "0 removes translucency and draws everything opaque (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 removes the line / point primitives (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_FIXED_POINT``", "0", "1 does the vertex stage and the primitive setup in fixed point, for cores without an FPU. The API stays float except for the numbers of a vertex shader (``scalar``), which become 16.16 fixed point: **an application with vertex shaders must be compiled with the same value** (CMake and ESP-IDF pass it on; a mismatch does not link; :doc:`../gfx3d/shader`)"
    "``SHAPOGFX3D_SHADER``", "0", "1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_STACK_DEPTH``", "16", "Depth of the matrix stack (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_VCACHE_SIZE``", "64", "Number of vertex cache entries (power of two; ``gfx3d.cpp`` only)"

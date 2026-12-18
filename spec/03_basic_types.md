@@ -216,23 +216,37 @@ directly.
 bits; `gfx2d.hpp` does not include the header. Aliases: `fixed16q16`, `fixed8q24`,
 `fixed14q18`, `fixed2q30` (all on `int32_t`).
 
-- Values of one format add, subtract, multiply, negate and compare with the operators.
-  The product of two 32-bit values is taken in 64 bits and shifted back by `S`
-  (built from 16-bit halves on the Cortex-M0+, without a library call). `<<` and `>>`
-  shift the raw value. Nothing saturates (a sum overflows as that of the integer
-  does), and there is no division operator.
-- An `int` converts implicitly (`x * 2`, `x + 1`, `x < 0`; a multiplication by an
-  `int` is a plain integer one). A `float` converts only explicitly
-  (`fixed16q16(0.3f)`, rounded to nearest), and so does another format (the fraction
+- Values of one format add, subtract, multiply, divide, negate and compare with the
+  operators. The product of two 32-bit values is taken in 64 bits and shifted back by
+  `S` (built from 16-bit halves on the Cortex-M0+, without a library call). `<<` and
+  `>>` shift the raw value. `a / b` is two 32-bit divisions for a 32-bit format of 16
+  fraction bits or fewer (exact while |b| < 2^(32 - S) raw, good to about 31 - S bits
+  beyond) and a 64-bit division otherwise; it is limited to the range, and 0 for a
+  divisor of 0. Nothing else saturates: a sum or a product overflows as that of the
+  integer does.
+- A whole number converts implicitly (`x * 2`, `x + 1`, `x < 0`, `x / 3`; these
+  work on the raw value with a plain integer operation). A `float` converts only
+  explicitly (`fixed16q16(0.3f)`, rounded to nearest): `x * 0.5f` and
+  `fixed16q16 y = 0.5f` do not compile, as they would otherwise be cut down to a
+  whole number without a word. Another format converts explicitly too (the fraction
   bits are shifted; the rest must fit). `fromRaw()`, `toFloat()`, `toInt()` (towards
   minus infinity) and `to<F>()` are the other conversions. The default constructor
   leaves the value uninitialized.
 - `mulWide(a, b)` is the exact product of two 32-bit formats as a
   `fixed<int64_t, Sa + Sb>`, to be summed and narrowed once (`.to<F>()`): a matrix
-  row or a dot product. `abs()`.
+  row or a dot product.
+- `absolute()`, `clamp()`, `clamp01()`, `lerp()`, `floorInt()`, `roundInt()`,
+  `squareRoot()` (an integer root, bit by bit: no division, to 16 significant bits)
+  and `inverseSqrt()` (the root and a division). They are not named after the C
+  library's functions, which would accept a fixed-point number through its conversion
+  to `int`.
+- `SHAPOGFX_FIXED_CHECK=1` (for a host build) counts in `fixedOverflowCount` every
+  sum, difference, product, narrowing and quotient that did not fit its format.
 
 The fixed-point vertex stage of the 3D renderer holds its values in this type
-([Fixed-point vertex stage](12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point)).
+([Fixed-point vertex stage](12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point)),
+and `fixed16q16` is the `scalar` of a vertex shader in such a build
+([The numbers of a vertex shader](10_custom_shaders.md#the-numbers-of-a-vertex-shader-scalarhpp)).
 
 ## Hashes and noise (`noise.hpp`, optional)
 

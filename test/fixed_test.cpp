@@ -11,6 +11,7 @@
 #include "shapoco/gfx2d/fixed.hpp"
 #include "shapoco/gfx2d/gfx2d.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
+#include "shapoco/gfx3d/scalar.hpp"
 
 using namespace shapoco::gfx2d;
 using namespace shapoco::gfx2d::detail;
@@ -300,7 +301,16 @@ static void testFixedType() {
                 "towards minus infinity");
   static_assert(fixed8q24(fixed16q16(0.5f)).raw == 1 << 23, "more fraction bits");
   static_assert(fixed16q16(fixed8q24(0.5f)).raw == 1 << 15, "fewer fraction bits");
-  static_assert(abs(fixed16q16(-2)) == fixed16q16(2), "abs");
+  static_assert(absolute(fixed16q16(-2)) == fixed16q16(2), "absolute");
+  static_assert(clamp01(fixed16q16(1.5f)) == fixed16q16(1) && clamp01(fixed16q16(-3)) == fixed16q16(0), "clamp01");
+  static_assert(floorInt(fixed16q16(-1.5f)) == -2 && roundInt(fixed16q16(-1.5f)) == -2 &&
+                    roundInt(fixed16q16(1.4f)) == 1 && roundInt(fixed16q16(-1.4f)) == -1,
+                "to whole numbers");
+  static_assert(fixed16q16(3) / fixed16q16(4) == fixed16q16(0.75f) && fixed16q16(-3) / 4 == fixed16q16(-0.75f) &&
+                    1 / fixed16q16(-8) == fixed16q16(-0.125f),
+                "division");
+  static_assert(squareRoot(fixed16q16(16)) == fixed16q16(4) && squareRoot(fixed16q16(-1)) == fixed16q16(0),
+                "square root");
   static_assert(sizeof(fixed16q16) == 4 && std::is_trivially_copyable<fixed16q16>::value,
                 "an int in a struct");
   CHECK(fixed16q16(1.5f).toFloat() == 1.5f);
@@ -320,14 +330,99 @@ static void testFixedType() {
     bad += (fa < fb) != (a < b);
   }
   CHECK_EQ(bad, 0);
+  // The division against 64 bits: exact while the divisor is below 1.0 in
+  // 16.16, to 15 bits beyond; limited to the range; 0 by 0
+  int badDiv = 0;
+  for (int i = 0; i < 20000; i++) {
+    const int32_t a = (int32_t)rand64(seed) >> (rand64(seed) % 20);
+    int32_t b = (int32_t)rand64(seed) >> (rand64(seed) % 28);
+    if (b == 0) b = 1;
+    const int64_t num = (int64_t)a * 65536;
+    int64_t want = (num < 0) != (b < 0) ? -((num < 0 ? -num : num) / (b < 0 ? -(int64_t)b : b))
+                                        : (num < 0 ? -num : num) / (b < 0 ? -(int64_t)b : b);
+    want = want > INT32_MAX ? INT32_MAX : (want < -INT32_MAX ? -INT32_MAX : want);
+    const int64_t got = (fixed16q16::fromRaw(a) / fixed16q16::fromRaw(b)).raw;
+    const int64_t err = got > want ? got - want : want - got;
+    const int64_t mag = want < 0 ? -want : want;
+    const bool small = (b < 0 ? -(int64_t)b : b) < 65536;
+    badDiv += small ? err != 0 : err > (mag >> 14) + 2;
+  }
+  CHECK_EQ(badDiv, 0);
+  CHECK((fixed16q16(5) / fixed16q16(0)).raw == 0);
+  CHECK((fixed16q16(30000) / fixed16q16(0.25f)).raw == INT32_MAX);
+  // Roots, to 16 significant bits
+  int badRoot = 0;
+  for (int i = 0; i < 20000; i++) {
+    const int32_t a = (int32_t)(rand64(seed) & 0x7FFFFFFF) >> (rand64(seed) % 30);
+    const double x = a / 65536.0;
+    const double r = squareRoot(fixed16q16::fromRaw(a)).raw / 65536.0;
+    badRoot += std::fabs(r - std::sqrt(x)) > std::sqrt(x) * 4e-5 + 2.0 / 65536;
+    if (a > 16) {  // (1 / sqrt(x) within the range)
+      const double q = inverseSqrt(fixed16q16::fromRaw(a)).raw / 65536.0;
+      // (the root itself is a whole number of 1/65536)
+      badRoot += std::fabs(q - 1 / std::sqrt(x)) > (1 / std::sqrt(x)) * (2e-4 + 1.5 / std::sqrt(a * 65536.0)) + 2.0 / 65536;
+    }
+  }
+  CHECK_EQ(badRoot, 0);
   // A sum of exact products, narrowed once: a matrix row
   const fixed14q18 m = fixed14q18(0.75f);
   const fixed16q16 x = fixed16q16(100), y = fixed16q16(-40);
   CHECK((mulWide(m, x) + mulWide(m, y)).to<fixed16q16>() == fixed16q16(45));
 }
 
+// scalar and its vectors (scalar.hpp) against float: the same in a float
+// build, close in a fixed-point one
+static void testScalar() {
+  namespace g3 = shapoco::gfx3d;
+  using namespace g3::literals;
+  using g3::scalar;
+  using g3::vec3s;
+#if SHAPOGFX3D_FIXED_POINT
+  static_assert(std::is_same<scalar, fixed16q16>::value, "16.16");
+  const float tol = 1.0f / 4096;
+#else
+  static_assert(std::is_same<scalar, float>::value && std::is_same<vec3s, g3::vec3f>::value, "float");
+  const float tol = 1e-6f;
+#endif
+  CHECK(std::fabs(g3::toFloat(0.3_s) - 0.3f) <= 1.0f / 65536 && 2_s == scalar(2));
+  CHECK(std::fabs(g3::toFloat(g3::byteToUnit(255)) - 1.0f) <= 1e-6f && g3::byteToUnit(0) == 0_s);
+  uint64_t seed = 0xA0761D6478BD642Full;
+  auto rnd = [&seed](float range) { return ((int)(rand64(seed) % 20001) - 10000) * (range / 10000); };
+  int bad = 0;
+  for (int i = 0; i < 5000; i++) {
+    // Short vectors, whose products fit 16.16, and long ones for what is safe
+    // at any length
+    const g3::vec3f fa = {rnd(8), rnd(8), rnd(8)}, fb = {rnd(8), rnd(8), rnd(8)};
+    const vec3s a = g3::toVec3s(fa), b = g3::toVec3s(fb);
+    const float t = rnd(1);
+    auto near = [&](scalar got, float want, float scale) { return std::fabs(g3::toFloat(got) - want) <= tol * scale; };
+    auto near3 = [&](const vec3s &got, const g3::vec3f &want, float scale) {
+      return near(got.x, want.x, scale) && near(got.y, want.y, scale) && near(got.z, want.z, scale);
+    };
+    bad += !near(dot(a, b), dot(fa, fb), 64);
+    bad += !near3(cross(a, b), cross(fa, fb), 64);
+    bad += !near3(a + b * scalar(t), fa + fb * t, 16);
+    bad += !near3(lerp(a, b, g3::toScalar(t)), lerp(fa, fb, t), 32);
+    bad += !near(g3::clamp01(a.x), g3::clamp01(fa.x), 1);
+    bad += !near(g3::absolute(a.x) / (g3::absolute(b.y) + 1_s), std::fabs(fa.x) / (std::fabs(fb.y) + 1), 16);
+    const g3::vec3f fl = fa * 2000.0f;
+    const vec3s l = g3::toVec3s(fl);
+    const float len = std::sqrt(dot(fl, fl));
+    if (len > 1) {
+      bad += !near(length(l), len, len * 0.25f + 8);
+      bad += !near3(normalize(l), fl * (1 / len), 2);
+    }
+    bad += g3::roundInt(a.x) != (int)(fa.x + (fa.x < 0 ? -0.5f : 0.5f)) && std::fabs(fa.x - std::round(fa.x)) < 0.49f;
+    bad += g3::floorInt(a.x) != (int)std::floor(fa.x) && std::fabs(fa.x - std::round(fa.x)) > 0.01f;
+  }
+  CHECK_EQ(bad, 0);
+  const vec3s zero = normalize(vec3s{0, 0, 0});
+  CHECK(zero.x == 0_s && zero.y == 0_s && zero.z == 0_s);
+}
+
 void testFixed() {
   testFixedType();
+  testScalar();
   testDivision();
   testMulShift();
   testConversions();

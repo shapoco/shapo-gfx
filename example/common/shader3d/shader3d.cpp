@@ -28,9 +28,12 @@ constexpr g2::Color BUTTON = g2::makeColor(112, 112, 116);
 constexpr g2::Color RIM = g2::makeColor(188, 188, 192);
 
 // The arrow is lit from the eye, not by the light it stands for
-void arrowColor(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
-  const float l = 0.45f + 0.55f * larger(0.0f, ctx.viewNormal(in.normal).z);
-  out.color = {1.0f * l, 0.80f * l, 0.16f * l};
+void arrowColor(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  using g3::scalar;
+  using namespace g3::literals;
+  const scalar facing = ctx.viewNormal(in.normal).z;
+  const scalar l = 0.45_s + 0.55_s * (facing > 0_s ? facing : 0_s);
+  out.color = {1_s * l, 0.80_s * l, 0.16_s * l};
 }
 const g3::Shader ARROW_SHADER = {arrowColor, nullptr};
 g3::Material arrowMaterial() {

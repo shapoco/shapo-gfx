@@ -40,7 +40,8 @@ takes its working memory from an arena you hand it.
   buffer; Gouraud shading, textures in any format, environment mapping,
   alpha/additive blending, perspective-correct texturing, built-in shapes,
   static scene graphs with a visitor hook for animation, custom vertex and
-  span shaders (optional)
+  span shaders (optional; vertex shaders in a number type that is float or
+  16.16 fixed point, one source for cores with and without an FPU)
 - Stream rendering in 3D: a frame is rendered top to bottom into a ring of
   short strips (`StripQueue`) that go out to the panel by DMA as they are
   drawn, by any core; a few small DMA buffers keep the throughput of tall

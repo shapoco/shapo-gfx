@@ -83,16 +83,19 @@ void put(g3::Graphics3D &r, const g3::Node &node, const g3::Material &mat) {
 }
 
 // e^-x for x >= 0, to a few percent (enough for fog)
-inline float expNeg(float x) {
-  if (x > 16.0f) return 0.0f;
-  return inverse(1.0f + x * (1.0f + x * (0.5f + x * (1.0f / 6 + x * (1.0f / 24)))));
+template <typename S>
+inline S expNeg(S x) {
+  if (x > S(16)) return S(0);
+  return inverse(S(1) + x * (S(1) + x * (S(0.5f) + x * (S(1.0f / 6) + x * S(1.0f / 24)))));
 }
-// The fog between the eye and p: thick down low, thin high up
-inline float hazeOf(const vec3f &eye, const vec3f &p) {
-  const vec3f d = p - eye;
-  const float dist = squareRoot(dot(d, d));
-  const float y = p.y > 0 ? p.y : 0.0f;
-  return 1.0f - expNeg(dist * M::FOG_DENSITY * expNeg(y * (1.0f / M::FOG_HEIGHT)));
+// The fog between the eye and p: thick down low, thin high up. (For the
+// scene's floats and for the vertex shaders' numbers.)
+template <typename V>
+inline auto hazeOf(const V &eye, const V &p) {
+  using S = decltype(p.y);
+  const S dist = lengthOf(p - eye);
+  const S y = p.y > S(0) ? p.y : S(0);
+  return S(1) - expNeg(dist * S(M::FOG_DENSITY) * expNeg(y * S(1.0f / M::FOG_HEIGHT)));
 }
 // The haze of a span (blue) at pixel m, 0..32
 inline uint32_t hazeAt(const g3::SpanArgs &a, int m) {
@@ -118,12 +121,13 @@ inline uint32_t grainAt(int32_t x, int32_t y) { return M::GRAIN[(y & 63) << 6 | 
 // The overcast: noise of two sizes that drifts, lit from below by the city
 // (red) and hazy far away (blue)
 
-void ceilingVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void ceilingVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const vec3f d = in.position - u.eye;
-  const float dist = squareRoot(dot(d, d));
-  out.color = {(float)g2::colorR(in.color) * (1.0f / 255), 0, dist / (dist + 7000.0f)};
-  out.uv = {in.uv.x * 1.5f, in.uv.y * 1.5f};
+  // (dist / (dist + 7000), of halves: the far rim is beyond 25000 m, and the
+  // sum would leave the range of a 16.16 number)
+  const scalar half = lengthOf(in.position - u.vsEye) / 2;
+  out.color = {byteToUnit(g2::colorR(in.color)), 0, half / (half + 3500_s)};
+  out.uv = {in.uv.x * 1.5_s, in.uv.y * 1.5_s};
 }
 
 void ceilingSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -164,10 +168,9 @@ void ceilingSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // (TOWER_DISTANCE m); uv: bays across, floors up (the top is floor
 // TOWER_TOP)
 
-void towerVertex(const g3::VertexShaderContext &, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
-  out.color = {(float)g2::colorR(in.color) * (1.0f / 255), (float)g2::colorG(in.color) * (1.0f / 255),
-               (float)g2::colorB(in.color) * (1.0f / 255)};
-  out.uv = {in.uv.x * M::FACADE_UV_DIV, in.uv.y * M::FACADE_UV_DIV};
+void towerVertex(const g3::VertexShaderContext &, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  out.color = {byteToUnit(g2::colorR(in.color)), byteToUnit(g2::colorG(in.color)), byteToUnit(g2::colorB(in.color))};
+  out.uv = {in.uv.x * scalar(M::FACADE_UV_DIV), in.uv.y * scalar(M::FACADE_UV_DIV)};
 }
 
 // Texture coordinates along a span, corrected for the perspective: the
@@ -264,9 +267,9 @@ void towerSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // ---------------------------------------------------------------------------
 // The road. Its place in meters (u = x, v = -z); the haze (blue).
 
-void roadVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void roadVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  out.color = {0, 0, hazeOf(u.eye, in.position)};
+  out.color = {0, 0, hazeOf(u.vsEye, in.position)};
   out.uv = {in.position.x, -in.position.z};
 }
 
@@ -470,19 +473,18 @@ void roadSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
 // turns to the camera where the normal's x gives a radius (its y: the
 // middle of u).
 
-void glowVertex(const g3::VertexShaderContext &, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
-  out.color = {(float)g2::colorR(in.color) * (1.0f / 255), (float)g2::colorG(in.color) * (1.0f / 255),
-               (float)g2::colorB(in.color) * (1.0f / 255)};
+void glowVertex(const g3::VertexShaderContext &, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
+  out.color = {byteToUnit(g2::colorR(in.color)), byteToUnit(g2::colorG(in.color)), byteToUnit(g2::colorB(in.color))};
   out.uv = in.uv;
-  if (in.normal.x > 0) out.viewOffset = {(in.uv.x - in.normal.y) * in.normal.x, in.uv.y * in.normal.x, 0};
+  if (in.normal.x > 0_s) out.viewOffset = {(in.uv.x - in.normal.y) * in.normal.x, in.uv.y * in.normal.x, 0};
 }
 
 // The lit windows of the model: their light in the haze
-void windowVertex(const g3::VertexShaderContext &ctx, const g3::Vertex &in, uint16_t, g3::VertexOut &out) {
+void windowVertex(const g3::VertexShaderContext &ctx, const g3::VertexIn &in, uint16_t, g3::VertexOut &out) {
   const Uniforms &u = uniformsOf(ctx);
-  const float keep = (1.0f - hazeOf(u.eye, in.position) * 0.85f) * (1.0f / 255);
-  out.color = {(float)g2::colorR(in.color) * keep, (float)g2::colorG(in.color) * keep,
-               (float)g2::colorB(in.color) * keep};
+  const scalar keep = 1_s - hazeOf(u.vsEye, in.position) * 0.85_s;
+  out.color = {byteToUnit(g2::colorR(in.color), keep), byteToUnit(g2::colorG(in.color), keep),
+               byteToUnit(g2::colorB(in.color), keep)};
 }
 
 void glowSpan(const g3::SpanShaderContext &, g3::SpanArgs &a) {
@@ -966,6 +968,7 @@ void NightmareCity::build(g3::Graphics3D &r, float t) {
   const Take &take = TAKES[((take_ % TAKE_COUNT) + TAKE_COUNT) % TAKE_COUNT];
   const float k = ease(t * (1.0f / MOVE_SECONDS)) * 0.6f + clamp01(t * (1.0f / MOVE_SECONDS)) * 0.4f;
   u.eye = lerp(take.eye0, take.eye1, k);
+  u.vsEye = toVec3s(u.eye);
   // (turning from one direction to the other, not moving the point looked at)
   fwd_ = unit(lerp(unit(take.at0 - take.eye0), unit(take.at1 - take.eye1), k));
   const vec3f at = u.eye + fwd_ * 100.0f;

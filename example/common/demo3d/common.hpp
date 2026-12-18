@@ -23,6 +23,20 @@ using g3::lerp;
 using g3::mat4f;
 using g3::vec2f;
 using g3::vec3f;
+// What the vertex shaders compute with: float, or 16.16 fixed point where the
+// library is built with SHAPOGFX3D_FIXED_POINT (shapoco/gfx3d/scalar.hpp)
+using g3::absolute;
+using g3::byteToUnit;
+using g3::floorInt;
+using g3::roundInt;
+using g3::scalar;
+using g3::toFloat;
+using g3::toScalar;
+using g3::toVec3f;
+using g3::toVec3s;
+using g3::vec2s;
+using g3::vec3s;
+using namespace g3::literals;
 
 constexpr float PI = 3.14159265358979f;
 
@@ -48,11 +62,27 @@ inline float inverse(float x) { return 1.0f / x; }
 inline float inverseSqrt(float x) { return 1.0f / std::sqrt(x); }
 #endif
 // (std::fmax() and std::fmin() are calls on many cores)
-inline float larger(float a, float b) { return a > b ? a : b; }
-inline float smaller(float a, float b) { return a < b ? a : b; }
+template <typename S>
+inline S larger(S a, S b) {
+  return a > b ? a : b;
+}
+template <typename S>
+inline S smaller(S a, S b) {
+  return a < b ? a : b;
+}
 inline float squareRoot(float x) { return x > 1e-12f ? x * inverseSqrt(x) : 0.0f; }
 // v must not be 0
 inline vec3f unit(const vec3f &v) { return v * inverseSqrt(dot(v, v)); }
+inline float lengthOf(const vec3f &v) { return squareRoot(dot(v, v)); }
+#if SHAPOGFX3D_FIXED_POINT
+// The same for the vertex shaders' numbers. (The library's length() and
+// normalize() take a vector of any length; its square would not fit.)
+inline scalar inverse(scalar x) { return 1 / x; }
+inline scalar inverseSqrt(scalar x) { return g3::inverseSqrt(x); }
+inline scalar squareRoot(scalar x) { return g3::squareRoot(x); }
+inline vec3s unit(const vec3s &v) { return g3::normalize(v); }
+inline scalar lengthOf(const vec3s &v) { return g3::length(v); }
+#endif
 // 3 t^2 - 2 t^3 of t limited to 0..1
 inline float ease(float t) {
   t = t < 0 ? 0 : (t > 1 ? 1 : t);
@@ -61,12 +91,23 @@ inline float ease(float t) {
 
 // The sine of x radians to about 0.001, for motion: the library's takes
 // hundreds of cycles on a small core, and thousands once x is large
-inline float wave(float x) {
+template <typename S>
+inline S wave(S x) {
   // To -0.5..0.5 turns
-  float turns = x * (1.0f / (2 * PI));
-  turns -= (float)(int)(turns + (turns < 0 ? -0.5f : 0.5f));
-  const float y = turns * (8.0f - 16.0f * std::fabs(turns));  // a parabola per half turn
-  return y * (0.775f + 0.225f * std::fabs(y));
+  S turns = x * S(1.0f / (2 * PI));
+  turns -= S(roundInt(turns));
+  const S y = turns * (S(8) - S(16) * absolute(turns));  // a parabola per half turn
+  return y * (S(0.775f) + S(0.225f) * absolute(y));
+}
+
+// The time as a vertex shader takes it. In fixed point it starts over after
+// 68 minutes, when what moves by it jumps once.
+inline scalar shaderTime(float t) {
+#if SHAPOGFX3D_FIXED_POINT
+  return scalar(t - 4096.0f * (float)(int)(t * (1.0f / 4096.0f)));
+#else
+  return t;
+#endif
 }
 
 // 8 bits per channel to 16 with an ordered dither, which hides the steps of

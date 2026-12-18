@@ -15,64 +15,97 @@
 // them and may carry anything.
 //
 // They apply to triangles; points and lines are drawn the standard way.
+//
+// A vertex shader computes with scalar, vec2s and vec3s (scalar.hpp): float,
+// or 16.16 fixed point in a build with SHAPOGFX3D_FIXED_POINT=1, which must
+// then be defined for the application as for the library.
 
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx3d/scalar.hpp"
 
 namespace shapoco::gfx3d {
 
 // ---------------------------------------------------------------------------
 // Vertex shader
 
+// What a vertex shader is given: the vertex of the buffer, whichever form the
+// buffer has. A Vertex in a float build; the same members in scalar in a
+// fixed-point one, converted from the buffer without a float operation.
+#if SHAPOGFX3D_FIXED_POINT
+struct VertexIn {
+  vec3s position;
+  vec3s normal;
+  vec2s uv;
+  gfx2d::Color color;
+};
+#else
+using VertexIn = Vertex;
+#endif
+
 // What a vertex shader decides. It starts out as given in parentheses.
 struct VertexOut {
-  vec3f position;    // model space; transformed and projected by the renderer
+  vec3s position;    // model space; transformed and projected by the renderer
                      // (the vertex's position)
-  vec3f viewOffset;  // added to the position in view space, where +X is right,
+  vec3s viewOffset;  // added to the position in view space, where +X is right,
                      // +Y up and +Z towards the viewer: for billboards (0)
-  vec3f color;       // r, g, b in 0..1, limited to it and stored as they are:
+  vec3s color;       // r, g, b in 0..1, limited to it and stored as they are:
                      // no light, vertex color or opacity is applied (white)
-  vec2f uv;          // as Vertex::uv (the vertex's uv, with ENV_MAP too)
+  vec2s uv;          // as Vertex::uv (the vertex's uv, with ENV_MAP too)
 };
 
 class VertexShaderContext {
  public:
   const Material &material;
-  const mat4f &modelView;  // the current matrix: model to view space
+  const mat4f &modelView;  // the current matrix: model to view space (float
+                           // in either build: see viewPosition())
   void *const user;        // Shader::user
 
   // The color the standard vertex stage gives the vertex: lights, material
   // and, where the material says so, the vertex color and the opacity of
   // additive blending
-  vec3f shade(const Vertex &in) const;
+  vec3s shade(const VertexIn &in) const;
   // The texture coordinates the standard vertex stage gives the vertex of a
   // material with MaterialFlags::ENV_MAP
-  vec2f environmentUV(const Vertex &in) const;
+  vec2s environmentUV(const VertexIn &in) const;
 
-  vec3f viewPosition(const vec3f &p) const {
+  // A position and a normal in view space (the normal of unit length)
+#if SHAPOGFX3D_FIXED_POINT
+  vec3s viewPosition(const vec3s &p) const;
+  vec3s viewNormal(const vec3s &n) const;
+#else
+  vec3s viewPosition(const vec3s &p) const {
     return modelView.transformPoint(p);
   }
-  vec3f viewNormal(const vec3f &n) const {
+  vec3s viewNormal(const vec3s &n) const {
     return normalize(modelView.transformDir(n));
   }
+#endif
 
   // The tangent of the vertex `index` of the buffer being drawn
   // (VertexBuffer::tangents), in model space, unit length to about 1%; its
   // handedness (+1 or -1) in `*handedness` when that is given. Without
   // tangents, or past their end: {0, 0, 0} and +1.
-  vec3f tangent(uint16_t index, float *handedness = nullptr) const {
+  vec3s tangent(uint16_t index, scalar *handedness = nullptr) const {
     const PackedTangent *t = buffer_.tangents;
     const bool has = t && index < buffer_.vertexCount;
-    if (handedness) *handedness = has && t[index].w < 0 ? -1.0f : 1.0f;
+    if (handedness) *handedness = has && t[index].w < 0 ? scalar(-1) : scalar(1);
     if (!has) return {0, 0, 0};
+#if SHAPOGFX3D_FIXED_POINT
+    // 1/127 in 16.16: 65536 / 127 = 516.03
+    return {scalar::fromRaw(t[index].xyz[0] * 516),
+            scalar::fromRaw(t[index].xyz[1] * 516),
+            scalar::fromRaw(t[index].xyz[2] * 516)};
+#else
     return {(float)t[index].xyz[0] * PACKED_NORMAL_SCALE,
             (float)t[index].xyz[1] * PACKED_NORMAL_SCALE,
             (float)t[index].xyz[2] * PACKED_NORMAL_SCALE};
+#endif
   }
 
-  // The lights as set on the renderer; black while disabled
-  colorf parallelLight() const;
-  vec3f parallelLightDir() const;  // view space, the way the light travels
-  colorf environmentLight() const;
+  // The lights as set on the renderer: r, g, b; black while disabled
+  vec3s parallelLight() const;
+  vec3s parallelLightDir() const;  // view space, the way the light travels
+  vec3s environmentLight() const;
 
  private:
   friend class Graphics3D;
@@ -92,8 +125,9 @@ class VertexShaderContext {
 
 // `index` is the index of the vertex in its VertexBuffer. (The shapes of
 // Graphics3D, putCube() and the like, use several small buffers.)
-using VertexShader = void (*)(const VertexShaderContext &ctx, const Vertex &in,
-                              uint16_t index, VertexOut &out);
+using VertexShader = void (*)(const VertexShaderContext &ctx,
+                              const VertexIn &in, uint16_t index,
+                              VertexOut &out);
 
 // ---------------------------------------------------------------------------
 // Span shader
@@ -185,6 +219,18 @@ namespace ShaderFlags {
 constexpr uint32_t UV = 1u << 0;
 }  // namespace ShaderFlags
 
+namespace detail {
+// Defined by a library whose scalar is the application's: a program that
+// defines SHAPOGFX3D_FIXED_POINT differently for the two does not link
+#if SHAPOGFX3D_FIXED_POINT
+extern const char SCALAR_IS_FIXED_POINT;
+#define SHAPOGFX3D_SCALAR_TAG SCALAR_IS_FIXED_POINT
+#else
+extern const char SCALAR_IS_FLOAT;
+#define SHAPOGFX3D_SCALAR_TAG SCALAR_IS_FLOAT
+#endif
+}  // namespace detail
+
 // Refer to it by Material::shader. Like the material it must stay valid until
 // endRender().
 struct Shader {
@@ -192,6 +238,8 @@ struct Shader {
   SpanShader span;      // nullptr: the standard rasterizer
   void *user = nullptr;
   uint32_t flags = 0;  // combination of ShaderFlags
+  // (not to be set: ties the program to a library with the same scalar)
+  const char *scalarTag = &detail::SHAPOGFX3D_SCALAR_TAG;
 };
 
 // Span shaders one scene can use. The triangles of any further one are drawn

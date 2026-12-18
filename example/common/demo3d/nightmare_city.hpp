@@ -60,6 +60,7 @@ class NightmareCity : public Scene {
   struct Uniforms {
     float time = 0;
     vec3f eye = {};
+    vec3s vsEye = {};  // (for the vertex shaders, in their numbers)
     uint32_t fog = 0, horizon = 0;  // fields
     // The overcast
     int32_t cloudDrift[2] = {};
