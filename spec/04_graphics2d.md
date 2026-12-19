@@ -207,7 +207,13 @@ class Graphics2D {
   are interpolated in one multiply, and only a weight of up to 6 bits keeps a
   product of B below R),
   and `NONE` copies (ARGB4444 alpha into an
-  ARGB4444 target). Every shape reaches the pixels through one span function that
+  ARGB4444 target). `ALPHA` into an ARGB4444 target interpolates the color channels
+  as over an opaque pixel and makes the target alpha the union, `a_d + (1 - a_d) *
+  a` (`blendAlphaArgb4444()`): the color is not weighted by the target's alpha, so a
+  translucent shape drawn into a surface cleared to `TRANSPARENT` (black) comes out
+  darkened when the surface is drawn over something else. A cached overlay is
+  therefore cleared to the color of its translucent layer with alpha 0 first
+  ("Caching a translucent overlay" in the reference manual's Surface page). Every shape reaches the pixels through one span function that
   switches on the blend (the opaque fill first); a color and blend become a native
   value, a weight and an operation once per call. `clear()` overwrites whatever the
   blend and transform.

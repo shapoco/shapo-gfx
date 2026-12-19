@@ -213,6 +213,14 @@ Shapes, paths and text are slow
   (CYD 4.85 → 4.17 ms by one mask per 32 rows instead of one per row) (:doc:`gfx2d/graphics2d`).
 - **Text drawn into every strip is cheap outside its rows.** ``drawString()`` returns early when the string's line boxes miss the clip rows,
   instead of clipping every glyph: on the RP2350 the old labels drawn into all 30 strips went from 10.6 to 4.8 ms per frame.
+- **Cache a static overlay instead of drawing it into every strip.** A panel with text and icons over a moving background is drawn once per strip
+  (24 times per frame in 20-row strips of a 480 × 480 screen). Draw it into an ARGB4444 surface when it changes and draw that with
+  ``drawImage()``; clear the surface to the panel's color with alpha 0, or the translucent parts come out darkened
+  ("Caching a translucent overlay" in :doc:`gfx2d/surface`). Reported by an application on the CoreP4X: the frame rate fell from 17.2 to 12.2 fps
+  when its weather panel was drawn directly into every strip; caching the panel as a picture solved it (no figure given for that).
+- **Skip groups of calls that miss the strip in the application.** The library returns early per call (strings, paths, images, rig
+  attachments), but the application's own work per strip still runs: layout, loops over many items, pictures of many paths, each call's
+  setup. ``app::draw(g, y, rows, core)`` of the starters receives the strip's rows; compare a group's bounding box with them and skip it.
 - **Use uncompressed fonts for text drawn every frame.** Glyphs of compressed LVGL fonts (and scaled or rotated glyphs of 2 bits or more) are expanded into the arena before drawing
   (:doc:`gfx2d/fonts`).
 

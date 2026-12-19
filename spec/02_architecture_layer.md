@@ -98,6 +98,29 @@ proportion. The S3's PIE registers are coprocessor 3 and the P4's a coprocessor 
 its own, saved and restored by ESP-IDF's FreeRTOS ports per task, so the kernels
 may run in any task on both cores, but not in an interrupt handler.
 
+The kernels keep their partial blocks and their constant tables in 16-byte buffers
+on the stack of the calling task, and load and store them, the target row and the
+source with the extension's instructions, so all three must be in memory the PIE
+can reach. Checked on a CoreP4X (ESP32-P4 rev 3.2, ESP-IDF 5.5.4) with fills,
+translucent shapes, 1-bit and antialiased glyphs with a background, an outline and
+a shadow, and plain and transformed ARGB4444 sprites:
+
+| Memory (ESP32-P4) | Stack of the drawing task | Target and source |
+|---|---|---|
+| Internal SRAM (L2MEM) | Works | Works |
+| PSRAM | Works (same pixels) | Works (same pixels) |
+| LP SRAM (`0x5010_xxxx`) | Store access fault (the first kernel that stored a block to its stack buffer) | Not tried |
+
+ESP-IDF adds the LP SRAM to the heap as internal memory of the lowest priority when
+`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP` is on (the default), so a task created
+with `xTaskCreate()` gets its stack there once the internal RAM is used up or broken
+up. Give a task that draws a stack from `MALLOC_CAP_INTERNAL` allocated early
+(`xTaskCreateStatic()`), or turn that option off; `SHAPOGFX_PIE` 0 avoids the
+extension altogether. The ESP32-S3 has not been checked the same way (its RTC FAST
+memory is added to the heap under the same option). The assembler must know the
+extension: the kernels were built with ESP-IDF 5.5.4, and ESP-IDF 5.5.1 was reported
+to reject the P4's instructions; with an older ESP-IDF set `SHAPOGFX_PIE` 0.
+
 ## Platform notes
 
 The library is portable; these are the settings that suit the targets it was tuned

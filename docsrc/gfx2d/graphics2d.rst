@@ -121,6 +121,10 @@ Blending and color key
    "``NONE``", "Overwrites with the color. If the target is ARGB4444, the color's alpha is also written", "Copies. Between ARGB4444 surfaces, alpha is copied too"
 
 ``clear()`` overwrites regardless of blending.
+``ALPHA`` into an ARGB4444 target interpolates the color channels as over an opaque pixel and makes the target alpha
+the union of both (``a_d + (1 - a_d) × a``); the color is not weighted by the target's alpha. To cache translucent
+drawing in an ARGB4444 surface, clear it to the color of its translucent layer with alpha 0 first
+("Caching a translucent overlay" in :doc:`surface`).
 ``bitOpPhysRect()`` / ``darkenPhysRect()`` / ``lightenPhysRect()`` also ignore the transform matrix, blending and opacity, and process a rectangle in target pixel coordinates clipped by the clip rectangle.
 
 The color key applies only to ``drawImage()``. Image pixels matching the key color are not drawn.

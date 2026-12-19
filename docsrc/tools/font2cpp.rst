@@ -20,6 +20,14 @@ included as it is.
    g.setFont(&fonts::Jp32);
    g.drawString(10, 10, "東京 晴れ");
 
+.. important::
+
+   ``--chars-from`` takes the characters of the files it reads, so it covers the text written in the program's
+   sources and nothing else. Text that arrives at run time (weather conditions, place names, messages from a
+   server) needs its characters named with ``--chars`` or ``--range``, or a file of the possible strings given to
+   ``--chars-from``. A character the font lacks is drawn as nothing: check the screen with real data. A whole CJK
+   range is megabytes; list the strings the service can send instead where that is possible.
+
 Node.js is required: the tool runs ``lv_font_conv`` if it is on the path and ``npx --yes lv_font_conv`` otherwise
 (which downloads it on first use). The script itself needs no Python package.
 

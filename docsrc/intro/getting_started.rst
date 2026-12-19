@@ -118,6 +118,26 @@ You can also reference a cloned repository from ``idf_component.yml``.
    of the cloned directory. The key in ``idf_component.yml`` and ``REQUIRES`` must use that name (``shapo-gfx`` in the
    standard layout). A different key results in a ``Failed to resolve component`` error.
 
+ESP-IDF version and the memory of drawing tasks (ESP32-S3 / ESP32-P4)
+--------------------------------------------------------------------------------
+
+``SHAPOGFX_PIE`` (on by default on these chips) puts the chip's SIMD instructions in inline assembly, which the
+assembler of the ESP-IDF in use must know.
+
+- **ESP-IDF version:** the library is built and run with ESP-IDF 5.5.4. ESP-IDF 5.5.1 was reported to reject the
+  ESP32-P4's instructions; with an older ESP-IDF set ``CONFIG_SHAPOGFX_PIE=n``.
+- **ESP32-P4 chip revision:** the ESP-IDF 5.5 releases differ in the chip revision they build for by default
+  (``CONFIG_ESP32P4_REV_MIN_*``). An image for revisions below v3 does not start on a v3 chip (the CoreP4X has
+  v3.2): the screen stays dark and the USB serial port does not come up. Check which revision the board has
+  (``esptool.py chip_id`` prints it) and set the minimum in ``sdkconfig.defaults``.
+- **Stack of a task that draws:** the PIE kernels keep 16-byte buffers on the calling task's stack. On the ESP32-P4
+  a stack in internal SRAM or in PSRAM works, a stack in the LP SRAM (``0x5010xxxx``) faults. ESP-IDF hands out the
+  LP SRAM as internal heap once the rest is used up (``CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP``, on by default),
+  so a drawing task created late with ``xTaskCreate()`` can end up there. Create drawing tasks early, give them a
+  stack allocated with ``MALLOC_CAP_INTERNAL`` (``xTaskCreateStatic()``), or turn that option off
+  ("PIE SIMD kernels" in `the architecture chapter of the specification
+  <https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#pie-simd-kernels-shapogfx_pie>`__).
+
 Using with PlatformIO
 ================================================================================
 
@@ -182,7 +202,7 @@ Compile-time options
    "``SHAPOGFX2D_RIG``", "1", "0 removes skeletal animation (``rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``src/gfx2d`` only)"
    "``SHAPOGFX2D_ANTIALIAS``", "1", "0 removes antialiasing of vector drawing (``fillPath()`` etc.) and area fills. They are drawn the same way as polygons regardless of ``setAntialias()`` (``src/gfx2d`` only)"
    "``SHAPOGFX_ARCH_SPLIT_MUL64``", "1 on Cortex-M0/M0+ and ESP8266, 0 otherwise", "1 builds 32x32→64-bit products from four 16x16-bit products instead of a library call (for cores whose multiplier yields only the low 32 bits; used in the fixed-point vertex stage, setup and perspective-correction division). The results are the same"
-   "``SHAPOGFX_PIE``", "1 on ESP32-S3 / ESP32-P4, 0 otherwise", "1 performs row processing for RGB565 / RGB565_SWAPPED targets with the chip's 128-bit SIMD (PIE, ``src/common/pie.hpp``): solid fill, blend and add, writes of Colors with alpha (gradients, antialiased edges, LVGL fonts), ARGB4444 sprites (unscaled, scaled and transformed), 1-bit masks (text, ``drawBitmap()``), and 3D 16-bit texture spans (opaque or blended by texel alpha; smooth-shaded color every 8 pixels, equivalent to ``SHAPOGFX3D_GOURAUD_STEP`` 8). The results are the same, at 1/3 to 1/7 the cycles per pixel. Cannot be used for drawing from interrupt handlers. ``CONFIG_SHAPOGFX_PIE`` in Kconfig"
+   "``SHAPOGFX_PIE``", "1 on ESP32-S3 / ESP32-P4, 0 otherwise", "1 performs row processing for RGB565 / RGB565_SWAPPED targets with the chip's 128-bit SIMD (PIE, ``src/common/pie.hpp``): solid fill, blend and add, writes of Colors with alpha (gradients, antialiased edges, LVGL fonts), ARGB4444 sprites (unscaled, scaled and transformed), 1-bit masks (text, ``drawBitmap()``), and 3D 16-bit texture spans (opaque or blended by texel alpha; smooth-shaded color every 8 pixels, equivalent to ``SHAPOGFX3D_GOURAUD_STEP`` 8). The results are the same, at 1/3 to 1/7 the cycles per pixel. Cannot be used for drawing from interrupt handlers, and the drawing task's stack must not be in the ESP32-P4's LP SRAM (see ESP-IDF version and the memory of drawing tasks, above). ``CONFIG_SHAPOGFX_PIE`` in Kconfig"
    "``SHAPOGFX_ARCH_WORD_LOADS``", "1 on ESP8266, 0 otherwise", "1 reads source-image pixels of scaled and transformed ``drawImage()`` / ``drawSilhouette()`` (GRAY1 and 16-bit formats) and the bits of ``drawBitmap()`` and text through the aligned 32-bit word containing them (for cores where 8 / 16-bit loads from constant data are slow; the ESP8266 emulates those for data in flash in an exception handler). Assumes little-endian. The results are the same"
    "``SHAPOGFX3D_DEPTH_BITS``", "32", "Depth precision of records (32 or 16). 16 makes records with depth 4 bytes smaller (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_COMPACT_RECORDS``", "0", "Smaller primitive records (0, 1 or 2). 1 stores depth and texture-coordinate gradients in 16 bits, 2 also the edge slopes of the header; the triangle buffer of the demo scenes shrinks by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate (``gfx3d.cpp`` only, :doc:`../gfx3d/concepts`)"

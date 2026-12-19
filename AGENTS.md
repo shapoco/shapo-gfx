@@ -102,7 +102,7 @@ transparency from a key color.
 |---|---|
 | White text with a black outline | `setTextColor(Colors::WHITE)`, `setTextOutline(Colors::BLACK, width)`; `setTextShadow()` for a shadow |
 | Large or smooth text | An LVGL font (`lvfonts.hpp`, antialiased) or `scale()` on the transform; GFXfonts are 1 bit per pixel |
-| Text in another script (Japanese, symbols, icons), or a typeface of your choice | `bin/font2cpp --size 24 --chars-from 'app/*.cpp' Font.ttf font.hpp` converts exactly the characters the sources use; then `setFont(&fonts::Font24)`. Strings are UTF-8 |
+| Text in another script (Japanese, symbols, icons), or a typeface of your choice | `bin/font2cpp --size 24 --chars-from 'app/*.cpp' Font.ttf font.hpp` converts exactly the characters the sources use; then `setFont(&fonts::Font24)`. Strings are UTF-8. Text that arrives at run time (weather conditions, server messages) is not in the sources: name its characters with `--chars` / `--range` or list the possible strings in a file for `--chars-from`; a missing character draws as nothing |
 | Right-aligned or centered text | `setTextAlign(TextAlign::RIGHT)` or `CENTER`, then `drawString(x, y, str)`: each line ends at, or is centered on, `x` |
 | Text centered vertically, or a box around it | The ink box of `textMetrics(str)` (`inkX`, `inkY`, `inkWidth`, `inkHeight`): the line box (`height`) is taller than the glyphs |
 | A photo or painted background | `bin/img2cpp picture.png picture.hpp` (RGB565_SWAPPED), then `drawImage()` |
@@ -115,6 +115,8 @@ transparency from a key color.
 | 2D over 3D | In each strip: `render()` first, then the `Graphics2D` calls |
 | Moving weather, sparks, small effects over a picture | Draw them per frame over the background: lines and antialiased circles, `BlendMode::ADD` with a radial gradient for glows |
 | A picture that changes rarely | Draw it once into an off-screen `Surface` in RAM, then `drawImage()` it as a texture each frame |
+| A translucent panel with text over a moving background | Cache it in an `ARGB4444` surface: `clear()` it to the panel's color with alpha 0 (not to `TRANSPARENT`, which darkens the translucent parts), draw the panel and the text into it when they change, `drawImage()` it in every strip (`docsrc/gfx2d/surface.rst`, "Caching a translucent overlay") |
+| Many calls in a corner of the screen, drawn in strips | Check the group's bounding box against the strip's rows and skip it: the library returns early per call, but the application's loops and layout still run in every strip |
 
 ## Assets
 
@@ -157,6 +159,14 @@ made again.
   the picture has holes.
 - Put arenas and strip buffers in fast internal RAM; put large textures and off-screen
   surfaces where there is room (PSRAM, flash).
+- ESP32-S3 / ESP32-P4: the PIE kernels (`SHAPOGFX_PIE`, on by default) keep 16-byte
+  buffers on the stack of the task that draws. On the ESP32-P4 a stack in internal
+  SRAM or PSRAM works and one in the LP SRAM (`0x5010xxxx`) faults; ESP-IDF hands
+  that memory out as internal heap once the rest is used up, so create drawing tasks
+  early or give them a stack from `MALLOC_CAP_INTERNAL` (`xTaskCreateStatic()`).
+  The library is built with ESP-IDF 5.5.4 (5.5.1 was reported to reject the P4's
+  PIE instructions). Details: "ESP-IDF version and the memory of drawing tasks" in
+  `docsrc/intro/getting_started.rst`.
 - A full-screen frame buffer is usually not needed and often does not fit.
 
 ## Check your work
@@ -168,6 +178,12 @@ build that compiles says nothing about what is on the screen.
 
 Then build for the board. If no board is attached, say that the firmware was built
 and not run.
+
+The preview shows the picture only. It does not show what fails on the board alone:
+whether the buffers fit the internal RAM next to the network stack, which memory an
+allocation or a task's stack lands in (see the PIE note under "Memory"), the frame
+rate, and stack overflows of the board's tasks. Read the board's log after the first
+run: the starters print what they allocated, where, and what is left.
 
 ## Porting to a board without a starter
 

@@ -79,6 +79,38 @@ only when the application wants easier lifetime management of off-screen buffers
 - Has ``valid()``, ``surface()``, ``format()``, ``width()``, ``height()``, ``stride()``, ``pixels()`` and ``bytes()``.
 - A moved-from object becomes invalid (``valid() == false``).
 
+Caching a translucent overlay
+================================================================================
+
+A panel with text and icons that changes rarely, drawn over a moving background, is drawn into every strip of
+every frame when it is drawn directly. Draw it once into an ARGB4444 surface instead, and draw that surface with
+``drawImage()`` in each strip (one ARGB4444 sprite row per screen row: about 15 cycles per pixel with
+``SHAPOGFX_PIE``, 57 without, on the ESP32-S3 / P4). Redraw the cache only when its content changes.
+
+.. code-block:: cpp
+
+   // Once, and whenever the text changes
+   g2::Graphics2D c;
+   c.init(arena, arenaBytes);
+   c.setTarget(cache);                              // ARGB4444, the size of the panel
+   c.clear(g2::makeColor(255, 255, 255, 0));        // the panel's color, alpha 0
+   c.fillRoundRect(0, 0, w, h, 10, g2::makeColor(255, 255, 255, 90));
+   c.setTextOutline(g2::Colors::BLACK, 2);
+   c.drawString(10, 10, "Sunny 12.3 C");
+
+   // In app::draw(), every strip
+   g.drawImage(cache, panelX, panelY);
+
+**Clear to the color of the translucent layer, not to** ``TRANSPARENT``. ``ALPHA`` blending into an ARGB4444
+target interpolates the color as if the target pixel were opaque and accumulates the alpha
+(:doc:`graphics2d`, "Blend"), so a white panel at alpha 90 drawn into a surface cleared to transparent black is
+stored as grey and comes out darkened. Compared with drawing the same panel directly (a 200 × 80 test on the PC,
+largest difference of the three channels, 0 to 255): cleared to ``TRANSPARENT``, 59 on average over the plain
+part of the panel; cleared to the panel's color with alpha 0, 7 on average, up to 40 at antialiased edges of the
+outlined text. The rest of the difference is the 4-bit channels and alpha of ARGB4444: soft shadows and
+gradients band. When translucent parts of several colors lie over nothing opaque in the overlay, clear to the
+color of the largest; the others take on some of that color.
+
 Compressed images (optional)
 ================================================================================
 
