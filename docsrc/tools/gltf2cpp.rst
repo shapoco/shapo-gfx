@@ -87,15 +87,15 @@ The tool writes the vertex count, index count, texture count, and approximate by
 Example Workflow
 ================================================================================
 
-The model of demo3d's "plant by the window" scene is built as follows (``make -C example/wasm/demo3d model``).
+The model of demo3d's "plant by the window" scene is built as follows (``demo/demo3d/make_models.sh`` of sgfx-examples; the paths are of that directory).
 
 .. code-block:: sh
 
    # generates plant_by_the_window.glb and its textures (output from Blender etc. works the same)
-   python3 assets/3d/plant_by_the_window/make_assets.py
-   bin/gltf2cpp --vertex-format packed --namespace plant_by_the_window_model \
-                assets/3d/plant_by_the_window/plant_by_the_window.glb \
-                example/common/demo3d/model/plant_by_the_window.hpp
+   python3 assets/plant_by_the_window/make_assets.py
+   $SHAPOGFX_PATH/bin/gltf2cpp --vertex-format packed --namespace plant_by_the_window_model \
+                assets/plant_by_the_window/plant_by_the_window.glb \
+                app/model/plant_by_the_window.hpp
 
 When exporting from Blender, use "glTF Binary (.glb)", embed the textures,
 and keep +Y up (the default).

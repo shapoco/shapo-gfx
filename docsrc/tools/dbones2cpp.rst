@@ -170,14 +170,14 @@ fits in the cache.
 Example Workflow
 ================================================================================
 
-The demorig character is built with the following commands (``make -C example/wasm/demorig model``).
+The demorig character is built with the following commands (``demo/demorig/make_models.sh`` of sgfx-examples; the paths are of that directory).
 
 .. code-block:: sh
 
-   bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto assets/2d/rgb_chan/rgb_chan_ske.json \
-       assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan.hpp
-   bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto --atlas-width 0 assets/2d/rgb_chan/rgb_chan_ske.json \
-       assets/2d/rgb_chan/Armature_animtion0.dbani example/common/demorig/model/rgb_chan_sep.hpp  # M5Stack version
+   $SHAPOGFX_PATH/bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto assets/rgb_chan/rgb_chan_ske.json \
+       assets/rgb_chan/Armature_animtion0.dbani app/model/rgb_chan.hpp
+   $SHAPOGFX_PATH/bin/dbones2cpp --scale 0.4 --fit-rotate --out-format auto --atlas-width 0 assets/rgb_chan/rgb_chan_ske.json \
+       assets/rgb_chan/Armature_animtion0.dbani app/model/rgb_chan_sep.hpp  # M5Stack version
 
 The assets are drawn at 2x the display resolution, and ``--scale 0.4`` brings them to the size of a 480x320 screen.
 Since ``--fit-rotate`` resamples from the detailed source art, blurring of rotated parts is not noticeable.

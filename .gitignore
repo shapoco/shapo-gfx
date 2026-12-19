@@ -1,11 +1,6 @@
 # Build outputs
 build/
 build_release/
-example/wasm/*/demo2d
-example/wasm/*/demo3d
-example/wasm/*/demorig
-example/wasm/*/grassland3d
-example/wasm/*/shader3d
 *.ppm
 
 # Editor / tool state
@@ -25,11 +20,3 @@ docsrc/_build/
 
 # The manual is built and deployed by .github/workflows/publish-docs.yml
 docs/ref/
-
-# ESP-IDF projects (example/m5*/*/); dependencies.lock is kept
-example/m5*/*/managed_components/
-example/m5*/*/sdkconfig
-example/m5*/*/sdkconfig.old
-example/cyd/*/managed_components/
-example/cyd/*/sdkconfig
-example/cyd/*/sdkconfig.old

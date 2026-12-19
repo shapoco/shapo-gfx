@@ -60,11 +60,11 @@ Unused formats can be compiled out.
 
 Live demos that run in the browser.
 
-[![Graphics2D](./docs/image/demo-thumb-demo2d.png)](https://shapoco.github.io/shapo-gfx/example/demo2d/)
-[![2D Rig](./docs/image/demo-thumb-demorig.png)](https://shapoco.github.io/shapo-gfx/example/demorig/)
-[![Graphics3D](./docs/image/demo-thumb-demo3d.png)](https://shapoco.github.io/shapo-gfx/example/demo3d/)
-[![Shader3D](./docs/image/demo-thumb-shader3d.png)](https://shapoco.github.io/shapo-gfx/example/shader3d/)
-[![Grassland3D](./docs/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/shapo-gfx/example/grassland3d/)
+[![Graphics2D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo2d.png)](https://shapoco.github.io/sgfx-examples/demo2d/)
+[![2D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demorig.png)](https://shapoco.github.io/sgfx-examples/demorig/)
+[![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
+[![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
+[![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## Applications
 
@@ -76,7 +76,7 @@ Live demos that run in the browser.
 
 See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).
 
-Per-board starter projects are in [sgfx-examples](https://github.com/shapoco/sgfx-examples).
+Per-board starter projects and the sources of the demos above (for the browser and for the boards) are in [sgfx-examples](https://github.com/shapoco/sgfx-examples).
 Coding agents that build an application with ShapoGFX should start from [AGENTS.md](AGENTS.md).
 
 ## Repository layout
@@ -88,18 +88,8 @@ src/                     implementation
 bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
 library.json             PlatformIO manifest
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
-example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM and native entry points)
-example/common/          the demos' scenes (demo2d, demo3d, demorig, grassland3d, shader3d), shared by the WASM and device builds
-example/m5*/demorig/     demorig on M5Stack CoreS3 / Tab5 (ESP-IDF projects)
-example/m5corep4x/grassland3d/  grassland3d on M5Stack CoreP4X (ESP-IDF project)
-example/m5cores3/grassland3d/   grassland3d on M5Stack CoreS3 (ESP-IDF project)
-example/m5common/        their shared ESP-IDF components (see its README)
-example/cyd/             demo3d and shader3d on the Cheap Yellow Display (ESP32-2432S028R, ESP-IDF projects)
-example/rp2350-touch-lcd-2/  demo2d, demo3d, demorig, shader3d on the Waveshare RP2350-Touch-LCD-2 (Pico SDK, see its README)
-example/rp2common/       their shared RP2350 front end (panel, touch, dual-core frame loop)
-example/picosystem/      demo3d on the Pimoroni PicoSystem (RP2040, Pico SDK, see its README)
-assets/                  sources of the demos' models and pictures, and the scripts that generate them
-docs/                    published site: demo pages and their WASM builds
+assets/                  sources of the bundled fonts, and the script that generates them
+docs/                    published site (CI builds the manual into /ref/)
 docsrc/                  Sphinx sources of the manual, deployed to /ref/ by CI
                          (`make -C docsrc preview` to read it locally)
 test/                    self-checking tests

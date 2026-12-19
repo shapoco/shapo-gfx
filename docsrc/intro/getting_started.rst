@@ -48,21 +48,18 @@ The same applies to Pico SDK projects.
    add_subdirectory($ENV{SHAPOGFX_PATH} shapo-gfx)
    target_link_libraries(your_target PRIVATE shapoco::gfx)
 
-To build the library on its own and run the samples and tests:
+To build the library on its own and run the tests:
 
 .. code-block:: sh
 
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
    cmake --build build
-   ./build/example/wasm/demo2d/demo2d out2d.ppm   # write one frame to a PPM file
-   ./build/example/wasm/demo3d/demo3d out3d.ppm
    ctest --test-dir build --output-on-failure
 
 .. csv-table:: CMake options
    :header: "Option", "Default", "Description"
 
    "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "Empty (library default 1)", "Perspective correction level 0 / 1 / 2 (see :doc:`../gfx3d/concepts`)"
-   "``SHAPOGFX_BUILD_EXAMPLES``", "ON when top-level", "Build the native samples"
    "``SHAPOGFX_BUILD_TESTS``", "ON when top-level", "Build the tests"
 
 Using with ESP-IDF

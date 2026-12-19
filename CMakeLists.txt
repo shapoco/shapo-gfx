@@ -118,7 +118,6 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 else()
     set(SHAPOGFX_TOP_LEVEL OFF)
 endif()
-option(SHAPOGFX_BUILD_EXAMPLES "Build the example programs" ${SHAPOGFX_TOP_LEVEL})
 option(SHAPOGFX_BUILD_TESTS "Build the tests (run with ctest)" ${SHAPOGFX_TOP_LEVEL})
 
 file(GLOB SHAPOGFX_SOURCES CONFIGURE_DEPENDS
@@ -148,14 +147,6 @@ foreach(opt IN LISTS SHAPOGFX_FORMAT_OPTIONS)
         target_compile_definitions(shapogfx PUBLIC ${opt}=${${opt}})
     endif()
 endforeach()
-
-if(SHAPOGFX_BUILD_EXAMPLES AND NOT EMSCRIPTEN)
-    add_subdirectory(example/wasm/demo2d)
-    add_subdirectory(example/wasm/demo3d)
-    add_subdirectory(example/wasm/demorig)
-    add_subdirectory(example/wasm/grassland3d)
-    add_subdirectory(example/wasm/shader3d)  # (takes a library from the one before)
-endif()
 
 if(SHAPOGFX_BUILD_TESTS AND NOT EMSCRIPTEN)
     enable_testing()

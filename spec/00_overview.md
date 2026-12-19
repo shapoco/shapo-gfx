@@ -31,15 +31,11 @@ src/gfx2d/rig.cpp        2D skeletal animation (rig::Instance, drawBind)
 src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; FPU square root, PIE dispatch, RP2 interpolator, ESP8266 word loads)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic, split 64-bit multiply, RP2)
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
-example/common/          scenes of the samples, shared by every build
-example/wasm/            sample programs (WASM and native)
-example/<board>/         device builds of the samples (rp2350-touch-lcd-2, cyd, m5cores3, m5tab5, m5corep4x;
-                         shared parts in rp2common/, m5common/)
 bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp)
-assets/                  sources of the bundled fonts and the sample data
+assets/                  sources of the bundled fonts
 cmake/esp_idf.cmake, Kconfig, idf_component.yml   ESP-IDF component
 library.json             PlatformIO manifest
-docs/example/            browser pages for the samples
+docs/                    the site (the manual is built into docs/ref/)
 test/                    self-checking tests
 ```
 

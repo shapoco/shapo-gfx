@@ -85,8 +85,7 @@ DESCRIPTIONS = {
     "tools/svg2cpp": "SVG to vector pictures or animated rigs",
     "performance_tuning": "what to try when a program is too slow or out of memory, by "
     "symptom, with measured effects",
-    "samples": "the demo programs: what each shows, their sources, building them for the "
-    "browser and for the boards",
+    "samples": "the demo programs: what each shows, and where their sources are",
 }
 
 
@@ -155,7 +154,8 @@ def main():
         "",
         f"- [SPEC.md]({RAW}/SPEC.md): index of the design specification (spec/), written for "
         "the maintainers of the library",
-        f"- [example/]({BLOB}/example): the demo programs and their board front ends",
+        "- [sgfx-examples/demo](https://github.com/shapoco/sgfx-examples/tree/main/demo): the "
+        "demo programs, built for the browser and for the boards",
         "",
     ]
     (out / "llms.txt").write_text("\n".join(index), encoding="utf-8")

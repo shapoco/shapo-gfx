@@ -16,5 +16,4 @@ The specification is split into chapters under [spec/](spec/):
 - [Memory management](spec/11_memory_management.md): the arena, render contexts, stack
 - [Rendering pipeline](spec/12_rendering_pipeline.md): `beginRender()`, `render()`, streaming, fixed-point vertex stage, placing the rasterization side
 - [Tools](spec/13_tools.md): img2cpp, gltf2cpp, dbones2cpp, svg2cpp
-- [Sample programs](spec/14_sample_programs.md): WASM samples and device builds
-- [Tests](spec/15_tests.md): what the test suite checks
+- [Tests](spec/14_tests.md): what the test suite checks

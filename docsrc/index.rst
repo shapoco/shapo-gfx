@@ -6,7 +6,7 @@ Written in dependency-free C++17, it provides a scanline 3D renderer that needs 
 nor a Z buffer, and a 2D drawing API with bitmap fonts.
 
 - GitHub: `github.com/shapoco/shapo-gfx <https://github.com/shapoco/shapo-gfx>`__
-- Demos running in the browser: `demo2d <../example/demo2d/>`__ / `demo3d <../example/demo3d/>`__ / `demorig <../example/demorig/>`__ / `grassland3d <../example/grassland3d/>`__ / `shader3d <../example/shader3d/>`__
+- Demos running in the browser: `demo2d <https://shapoco.github.io/sgfx-examples/demo2d/>`__ / `demo3d <https://shapoco.github.io/sgfx-examples/demo3d/>`__ / `demorig <https://shapoco.github.io/sgfx-examples/demorig/>`__ / `grassland3d <https://shapoco.github.io/sgfx-examples/grassland3d/>`__ / `shader3d <https://shapoco.github.io/sgfx-examples/shader3d/>`__
 - Design specification (English): `SPEC.md <https://github.com/shapoco/shapo-gfx/blob/main/SPEC.md>`__ (index of the chapters in `spec/ <https://github.com/shapoco/shapo-gfx/tree/main/spec>`__)
 
 .. toctree::

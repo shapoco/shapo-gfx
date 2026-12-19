@@ -2,7 +2,7 @@ name: Publish Docs
 
 # Builds the site and deploys it to GitHub Pages as an artifact, so no
 # generated HTML is ever committed to the repository. The site is:
-#   docs/**        hand-written pages and the demo WASM builds (committed)
+#   docs/**        hand-written pages (committed)
 #   ref/           the Sphinx manual, built here from docsrc/
 #   llms.txt, llms-full.txt   generated here by docsrc/make_llms.py
 #

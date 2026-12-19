@@ -9,7 +9,7 @@ Finding the Bottleneck
 ================================================================================
 
 - **Split the frame time** into scene update, drawing per core, and waiting for the panel transfer before changing anything.
-  The device versions of the samples log these every 2 seconds (:doc:`samples`).
+  The board layers of the starters and demos in sgfx-examples log these every few seconds (:doc:`samples`).
 - **Know the transfer limit.** A 320x240 frame takes about 31 ms over SPI at 40 MHz (M5Stack CoreS3: at most about 32 fps)
   and 19.7 ms at 62.5 MHz (RP2350-Touch-LCD-2: about 50 fps). Near that limit, faster drawing no longer shows in the frame rate.
 - **Measure on the device**, with the camera held on the scenes that matter and a few frames each.
@@ -54,7 +54,7 @@ On ESP32-family chips, code, textures and other constant data are read from flas
 - **ESP32-P4: execute from PSRAM** (``CONFIG_SPIRAM_XIP_FROM_PSRAM=y``). Code and constant data are copied to PSRAM, which is read through the 256 KB L2 cache.
   Tab5: 44.0 → 52.8 fps.
 - **Run the hot code from internal RAM** (IRAM on the ESP32, through a linker fragment). On the CYD (ESP32, 32 KB flash cache), the renderer and scene code in flash
-  competed with the textures for the cache and cost a third of the frame rate (``example/cyd/components/demo3d/linker.lf.in``, :doc:`samples`).
+  competed with the textures for the cache and cost a third of the frame rate (``demo/demo3d/cyd/main/linker.lf`` of sgfx-examples, :doc:`samples`).
   Place only what runs per pixel or per span: putting a whole source file of shaders in IRAM was about 10% slower than placing the shader functions and their tables.
 - **Suspect cache conflicts when a loop is inexplicably slow after an unrelated change.** One shader of shader3d ran at 3.5 fps instead of 25
   because its code and its tables fell on the same lines of the 2-way cache; placing them in internal RAM fixed it.
@@ -65,7 +65,7 @@ Drawing is slow on an RP2040 / RP2350 with code and data in flash
 - **Put the rasterization side in RAM** with ``SHAPOGFX3D_HOT_ATTR`` and ``SHAPOGFX3D_HOT_INSTANTIATE=1``, or place whole objects in RAM by the linker script.
   An earlier version of demo3d on the RP2350 went from 31 to 41.7 fps by running the renderer's code from RAM (scene build 12.3 → 5.4 ms; "Platform-specific settings" in
   :doc:`intro/getting_started`, `Placing the rasterization side <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#placing-the-rasterization-side>`__).
-  On the RP2040 the scene build is the larger part: demo3d on the PicoSystem (``example/picosystem/demo3d``) built its scenes in 80 to 150 ms
+  On the RP2040 the scene build is the larger part: demo3d on the PicoSystem (``demo/demo3d/picosystem`` of sgfx-examples) built its scenes in 80 to 150 ms
   with only the span loops in RAM, and in 55 to 75 ms with all of ``gfx3d.cpp`` (63 KB more, paid for by a smaller arena and strip ring); 4.6-7.7 → 6.9-10.8 fps
   (measured with float shaders; 11 to 16 fps since they compute in ``scalar``, see below).
   The XIP cache hit 93-98% of its reads before and 98-99% after.
@@ -303,6 +303,8 @@ render() is slow: many small or hidden spans
 - **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
   and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.
 - **ESP32-S3: place the arena in internal RAM**, not PSRAM: the span lists are walked for every row. grassland3d on the CoreS3 keeps its two 96 KB arenas there.
+  Allocate them before the strip buffers: after four 10 KB strip buffers the second 96 KB block no longer fit in one piece
+  (123 KB were free in total), fell back to PSRAM without an error, and the frame rate dropped from 22-32 to 21-31 fps (4-5%).
   On the ESP32-P4 with its 256 KB L2 cache, arenas in PSRAM were as fast as in internal RAM.
 - **Use textures in the output format with white, opaque materials** so spans copy texels (see the next section).
 

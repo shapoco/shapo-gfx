@@ -2,53 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-
-<!-- Google tag (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-KJ53WNQ22G"></script>
-<script>
-  var remoteHost = window.location.hostname;
-  if (remoteHost == "localhost") {
-    console.log(`Google Analytics disabled on: '${remoteHost}'`);
-  }
-  else {
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', 'G-KJ53WNQ22G');
-  }
-</script>
-
+<meta http-equiv="refresh" content="0; url=https://shapoco.github.io/sgfx-examples/shader3d/">
+<link rel="canonical" href="https://shapoco.github.io/sgfx-examples/shader3d/">
 <title>ShapoGFX shader3d</title>
-<link rel="icon" href="../../favicon.ico" sizes="16x16 32x32 48x48">
-<link rel="apple-touch-icon" href="../../image/apple-touch-icon.png">
-<meta property="og:type" content="article">
-<meta property="og:site_name" content="ShapoGFX">
-<meta property="og:title" content="ShapoGFX shader3d">
-<meta property="og:description" content="Water, ice, rock, metal, grass, reptile scales and more, made by custom shaders of a software 3D renderer for embedded systems, running in WebAssembly.">
-<meta property="og:url" content="https://shapoco.github.io/shapo-gfx/example/shader3d/">
-<meta property="og:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
-<meta property="og:image:width" content="800">
-<meta property="og:image:height" content="450">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
-<link rel="stylesheet" href="../../style.css">
 </head>
 <body>
-<div class="page">
-<canvas id="screen"></canvas>
-<div id="status">Loading...</div>
-<div class="description">
-  <p>Every material is a <a href="../../ref/gfx3d/shader.html">custom shader</a>: a function that colors the visible pixels of the model, without any texture.</p>
-  <p>The buttons at the top choose the model, those at the bottom the shader. Drag the model to turn it (it turns by itself again after three seconds), drag the arrow to move the light.</p>
-  <p>Other sizes can be given in the URL as <code>?screen=WxH</code> (upright). How the demos are built: <a href="../../ref/samples.html#demos-running-in-the-browser">Samples</a> in the reference manual.</p>
-</div>
-</div>
-<script src="../../site.js"></script>
-<script src="../../viewer.js"></script>
-<script>
-  buildDemoPage({ demo: 'shader3d', sizes: ['360x480', '240x320', '720x960'] });
-  startDemoViewer({ wasm: 'shader3d.wasm', prefix: 'shader3d', screenQuery: true, pointer: true });
-</script>
+<p>This demo has moved to <a href="https://shapoco.github.io/sgfx-examples/shader3d/">https://shapoco.github.io/sgfx-examples/shader3d/</a>.</p>
+<script>location.replace('https://shapoco.github.io/sgfx-examples/shader3d/' + location.search);</script>
 </body>
 </html>

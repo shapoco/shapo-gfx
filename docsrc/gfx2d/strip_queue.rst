@@ -71,10 +71,10 @@ reach the panel as one stream of pixels, so keep the panel selected (CS low) bet
 
 - **A driver with its own queue** (ESP-IDF ``spi_master`` / ``esp_lcd``): set it to the number of strips. ``send`` is then called only from ``commit()``,
   never from an interrupt; it calls ``spi_device_queue_trans()``, and the driver's ``post_cb`` calls ``sent()``.
-  ``example/cyd/components/cyd_board/panel_spi.cpp`` is such a port.
+  ``starter/cyd/components/board/panel_spi.cpp`` of `sgfx-examples <https://github.com/shapoco/sgfx-examples>`__ is such a port.
 - **One buffer at a time with a completion interrupt** (a DMA channel of the Pico SDK, ``HAL_SPI_Transmit_DMA`` of the STM32 HAL, nrfx): leave it at 1.
   The interrupt handler calls ``sent()``, which calls ``send`` for the next drawn strip from the handler, so ``send`` must be safe there and ``lock`` must disable interrupts.
-  ``example/rp2common/panel_st7789.cpp`` is such a port (a hardware spinlock with interrupts off; waiting cores sleep with ``__wfe()`` until the interrupt's ``__sev()``).
+  ``starter/rp2350-touch-lcd-2/board/panel_st7789.cpp`` of sgfx-examples is such a port (a hardware spinlock with interrupts off; waiting cores sleep with ``__wfe()`` until the interrupt's ``__sev()``).
 
 With one thread and a blocking transfer, ``lock`` / ``unlock`` may be null and ``send`` may call ``sent()`` before it returns.
 
@@ -96,7 +96,7 @@ Measured with demo3d on the Cheap Yellow Display (ESP32, 320x240, SPI 40 MHz), a
    "4 × 4", "10 KB", "-2 to -13%"
    "4 to 32 × 2", "5 to 41 KB", "-4 to -19%"
 
-And on the RP2350 (demo3d, SPI 62.5 MHz, one DMA channel with a completion interrupt; ``example/rp2common/panel_st7789.cpp``), against two 80-row strips (100 KB):
+And on the RP2350 (demo3d, SPI 62.5 MHz, one DMA channel with a completion interrupt), against two 80-row strips (100 KB):
 
 .. csv-table::
    :header: "Strips × rows", "RAM", "Frame rate"

@@ -7,9 +7,9 @@ The header is ``shapoco/gfx3d/shader.hpp``.
 Disabled by default. Build the library with ``SHAPOGFX3D_SHADER=1`` (``CONFIG_SHAPOGFX3D_SHADER=y`` on ESP-IDF).
 Even with it disabled, scenes with shaders compile and are drawn the standard way.
 
-The in-browser sample `shader3d <../../example/shader3d/>`__ lets you try water, ice, rock, metal, grass, reptile scales, lava, toon and wood grain
+The in-browser sample `shader3d <https://shapoco.github.io/sgfx-examples/shader3d/>`__ lets you try water, ice, rock, metal, grass, reptile scales, lava, toon and wood grain
 shaders. The model and the light direction can be moved by dragging. The source is
-`example/common/shader3d/shaders.cpp <https://github.com/shapoco/shapo-gfx/blob/main/example/common/shader3d/shaders.cpp>`__
+`demo/shader3d/app/shaders.cpp <https://github.com/shapoco/sgfx-examples/blob/main/demo/shader3d/app/shaders.cpp>`__ of sgfx-examples
 (explained in :doc:`../samples`).
 
 .. code-block:: cpp

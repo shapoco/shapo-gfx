@@ -4,10 +4,10 @@ Samples
 Demos running in the browser
 ================================================================================
 
-- `demo2d <../example/demo2d/>`__: The main features of ``Graphics2D`` (background patterns, polygon stars, alpha and additive sprites,
+- `demo2d <https://shapoco.github.io/sgfx-examples/demo2d/>`__: The main features of ``Graphics2D`` (background patterns, polygon stars, alpha and additive sprites,
   GRAY1 icons, RGB444 off-screen transfer with color key, scaled, mirrored and rotated images with a frame and text rotating along,
   shapes, pie charts, clipping, and multiple fonts scaled by the transform matrix). Uses only ``shapoco::gfx2d``.
-- `demo3d <../example/demo3d/>`__: 3D scenes of a few hundred triangles on a landscape screen, shown for 20 seconds each with a fade
+- `demo3d <https://shapoco.github.io/sgfx-examples/demo3d/>`__: 3D scenes of a few hundred triangles on a landscape screen, shown for 20 seconds each with a fade
   to white in between (click or tap to go on at once). The meshes and textures are constant data generated from glTF
   (``gltf2cpp --vertex-format packed``), and much of the picture is painted by :doc:`custom shaders <gfx3d/shader>`.
   The first scene, "plant by the window", is an umbrella plant on a window sill between lace curtains moving in a breeze:
@@ -34,8 +34,8 @@ Demos running in the browser
   tank, so the faces that look only backwards are left out of the model. The frame rate (bottom left) and the renderer's statistics (arena use, triangles and spans; bottom
   right) are drawn on the screen, and the logo at the top left.
 
-- `demorig <../example/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
-  Behind the character, two instances of an animated SVG (``assets/2d/pop_star.svg``, converted with ``svg2cpp``)
+- `demorig <https://shapoco.github.io/sgfx-examples/demorig/>`__: Animates a DragonBones character (converted with ``dbones2cpp``) with ``rig::Instance``.
+  Behind the character, two instances of an animated SVG (``pop_star.svg``, converted with ``svg2cpp``)
   alternately pop every second at a random position, size and angle. The (AA) button at the bottom left
   toggles antialiasing (pictures and area fills).
   The 24 fps animation is interpolated every frame, and a ring of additive rectangles circles the character as it bobs up and down.
@@ -47,9 +47,9 @@ Demos running in the browser
   mapped back to armature coordinates and converted, starting from the last slot in draw order, into each slot's image coordinates (``armatureToAttachment()``)
   to find the first slot that hits an opaque pixel (i.e. the frontmost part); custom painting is enabled only for that slot
   (``setCustomPaint()``), and ``rig::SlotPainter`` draws a silhouette with ``drawSilhouette()`` instead of the image.
-  Append ``?screen=WxH`` to the URL to change the screen size (e.g. `320x240 <../example/demorig/?screen=320x240>`__;
+  Append ``?screen=WxH`` to the URL to change the screen size (e.g. `320x240 <https://shapoco.github.io/sgfx-examples/demorig/?screen=320x240>`__;
   the default is 480x320).
-- `grassland3d <../example/grassland3d/>`__: A meadow under a summer sky. A demo made for the M5Stack CoreP4X (480x480);
+- `grassland3d <https://shapoco.github.io/sgfx-examples/grassland3d/>`__: A meadow under a summer sky. A demo made for the M5Stack CoreP4X (480x480);
   the whole world is generated procedurally (``world.cpp``: hills, flower fields and cloud density from value noise, trees and rocks from seeded placement).
   The terrain (``terrain.cpp``) is 4 nested rings centered on the camera (cells 0.5 / 2 / 8 / 32 m, each ring snapped to its grid);
   heights, normals and sand fractions are cached per ring and rebuilt only when the snap position moves.
@@ -135,8 +135,8 @@ Demos running in the browser
   orbit or rise, and fades out / in through white. It doesn't pick viewpoints inside trees, shrubs or rocks,
   avoids spots right next to them, and shortens moving cuts so that their end point stays out of them). A tap or click immediately
   starts the fade-out (the camera keeps moving until the screen is white, without jumping). The frame rate is shown faintly at the top right.
-  ``?screen=WxH`` changes the screen size (e.g. `480x480 <../example/grassland3d/?screen=480x480>`__; the default is 480x320).
-- `shader3d <../example/shader3d/>`__: A showcase of custom shaders (:doc:`gfx3d/shader`). A cube, sphere or torus spinning in front of a checkerboard is drawn
+  ``?screen=WxH`` changes the screen size (e.g. `480x480 <https://shapoco.github.io/sgfx-examples/grassland3d/?screen=480x480>`__; the default is 480x320).
+- `shader3d <https://shapoco.github.io/sgfx-examples/shader3d/>`__: A showcase of custom shaders (:doc:`gfx3d/shader`). A cube, sphere or torus spinning in front of a checkerboard is drawn
   with no shader (gray), water, ice, rock, metal, grass, reptile scales, lava, toon or wood grain. The top buttons choose the model and
   the bottom buttons the shader. Dragging the model rotates it (auto-rotation resumes 3 seconds after release), and
   dragging the arrow changes the direction of the parallel light (the light is limited to the hemisphere on the viewer's side of the screen).
@@ -155,257 +155,39 @@ Demos running in the browser
   - The toon outline is a second copy of the model, slightly inflated in the vertex shader, turned inside out and painted black.
 
   The button pictures are drawn at startup with the same renderer and shaders. The default screen is 360x480; change it with ``?screen=WxH``
-  (portrait only; e.g. `240x320 <../example/shader3d/?screen=240x320>`__).
+  (portrait only; e.g. `240x320 <https://shapoco.github.io/sgfx-examples/shader3d/?screen=240x320>`__).
 
-All except shader3d draw into a 480x320 (for demorig and grassland3d, the specified size) RGB565_SWAPPED buffer, and ``docs/viewer.js`` expands RGB565_SWAPPED onto the canvas.
+All except shader3d draw into a 480x320 (for demorig and grassland3d, the specified size) RGB565_SWAPPED buffer, and the page's ``viewer.js`` expands RGB565_SWAPPED onto the canvas.
 
-Sources
+Sources and builds
 ================================================================================
+
+The demos are in the `sgfx-examples <https://github.com/shapoco/sgfx-examples>`__ repository, next to the starter projects for each board.
+Each demo is one application (``demo/<name>/app/``, ShapoGFX and standard C++ only) behind the interface of the starters, built for the PC
+(a preview that writes PNG files), for the browser (WebAssembly) and for boards. The ``README.md`` of each demo describes the scene in
+detail, how to build each target, the commands it takes and the frame rates measured on the boards.
 
 .. csv-table::
-   :header: "Path", "Contents"
+   :header: "Demo", "Boards"
 
-   "``example/wasm/demo2d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
-   "``example/wasm/demo3d/``", "Same as above"
-   "``example/common/demo2d/``", "The demo2d scene (``scene.cpp``). Has 2 layouts, 480x320 and 320x240 (compact), and can be drawn in bands"
-   "``example/common/demo3d/``", "The demo3d scenes (one class each, ``plant_by_the_window.cpp``, ``snowy_mountain.cpp``, ``nightmare_city.cpp``, ``arowana_tank.cpp``) and their sequence, fades and on-screen display (``demo3d.cpp``). Depends only on ShapoGFX and is shared by the WASM, RP2350 and CYD versions. ``model/`` holds the headers generated from ``assets/3d/`` with ``make -C example/wasm/demo3d model``"
-   "``example/wasm/demorig/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
-   "``example/common/demorig/``", "The demorig scene (``scene.cpp``) and view, buttons and FPS display (``demorig.cpp``). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions. ``model/rgb_chan.hpp`` and ``model/pop_star.hpp`` are generated from ``assets/2d/`` with ``make -C example/wasm/demorig model``"
-   "``example/wasm/grassland3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
-   "``example/common/grassland3d/``", "The grassland3d scene (``grassland3d.cpp`` and files for the terrain, grass, flowers/trees/rocks, sky, butterflies, cubes and director). Depends only on ShapoGFX and is shared by the WASM and M5Stack versions"
-   "``example/wasm/shader3d/``", "``main.cpp`` (WASM exports and the native ``main()``), ``Makefile``, ``CMakeLists.txt``"
-   "``example/common/shader3d/``", "The shader3d screen and controls (``shader3d.cpp``), shaders (``shaders.cpp``), and model meshes and formulas (``models.cpp``). Depends only on ShapoGFX"
-   "``example/cyd/demo3d/``, ``example/cyd/shader3d/``", "ESP-IDF projects for the Cheap Yellow Display versions of demo3d and shader3d (below). Demo and board components are in ``example/cyd/components/``"
-   "``example/m5cores3/demorig/`` etc.", "ESP-IDF projects for the M5Stack versions of demorig (below)"
-   "``example/m5corep4x/grassland3d/``", "ESP-IDF project for the M5Stack CoreP4X version of grassland3d (below)"
-   "``example/m5cores3/grassland3d/``", "ESP-IDF project for the M5Stack CoreS3 version of grassland3d (below)"
-   "``example/m5common/``", "Common components for the M5Stack versions (ShapoGFX, the common code of demorig / grassland3d, and front ends using M5Unified)"
-   "``example/rp2350-touch-lcd-2/``", "demo2d / demo3d / demorig / shader3d for the Waveshare RP2350-Touch-LCD-2 (Pico SDK projects, below)"
-   "``example/picosystem/demo3d/``", "demo3d for the Pimoroni PicoSystem (RP2040, a Pico SDK project, below)"
-   "``example/rp2common/``", "Common parts of the RP2350 versions (board definitions, clock setup, panel and touch drivers, dual-core frame loop)"
-   "``docs/``", "``viewer.js`` (common viewer), ``site.js`` (header, demo tabs and size selector of the demo pages), ``style.css``, and each demo's ``example/<name>/index.html`` and ``.wasm``"
-
-The native versions write one frame to a PPM file (to check behavior without a browser).
-
-.. code-block:: sh
-
-   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-   ./build/example/wasm/demo3d/demo3d frame.ppm 1.5    # the 2nd argument is elapsed seconds
-   # demo2d: elapsed seconds, screen size (320x240 or smaller uses the compact layout), number of bands
-   ./build/example/wasm/demo2d/demo2d frame.ppm 1.5 320x240 4
-   # demorig: elapsed seconds, screen size, zoom, scene point at the screen center, number of bands, antialiasing (1),
-   # pointer screen coordinates (the part under it glows)
-   ./build/example/wasm/demorig/demorig frame.ppm 1.5 320x240 16 160 120 5 1 200 100
-   # grassland3d: elapsed seconds, screen size, number of frames, frame interval (s), environment map output directory (optional).
-   # Multiple frames go to frame-000.ppm, frame-001.ppm, ...; the cubes' environment map (envmap.ppm) is written to the output directory
-   ./build/example/wasm/grassland3d/grassland3d frame.ppm 3 480x480 6 10 envmap_dir
-   # Environment variables: GRASSLAND3D_SUBJECT=n makes every shot use one subject, GRASSLAND3D_CAMERA=x,y,z,yaw,pitch
-   # (m, degrees) fixes the camera there, GRASSLAND3D_TWO_ARENAS=1 uses the two-scene form (assembling the next frame while drawing the previous one)
-   # (0 cubes, 1 trees, 2 rocks, 3 flowers, 4 butterflies, 5 scenery, 6 lake)
-   GRASSLAND3D_SUBJECT=6 ./build/example/wasm/grassland3d/grassland3d lake.ppm 24 480x480 6 20
-   # shader3d: model (0 cube, 1 sphere, 2 torus), shader (0 to 9, in button order), elapsed seconds, screen size, number of bands, light direction x,y,z
-   ./build/example/wasm/shader3d/shader3d frame.ppm 1 5 2 240x320 4 0.6,0.2,0.7
-
-Building for WASM
-================================================================================
-
-`Emscripten <https://emscripten.org/>`__ is required.
-
-.. code-block:: sh
-
-   (cd example/wasm/demo2d && make)   # docs/example/demo2d/demo2d.wasm
-   (cd example/wasm/demo3d && make)   # docs/example/demo3d/demo3d.wasm
-   (cd example/wasm/demorig && make)  # docs/example/demorig/demorig.wasm
-   (cd example/wasm/grassland3d && make)  # docs/example/grassland3d/grassland3d.wasm
-   (cd example/wasm/shader3d && make)  # docs/example/shader3d/shader3d.wasm
-   ./launch_web_server.sh             # serve docs/ at http://localhost:52880/
-
-It uses ``fetch()``, so it does not work from ``file://``. The WASM binaries are committed to the repository, so
-``docs/`` can be published on GitHub Pages as it is.
-
-demo3d and shader3d on the Cheap Yellow Display
-================================================================================
-
-demo3d and shader3d also run on the Cheap Yellow Display (ESP32-2432S028R, 240x320, resistive touch). They are ESP-IDF 5.5
-projects and use no external components.
-
-.. code-block:: sh
-
-   cd example/cyd/shader3d   # or example/cyd/demo3d
-   ./build.sh          # build (ESP-IDF from IDF_PATH, default ~/esp/esp-idf)
-   ./run.sh [PORT]     # build and flash
-   ./monitor.sh [PORT] # serial log (frame rate and processing times every 2 seconds)
-
-Screen orientation, touch coordinates and color order differ between units, so calibrate by following the on-screen instructions at the first boot. The result is saved in NVS.
-Resetting while touching the screen redoes the calibration.
-
-The frame rate is 18 (grass) to 42 (no shader) fps with the sphere, and about 13 fps for grass on the heaviest model, the torus.
-Only the 174 rows containing the model are drawn and transferred every frame, and the buttons are redrawn only when the selection changes.
-Each 32-row strip is drawn by the 2 cores sharing it 4 rows at a time, while the previous strip is sent by SPI DMA.
-
-demo3d turns the screen to landscape (320x240; ``cyd::Board::init(stripH, true, strips)``) and sends the picture as a stream of short strips
-(:doc:`gfx2d/strip_queue`): a ring of 8 strips of 8 rows, each core taking the next strip and drawing the scene and the overlay into it.
-Its RAM is the renderer's 104 KB arena and the ring (41 KB; two 80-row strips took 102 KB for the same frame rate within 3%), which leaves 111 KB of heap
-to an application; the scenes' meshes and textures stay in flash.
-The code of the renderer and of the scenes runs from IRAM (``example/cyd/components/demo3d/linker.lf.in``): from flash it
-competes with the textures for the 32 KB flash cache, which cost a third of the frame rate. Measured (2026-12-18, over a showing
-of each scene): 20.5 to 25 fps (plant by the window), 20.5 to 23 fps (snowy mountain), 17.5 to 20 fps (nightmare city),
-24.5 to 27 fps (arowana tank, whose code stays in flash, since the IRAM is full).
-
-demorig on M5Stack
-================================================================================
-
-demorig also runs on the M5Stack CoreS3 and Tab5. These are ESP-IDF 5.5 projects that use
-M5Unified / M5GFX for screen initialization and the touch panel (dependent components are downloaded on the first build).
-ShapoGFX is included by using the repository itself as a component (see "Using with ESP-IDF" in :doc:`intro/getting_started`).
-
-.. csv-table::
-   :header: "Model", "Project", "Screen", "Controls"
-
-   "M5Stack CoreS3", "``example/m5cores3/demorig/``", "320x240 (SPI 40 MHz)", "Buttons and swipes"
-   "M5Stack Tab5", "``example/m5tab5/demorig/``", "Drawn at 640x360 and scaled 2x by the PPA to 1280x720", "Buttons and swipes"
-
-.. code-block:: sh
-
-   cd example/m5cores3/demorig
-   ./build.sh          # build (ESP-IDF from IDF_PATH, default ~/esp/esp-idf)
-   ./run.sh [PORT]     # build and flash
-   ./monitor.sh [PORT] # serial log
-
-Frames are drawn in 60-row strips. Core 0 draws the upper half of a strip and core 1
-the lower half simultaneously, and while a finished strip is sent by SPI DMA (PPA on the Tab5), the next strip is drawn
-into the other buffer. Every 2 seconds the serial log shows the frame rate, zoom factor and per-frame times
-(scene update, core 0 / core 1 drawing, core 1 waiting, panel transfer waiting).
-Building with ``idf.py -DM5DEMORIG_DUAL_CORE=0 build`` draws on core 0 only (for comparison; ``-DM5DEMORIG_DUAL_CORE=1`` restores it).
-The M5Stack versions use per-image textures (``model/rgb_chan_sep.hpp``, ``--atlas-width 0``) instead of an atlas.
-The parts are read from flash through the cache, and without padding in the rows the cache lines per frame drop by a third
-(3464 versus 5133 64-byte lines for rgb_chan). ``scene.cpp`` uses the header given by ``DEMORIG_MODEL_HEADER`` if it is defined.
-
-The CoreS3 takes about 31 ms to send the full screen at SPI 40 MHz, so the frame rate is capped at about 32 fps.
-The character is converted with ``--scale 0.4 --fit-rotate --out-format auto`` from the double-resolution assets
-(``--atlas-width 0`` added for the M5Stack versions); ``--out-format auto`` turns every part except the tie and the bracelets
-into key-colored RGB565, which is copied instead of blended, at the cost of hard edges on those parts.
-Measured at 1x: CoreS3 27 fps, Tab5 56 fps with ``--out-format auto``, 24 fps / 42 fps with all parts in ARGB4444.
-History (all ARGB4444): before ``--hull``, CoreS3 23 fps / Tab5 26 fps; with the atlas model, Tab5 30 fps.
-The Tab5's large gain is determined by whether all the parts fit in the L2 cache (256 KB).
-For how the options work, see "Choosing Options for Performance" in :doc:`../tools/dbones2cpp`. Zooming in on the character makes drawing heavier because the drawn area of overlapping parts grows
-(320x240, x86-64 instructions executed: about 3.8 million at 1x versus about 8.4 million at 2x or more).
-
-grassland3d on M5Stack CoreP4X
-================================================================================
-
-grassland3d runs on the M5Stack CoreP4X (ESP32-P4 400 MHz, 480x480 MIPI-DSI panel, touch).
-Like demorig it is an ESP-IDF 5.5 project; it uses ``grassland3d`` (the scene) and
-``m5grassland3d`` (a front end using M5Unified; the Tab5 version's PPA output generalized to rotation 0 and centering) from ``example/m5common/components/``,
-with M5GFX / M5Unified pinned to 0.3.1.
-
-.. code-block:: sh
-
-   cd example/m5corep4x/grassland3d
-   ./build.sh          # build
-   ./run.sh [PORT]     # build and flash
-   ./monitor.sh [PORT] # serial log
-
-Scene update and drawing are pipelined. There are two scenes (two renderer arenas);
-while core 1 draws the frame being displayed, core 0 assembles and sorts the next frame, then joins the drawing when done.
-Frames are drawn in 40-row strips taken in turn by whichever core is free (an atomic counter); each core draws into one of its own 2 buffers (internal RAM)
-while transferring the other to the DSI frame buffer with the PPA (each core has its own PPA client, so they don't wait for each other's transfers).
-There is one render context per core. Touch input takes effect one frame later than without pipelining.
-The demo's pool (2 MB) and arenas (512 KB x 2) are in PSRAM (thanks to the 256 KB L2 cache, the speed is the same as internal RAM).
-Code runs from flash (QIO 80 MHz) and PSRAM (XIP). The grass density is adjusted to target a frame time of 1/20 second.
-Every 2 seconds the serial log shows the frame rate, the update and per-core drawing times (with the number of strips drawn), the numbers of triangles, grass and line segments, and the time of each update stage.
-Measured (2026-12-12): update 13 to 25 ms, core 1 drawing 18 to 35 ms (8 to 10 of 12 strips), core 0 2 to 4 strips (4 to 11 ms) after the update;
-36 to 49 fps in most cuts, and 29 to 30 fps in cuts close enough that trees and rocks are drawn as meshes or where a cube covers the screen
-(before pipelining: 26 to 38 fps and 21 to 22 fps).
-
-grassland3d on M5Stack CoreS3
-================================================================================
-
-It also runs on the M5Stack CoreS3 (ESP32-S3 240 MHz, 320x240 SPI panel, touch) with the same components as the CoreP4X version.
-The project is ``example/m5cores3/grassland3d/``, used the same way as the CoreP4X version.
-For both, ``build_release.sh`` creates a release image to be written at address 0x0 in ``build_release/``.
-
-PSRAM is slow, so the arenas holding triangles (96 KB x 2) and the code for the grass shader and 3D drawing are placed in internal RAM.
-The terrain mesh has a quarter of the triangles (``GRASSLAND3D_TERRAIN_CELLS=8``). Small triangles break grass rows into short spans,
-and per-span setup would take up most of the drawing time.
-Frames are drawn in 16-row strips and sent by SPI DMA (40 MHz).
-Measured (2026-12-14): 20 to 32 fps, and 20 to 26 fps in cuts where grass or trees fill the screen. Computing the environment map at startup takes about 7 seconds.
-
-RP2350 version (Waveshare RP2350-Touch-LCD-2)
-================================================================================
-
-demo2d, demo3d, demorig and shader3d also run on the `Waveshare RP2350-Touch-LCD-2 <https://www.waveshare.com/wiki/RP2350-Touch-LCD-2>`__
-(the -C with a camera as well). They are Pico SDK projects that use the 2-inch 240x320 panel (ST7789T3, SPI),
-turned sideways at 320x240 except for shader3d (upright); all but demo2d are controlled with the touch panel (CST816D).
-
-.. csv-table::
-   :header: "Demo", "Project", "Controls"
-
-   "demo2d", "``example/rp2350-touch-lcd-2/demo2d/``", "None (320x240 layout, FPS at the bottom left)"
-   "demo3d", "``example/rp2350-touch-lcd-2/demo3d/``", "Touch to go on to the next scene"
-   "demorig", "``example/rp2350-touch-lcd-2/demorig/``", "Buttons and swipes (same as the M5Stack version)"
-   "shader3d", "``example/rp2350-touch-lcd-2/shader3d/``", "Buttons and drags (same as the browser version), 240x320 upright"
-
-.. code-block:: sh
-
-   cd example/rp2350-touch-lcd-2
-   ./build.sh               # build all 4 (<demo>/build/<demo>.uf2)
-   ./flash.sh demorig       # flash with picotool (copying the .uf2 to the RP2350 drive also works)
-
-The Pico SDK is taken from ``PICO_SDK_PATH`` (default ``~/pico/pico-sdk``). The CPU runs in ARM (Cortex-M33) mode,
-overclocked to 250 MHz (1.20 V), driving the panel SPI at 62.5 MHz. The flash clock is set to
-clk_sys / 3 (83 MHz) before raising the clock. Since the SDK switches clk_peri to the 48 MHz
-USB PLL when the system clock changes, clk_peri is set back to clk_sys / 2 (125 MHz).
-After a reboot caused by a HardFault or hang, its details (PC, position of each core) are printed to serial at the next boot. As in the M5Stack versions, frames are drawn in 60-row strips,
-with core 0 drawing the upper half and core 1 the lower half simultaneously, and the next strip is drawn while the previous one is sent by DMA.
-demo3d uses a render context per core (``Config::renderContexts = 2``) and sends the picture as a stream of short strips
-(``rp2common::Config::strips``, :doc:`gfx2d/strip_queue`): a ring of 8 strips of 8 rows (40 KB) instead of two 80-row strips (100 KB),
-at the same frame rate or a little faster, which leaves about 64 KB of heap instead of about 4 KB. It keeps
-the code of the renderer and of the scenes as well as the scenes' meshes and textures in RAM (read through the 16 KB XIP cache
-for every pixel, the lace, then a texture, took a quarter of the frame). Measured (2026-12-18, each scene held):
-34 fps (plant by the window), 31 fps (snowy mountain), 29 fps (nightmare city), 36 fps (arowana tank).
-The arowana tank's code runs from RAM too, but its 115 KB of constant data stays in flash: in RAM it left 40 KB of heap,
-too little for the two 50 KB strips, and the board reset over and over. For the same reason only the scene shown is alive:
-the scenes share one block of storage and each is constructed anew when it is shown.
-shader3d also runs the renderer and its shaders from RAM, and the cores take 4 rows of a strip at a time, as on the CYD,
-since the model fills some rows more than others. Only the rows of the model are drawn and sent each frame.
-Measured (2026-12-15): 29 fps for the sphere with the water shader (20 fps on the CYD).
-The USB serial shows the clock setup at boot, then the frame rate and the time of each stage every 2 seconds.
-For options (disabling the interpolator path, single-core drawing, rotating the screen 180 degrees, the atlas model for demorig, etc.) see
-``example/rp2350-touch-lcd-2/README.md``.
-Transferring one frame takes 19.7 ms, so the frame rate is capped at about 50 fps.
-
-RP2040 version (Pimoroni PicoSystem)
-================================================================================
-
-demo3d also runs on the `Pimoroni PicoSystem <https://shop.pimoroni.com/products/picosystem>`__: an RP2040 (two Cortex-M0+ cores, no FPU, 264 KB of RAM)
-with a 240x240 ST7789 on SPI. ``example/picosystem/demo3d/`` is a plain Pico SDK project (the PicoSystem SDK's 115 KB frame buffer would leave no room
-for the renderer). Any button goes on to the next scene.
+   "`demo2d <https://github.com/shapoco/sgfx-examples/tree/main/demo/demo2d>`__", "Waveshare RP2350-Touch-LCD-2"
+   "`demo3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/demo3d>`__", "Waveshare RP2350-Touch-LCD-2, Cheap Yellow Display (ESP32-2432S028R), Pimoroni PicoSystem (RP2040)"
+   "`demorig <https://github.com/shapoco/sgfx-examples/tree/main/demo/demorig>`__", "Waveshare RP2350-Touch-LCD-2, M5Stack CoreS3, M5Stack Tab5"
+   "`grassland3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/grassland3d>`__", "M5Stack CoreP4X, M5Stack CoreS3"
+   "`shader3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/shader3d>`__", "Waveshare RP2350-Touch-LCD-2, Cheap Yellow Display (ESP32-2432S028R)"
 
 .. code-block:: bash
 
-   cd example/picosystem/demo3d
-   ./build.sh     # build/demo3d.uf2 (Pico SDK 2.3 or later in $PICO_SDK_PATH)
-   ./flash.sh     # through a CMSIS-DAP probe; or hold X while switching on and copy the .uf2
+   export SHAPOGFX_PATH=/path/to/shapo-gfx
+   cd sgfx-examples/demo/demo3d
+   ./preview.sh -t 3 shot.png      # the frame at 3 seconds, on the PC
+   make -C web                     # the WebAssembly build of the live demo (Emscripten)
+   (cd rp2350-touch-lcd-2 && ./build.sh)   # a board
 
-- The library is built with ``SHAPOGFX3D_FIXED_POINT=1``, and the scenes' shaders compute in ``scalar``, so neither the vertex stage nor a shader
-  calls the float library (:ref:`shader-scalar`).
-- The frame is a stream of 8-row strips (a ring of 6, 23 KB) drawn by both cores and sent by DMA at 62.5 MHz; the arena is 80 KB with
-  ``SHAPOGFX3D_COMPACT_RECORDS=2``. All of the renderer's code runs from RAM, the scenes' code, meshes and textures from flash.
-- The backlight is driven by PWM at the PicoSystem SDK's default level (45% on); ``-DPICOSYSTEM_BACKLIGHT=100`` and the like change it.
+What the device builds taught about speed and memory is collected in :doc:`performance_tuning`.
 
-Measured (2026-12-18, v1.25.1): 11.5 to 13.4 fps (plant by the window), 13.1 to 14.7 (snowy mountain), 11.3 to 14.0 (nightmare city) and
-12.6 to 16.2 (arowana tank). See "Slow on a core without an FPU" in :doc:`performance_tuning` for how it got there.
-
-
-Making a new demo
+Making a new program
 ================================================================================
 
-Copy an existing demo in ``example/wasm/`` and replace ``demo3d`` in the ``Makefile`` with the new name.
-There are 5 exported functions, ``<name>_init``, ``<name>_frame(t[, yaw, pitch, dist])``, ``<name>_get_fb``,
-``<name>_get_width`` and ``<name>_get_height``, and ``docs/example/<name>/index.html`` just calls
-``buildDemoPage({demo, sizes})`` (``site.js``; add the demo to ``SITE_DEMOS`` there) and ``startDemoViewer({wasm, prefix, camera})``.
-Passing ``screenQuery: true`` to ``startDemoViewer`` forwards the URL's ``?screen=WxH`` to ``<name>_set_screen(w, h)``, and
-``pointer: true`` forwards mouse / touch input to ``<name>_pointer_down(x, y)``, ``<name>_pointer_move(x, y)`` and
-``<name>_pointer_up()`` (used by demorig). If the module also exports ``<name>_pointer_hover(x, y)`` and
-``<name>_pointer_leave()``, mouse movement without a button pressed and leaving the canvas are forwarded too.
+Copy the starter of the board (``starter/<board>/`` of sgfx-examples) and write the application in its ``app/``: the same sources then
+build for the board, for the PC preview and for the browser.

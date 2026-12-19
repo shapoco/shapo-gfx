@@ -67,7 +67,7 @@ the concepts and has examples.
 | Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
-| Complete programs to imitate | `example/common/` (`demo2d`, `demo3d`, `demorig`, `shader3d`, `grassland3d`) |
+| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demo3d`, `demorig`, `shader3d`, `grassland3d`) |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
 pages as plain text, and `llms-full.txt` beside it is this file and the whole manual in
@@ -182,9 +182,10 @@ board component:
    for a ring of smaller ones.
 3. Check the byte order: `RGB565_SWAPPED` is what an SPI panel takes as is.
 
-`example/` in this repository has working front ends for the M5Stack CoreS3 / Tab5 /
-CoreP4X (ESP-IDF), the Cheap Yellow Display (ESP-IDF), the Waveshare
-RP2350-Touch-LCD-2 and the Pimoroni PicoSystem (Pico SDK), each tied to one demo.
+[sgfx-examples](https://github.com/shapoco/sgfx-examples) has working front ends
+(`starter/<board>/`) for the M5Stack CoreS3 / Tab5 / CoreP4X (ESP-IDF), the Cheap
+Yellow Display (ESP-IDF), the Waveshare RP2350-Touch-LCD-2 and the Pimoroni
+PicoSystem (Pico SDK), and the demos built on them (`demo/`).
 
 ## Build integration
 

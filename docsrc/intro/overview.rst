@@ -28,7 +28,6 @@ Namespaces and layout
    "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D renderer, basic shapes, static scenes (Mesh / Node / Scene), vectors and matrices"
    "``src/gfx2d/``, ``src/gfx3d/``", "Implementation (sources compiled as C++17)"
    "``bin/``", "Python tools that convert images, glTF, DragonBones and SVG into C++ code (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)"
-   "``example/wasm/``, ``docs/example/``", "Samples (demo2d, demo3d, demorig, grassland3d, shader3d) and their browser pages"
    "``test/``", "Self-checking tests (CTest)"
 
 Supported pixel formats
