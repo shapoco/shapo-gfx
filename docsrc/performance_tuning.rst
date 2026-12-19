@@ -188,6 +188,18 @@ Images in flash are slow on the device
 - **Shrink the images:** ``--scale`` (area), ``--fit-rotate`` (margins of diagonal parts, atlas −13%) and ``--atlas-width 0`` (row padding)
   ("Choosing Options for Performance" in :doc:`tools/dbones2cpp`, "Performance Guide" in :doc:`gfx2d/rig`).
 
+The pictures do not fit in flash
+--------------------------------------------------------------------------------
+
+- **Store them compressed and expand them into RAM** (``img2cpp --compress``, ``decompress()``; "Compressed images" in :doc:`gfx2d/surface`).
+  The pixels are stored as a DEFLATE stream and expanded once, so drawing costs nothing extra, but each picture in use takes its full size in RAM.
+  Ten 480x480 RGB565 backgrounds rendered by a ray tracer (460.8 KB each) shrank to 18-42% of their size. Expanding one took 109-256 ms on the
+  CoreS3 (ESP32-S3, into PSRAM) and 53-120 ms on the CoreP4X (ESP32-P4): the decoder reads the stream bit by bit, so the time follows the
+  compressed size (about 1.3 µs and 0.6 µs per compressed byte). Expand at start-up or between screens, not per frame.
+- Not worth it: a byte-oriented LZ (LZ4-like) left the same pictures at 51-62%, and PNG-style row filters before DEFLATE did not make them smaller.
+- Dithering costs some of the saving: two of those pictures went from 41% and 18% undithered to 49% and 28% with ``-d diffusion``
+  and to 45% and 23% with ``-d pattern``.
+
 Shapes, paths and text are slow
 --------------------------------------------------------------------------------
 

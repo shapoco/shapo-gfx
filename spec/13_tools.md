@@ -7,7 +7,7 @@ module.
 ## img2cpp
 
 ```
-bin/img2cpp [-f FORMAT] [-d DITHER] [--in-key COLOR] [--out-key COLOR] [--alpha-threshold N] [--name N] [--namespace NS] [--resize WxH] [--pot] input output.hpp
+bin/img2cpp [-f FORMAT] [-d DITHER] [--in-key COLOR] [--out-key COLOR] [--alpha-threshold N] [--name N] [--namespace NS] [--resize WxH] [--pot] [--compress] [--compress-level N] input output.hpp
 ```
 
 Emits an aligned `static const` pixel array and a `static const gfx2d::Texture`.
@@ -23,6 +23,39 @@ Pixels are quantized with rounding; the memory layout matches `pixel.hpp`
 (RGB444 is emitted as bytes; RGB565, ARGB4444 and RGB565_SWAPPED as `uint16_t` values,
 the last with their bytes already swapped, which the compiler lays out in the
 target's byte order so that each format holds its definition on any CPU).
+`--compress` emits a byte array with the raw DEFLATE stream of the same pixel memory
+(little-endian 16-bit pixels; zlib at `--compress-level`, 0 .. 9, default 9, where 0
+gives stored blocks) and a `static const gfx2d::CompressedTexture` instead of the
+`Texture` (see [Compressed images](03_basic_types.md#compressed-images-compressedhpp-inflatecpp)),
+and prints the two sizes.
+
+## font2cpp
+
+```
+bin/font2cpp --size N [--size M ...] [--name BASE] [--namespace NS] [--bpp 1|2|4|8]
+             [--chars TEXT] [--chars-from FILE_OR_PATTERN ...] [--range R ...] [--no-ascii]
+             [--compress] [--no-kerning] [--lv-font-conv CMD] input.ttf output.hpp
+```
+
+Converts a TrueType / OpenType font into one header of LVGL bitmap fonts by running
+lv_font_conv (`lv_font_conv` on the path, else `npx --yes lv_font_conv`, or the
+command given with `--lv-font-conv`; Node.js is therefore required). One font is
+generated per `--size` (pixels) and named `<BASE><size>` (`BASE` defaults to the file
+name in CamelCase) in namespace `NS` (default `fonts`). The characters are ASCII
+(unless `--no-ascii`) plus those of `--chars`, of the files of `--chars-from` (UTF-8
+text or source files; a quoted glob pattern is expanded by the tool, so the set can
+follow the string literals of the application) and the `--range`s (lv_font_conv
+syntax, `0x3040-0x309F`); characters the font has no glyph for are reported and left
+out. `--bpp` defaults to 4; `--compress` keeps lv_font_conv's RLE (needs
+`SHAPOGFX2D_LVGL_FONT_COMPRESSED` and an arena to draw), otherwise the bitmaps are
+plain; `--no-kerning` drops the kerning tables.
+
+The header includes `shapoco/gfx2d/lv_font_conv.h`, wraps the tables of each font
+into `namespace NS { namespace <name>_data { ... } }` with `static` turned into
+`inline` and defines `inline const shapoco::gfx2d::lv_font_t &NS::<name>`, so it can
+be included from any number of translation units of a program (one copy is linked)
+and several fonts never collide; the generated code is wrapped in a pragma that
+silences `-Wmissing-field-initializers`. `setFont(&fonts::<name>)` takes it.
 
 ## gltf2cpp
 

@@ -88,6 +88,7 @@ void testRig();
 void testVg();
 void testFixed();
 void testLvFont();
+const void *font2cppTestFontOfTools();
 void testTextEffect();
 
 #endif

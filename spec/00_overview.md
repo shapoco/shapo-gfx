@@ -35,7 +35,7 @@ example/common/          scenes of the samples, shared by every build
 example/wasm/            sample programs (WASM and native)
 example/<board>/         device builds of the samples (rp2350-touch-lcd-2, cyd, m5cores3, m5tab5, m5corep4x;
                          shared parts in rp2common/, m5common/)
-bin/                     conversion tools (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)
+bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp)
 assets/                  sources of the bundled fonts and the sample data
 cmake/esp_idf.cmake, Kconfig, idf_component.yml   ESP-IDF component
 library.json             PlatformIO manifest

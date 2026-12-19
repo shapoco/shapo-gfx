@@ -78,3 +78,36 @@ only when the application wants easier lifetime management of off-screen buffers
 - Owns its storage with ``std::unique_ptr<uint8_t[]>``. Movable, not copyable.
 - Has ``valid()``, ``surface()``, ``format()``, ``width()``, ``height()``, ``stride()``, ``pixels()`` and ``bytes()``.
 - A moved-from object becomes invalid (``valid() == false``).
+
+Compressed images (optional)
+================================================================================
+
+``shapoco/gfx2d/compressed.hpp``
+
+A picture can be kept compressed in flash and expanded into RAM before use, when the flash is short and RAM (PSRAM, for
+instance) is not. ``img2cpp --compress`` (:doc:`../tools/img2cpp`) writes a ``CompressedTexture``:
+
+.. code-block:: cpp
+
+   struct CompressedTexture {
+     PixelFormat format;
+     int16_t width, height;
+     uint32_t stride;         // bytes per row once expanded
+     uint32_t dataBytes;      // size of the compressed stream
+     const uint8_t *data;     // raw DEFLATE (RFC 1951) of the pixel memory
+     size_t pixelBytes() const;   // stride * height: the memory decompress() needs
+   };
+
+.. csv-table::
+   :header: "Function", "Description"
+
+   "``bool decompress(const CompressedTexture &src, void *pixels, size_t pixelCapacity, Texture &out)``", "Expands ``src`` into ``pixels`` (at least ``src.pixelBytes()`` bytes, aligned to 2 bytes for the 16-bit formats) and makes ``out`` a texture over them. Returns false, leaving ``out`` alone, if the buffer is too small or the data is damaged"
+   "``size_t inflate(const uint8_t *src, size_t srcBytes, void *dst, size_t dstCapacity)``", "The decoder by itself: expands a raw DEFLATE stream (no zlib or gzip header) and returns the number of bytes written, or 0 on an error or when ``dstCapacity`` is too small. Usable for other compressed data"
+
+- The decoder allocates nothing and uses about 1.5 KB of stack. It never reads or writes outside the two buffers,
+  whatever the input.
+- The expanded texture is an ordinary ``Texture``; nothing is decoded while drawing. To replace a picture, expand the next
+  one into the same memory.
+- The picture now takes its full size in RAM, so this is for pictures that are swapped in and out (backgrounds, one
+  screen at a time) on boards with RAM to spare. A picture that fits in flash is better left there uncompressed.
+- The stream holds the pixels in little-endian memory order, which is that of every supported target.

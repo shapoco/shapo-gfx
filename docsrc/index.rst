@@ -44,6 +44,7 @@ nor a Z buffer, and a 2D drawing API with bitmap fonts.
    :caption: Tools
 
    tools/img2cpp.rst
+   tools/font2cpp.rst
    tools/gltf2cpp.rst
    tools/dbones2cpp.rst
    tools/svg2cpp.rst

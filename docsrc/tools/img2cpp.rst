@@ -25,11 +25,16 @@ Options
    "``--namespace``", "None", "Wrap the definitions in a namespace"
    "``--resize WxH``", "None", "Resize before conversion"
    "``--pot``", "Off", "Resize to the nearest power-of-2 size"
+   "``--compress``", "Off", "Store the pixels compressed (DEFLATE) as a ``CompressedTexture``, to be expanded into RAM before use"
+   "``--compress-level N``", "``9``", "zlib level 0 to 9 for ``--compress`` (0 stores without compressing)"
 
 A notice is printed if the width or height is not a power of 2 (fine for 2D, but such images cannot be used as 3D textures).
 
 Output
 ================================================================================
+
+The output of ``img2cpp -f argb4444 --namespace assets sprite.png sprite.hpp`` (without ``--namespace`` there is no
+namespace and the include guard is ``SPRITE_HPP``):
 
 .. code-block:: cpp
 
@@ -55,12 +60,42 @@ Output
 
    #endif
 
+- The data and the ``Texture`` are ``static const`` definitions: every translation unit that includes the header gets
+  a copy of its own, and the linker keeps each copy that is used. Include a header from one .cpp file only (and hand
+  out pointers to the ``Texture`` from there), or a large picture is stored in flash once per includer.
 - The memory layout matches the definitions in :doc:`../gfx2d/pixel`. ``rgb444`` is output as a byte array (``uint8_t``),
   ``rgb565`` and ``argb4444`` as ``uint16_t`` values, and ``rgb565_swapped`` as byte-swapped ``uint16_t`` values,
   so the layout matches the definition regardless of the target's byte order.
   Arrays are aligned with ``alignas(4)`` for 16-bit access.
 - Quantization rounds to nearest (the library's runtime conversion truncates).
 - Users just ``#include "sprite.hpp"`` and reference it as in ``g.drawImage(assets::sprite, x, y)``.
+
+Compressed Images
+================================================================================
+
+``--compress`` writes the same pixels as a DEFLATE stream and a ``shapoco::gfx2d::CompressedTexture`` instead of a
+``Texture``. The picture takes less flash but has to be expanded into RAM before it can be drawn
+(``shapoco/gfx2d/compressed.hpp``, see "Compressed images" in :doc:`../gfx2d/surface`):
+
+.. code-block:: sh
+
+   bin/img2cpp --compress garden.png garden.hpp      # reports: compressed 460800 -> 86523 bytes (18%)
+
+.. code-block:: cpp
+
+   #include "garden.hpp"
+   #include "shapoco/gfx2d/compressed.hpp"
+
+   static g2::Texture gardenTex;
+   void *mem = allocate(garden.pixelBytes());          // PSRAM is fine; 2-byte alignment
+   if (!g2::decompress(garden, mem, garden.pixelBytes(), gardenTex)) { /* corrupt data or buffer too small */ }
+   ...
+   g.drawImage(gardenTex, 0, 0);
+
+How much it saves depends on the picture: ten rendered 480x480 backgrounds came out at 18% to 42% of their size, and
+dithering (``-d diffusion`` / ``pattern``) adds 5 to 10 points to that. The tool prints both sizes, so try it on the
+picture in question. Expanding takes time (a 480x480 picture: 50 to 260 ms on an ESP32-P4 or ESP32-S3, see
+:doc:`../performance_tuning`), so do it at start-up or between screens.
 
 Shared Module
 ================================================================================

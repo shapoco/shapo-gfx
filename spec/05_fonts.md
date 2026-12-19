@@ -44,6 +44,8 @@ fonts (and only to those). The .c file is then either compiled as C by the proje
 build system and declared in C++ with `LV_FONT_DECLARE(name)` (`extern "C" const
 shapoco::gfx2d::lv_font_t name`), or included from a C++ file inside the namespace
 after `lv_font_conv.h`, like a GFXfont header. Either way `setFont(&name)` takes it.
+`bin/font2cpp` (see [Tools](13_tools.md#font2cpp)) does the conversion and the
+wrapping in one step and gives a header that can be included from several files.
 
 Supported: `LV_FONT_FMT_TXT_LARGE` 0 (the default: bitmaps up to 1 MB, glyphs up to
 255 pixels wide and tall), 1 / 2 / 4 / 8 bits per pixel plain and 2 / 3 / 4 bits

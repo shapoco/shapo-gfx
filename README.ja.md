@@ -48,6 +48,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 ### ツール群
 
 - `img2cpp`: 画像を C++ のヘッダに変換
+- `font2cpp`: TrueType フォントを C++ のヘッダに変換
 - `gltf2cpp`: glTF 2.0 モデルを C++ のヘッダに変換
 - `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
 - `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
@@ -72,13 +73,16 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 
 [リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
 
+ボード別のスタータープロジェクトは [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。
+AI コーディングエージェントで ShapoGFX を使ったアプリケーションを作る場合は、[AGENTS.md](AGENTS.md) から読ませてください。
+
 ## リポジトリ構成
 
 ```
 include/shapoco/gfx2d/   2D API と共通の型 (ピクセルフォーマット, Surface, Graphics2D, フォント, vg, rig)
 include/shapoco/gfx3d/   3D レンダラ (Graphics3D, 形状, 静的シーン, 数学)
 src/                     実装
-bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp とその依存パッケージ定義
+bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp とその依存パッケージ定義
 library.json             PlatformIO マニフェスト
 lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
 example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM 版とネイティブ版のエントリポイント)

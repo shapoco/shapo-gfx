@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
+"""Convert a TrueType / OpenType font to a C++ header of bitmap fonts for
+shapoco::gfx2d::Graphics2D::setFont(), one font per size.
+
+The glyphs are rendered by lv_font_conv (https://github.com/lvgl/lv_font_conv),
+which needs Node.js: the tool runs `lv_font_conv` if it is on the PATH and
+`npx --yes lv_font_conv` otherwise (--lv-font-conv or the environment variable
+LV_FONT_CONV name another command).
+
+Examples:
+  font2cpp --size 16 Roboto.ttf fonts.hpp                 # ASCII, Roboto16
+  font2cpp --size 18 --size 48 --name Ui Roboto.ttf fonts.hpp          # Ui18, Ui48
+  font2cpp --size 18 --chars-from 'app/*.cpp' NotoSansJP.ttf fonts.hpp # the characters the sources use
+  font2cpp --size 24 --chars "0123456789:°C" --no-ascii Seg.ttf digits.hpp
+  font2cpp --size 16 --range 0x3040-0x30FF Noto.ttf kana.hpp
+
+The header defines `inline const` fonts in the namespace given by --namespace
+(default "fonts"), so it may be included from any number of files:
+
+  #include "fonts.hpp"
+  g.setFont(&fonts::Roboto16);
+
+Only the characters asked for are in the font: ASCII (0x20-0x7E) unless
+--no-ascii, plus --chars, --chars-from and --range. A string that uses another
+character draws nothing for it.
+"""
+
+import argparse
+import glob
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def parse_ranges(text):
+    """'0x20-0x7E,0x3042,12354-12435' -> a set of code points."""
+    out = set()
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        try:
+            a = int(lo, 0)
+            b = int(hi, 0) if hi else a
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"bad range: {part}")
+        if a > b or a < 0 or b > 0x10FFFF:
+            raise argparse.ArgumentTypeError(f"bad range: {part}")
+        out.update(range(a, b + 1))
+    return out
+
+
+def to_ranges(codes):
+    """A sorted list of code points -> 'a-b,c,d-e' as lv_font_conv takes it."""
+    parts, start, prev = [], None, None
+    for c in codes:
+        if start is None:
+            start = prev = c
+        elif c == prev + 1:
+            prev = c
+        else:
+            parts.append((start, prev))
+            start = prev = c
+    if start is not None:
+        parts.append((start, prev))
+    return ",".join(f"0x{a:X}" if a == b else f"0x{a:X}-0x{b:X}" for a, b in parts)
+
+
+def find_converter(arg):
+    if arg:
+        return shlex.split(arg)
+    if shutil.which("lv_font_conv"):
+        return ["lv_font_conv"]
+    if shutil.which("npx"):
+        return ["npx", "--yes", "lv_font_conv"]
+    sys.exit("font2cpp: lv_font_conv not found. Install Node.js (https://nodejs.org/), then either\n"
+             "  npm install -g lv_font_conv\n"
+             "or let font2cpp fetch it with npx. --lv-font-conv names another command.")
+
+
+def convert_body(generated, name):
+    """The lv_font_conv output as the body of a namespace of a header: no
+    include, and every definition `inline` so that the header can be included
+    from several translation units."""
+    body = re.sub(r"#ifdef LV_LVGL_H_INCLUDE_SIMPLE\n.*?#endif\n", "", generated, count=1, flags=re.S)
+    if body == generated:
+        sys.exit(f"font2cpp: {name}: unexpected output of lv_font_conv (include block not found)")
+    # The tables: `static const T x[] = {` and `static T x;` -> inline
+    body, tables = re.subn(r"(?m)^static\s+", "inline ", body)
+    # The font itself, in the branch the header selects (LVGL 9)
+    body, fonts = re.subn(rf"(?m)^const lv_font_t {re.escape(name)} = \{{", f"inline const lv_font_t {name} = {{", body)
+    if tables < 3 or fonts != 1:
+        sys.exit(f"font2cpp: {name}: unexpected output of lv_font_conv (definitions not found)")
+    return body.strip("\n") + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input", help="font file (.ttf, .otf, .woff)")
+    ap.add_argument("output", help="output C++ header (.hpp)")
+    ap.add_argument("--size", type=int, action="append", required=True, metavar="PIXELS",
+                    help="font size in pixels; give it several times for several fonts")
+    ap.add_argument("--name", default=None,
+                    help="base name of the fonts, to which the size is appended: <name><size> "
+                         "(default: from the font's file name)")
+    ap.add_argument("--namespace", default="fonts", help="namespace of the fonts (default: fonts)")
+    ap.add_argument("--bpp", type=int, choices=(1, 2, 3, 4, 8), default=4,
+                    help="bits per pixel of the glyphs: 1 has hard edges, more is smoother and larger (default: 4)")
+    ap.add_argument("--chars", action="append", default=[], metavar="TEXT",
+                    help="characters to include; may be given several times")
+    ap.add_argument("--chars-from", action="append", default=[], metavar="FILE",
+                    help="include every character that occurs in this UTF-8 file (a source, a string table); "
+                         "may be given several times, and may be a quoted pattern such as 'app/*.cpp'")
+    ap.add_argument("--range", action="append", type=parse_ranges, default=[], metavar="RANGE",
+                    help="code points to include, e.g. 0x3040-0x309F,0x30FC")
+    ap.add_argument("--no-ascii", action="store_true", help="do not include ASCII (0x20-0x7E) by default")
+    ap.add_argument("--compress", action="store_true",
+                    help="compress the glyphs (smaller; drawing is slower and needs the Graphics2D arena)")
+    ap.add_argument("--no-kerning", action="store_true", help="leave the kerning out")
+    ap.add_argument("--lv-font-conv", default=os.environ.get("LV_FONT_CONV"),
+                    help="command that runs lv_font_conv (default: lv_font_conv, else npx --yes lv_font_conv)")
+    args = ap.parse_args()
+
+    if not os.path.isfile(args.input):
+        ap.error(f"no such font: {args.input}")
+    if any(s < 4 or s > 255 for s in args.size):
+        ap.error("--size must be 4..255")
+    if not re.fullmatch(r"[A-Za-z_]\w*(::[A-Za-z_]\w*)*", args.namespace):
+        ap.error(f"bad namespace: {args.namespace}")
+    base = args.name
+    if base is None:
+        base = re.sub(r"\W", "", os.path.splitext(os.path.basename(args.input))[0].title().replace("_", ""))
+        if not base or base[0].isdigit():
+            base = "Font" + base
+    if not re.fullmatch(r"[A-Za-z_]\w*", base):
+        ap.error(f"bad name: {base}")
+
+    codes = set() if args.no_ascii else set(range(0x20, 0x7F))
+    for text in args.chars:
+        codes.update(ord(c) for c in text)
+    for pattern in args.chars_from:
+        paths = sorted(glob.glob(pattern, recursive=True)) if glob.has_magic(pattern) else [pattern]
+        if not paths:
+            ap.error(f"--chars-from {pattern}: no such file")
+        for path in paths:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    codes.update(ord(c) for c in f.read())
+            except (OSError, UnicodeDecodeError) as e:
+                ap.error(f"--chars-from {path}: {e}")
+    for r in args.range:
+        codes.update(r)
+    # Control characters have no glyphs ('\n' is handled by drawString())
+    codes = sorted(c for c in codes if c >= 0x20 and c != 0x7F and not 0xD800 <= c <= 0xDFFF)
+    if not codes:
+        ap.error("no characters to convert")
+
+    converter = find_converter(args.lv_font_conv)
+    ranges = to_ranges(codes)
+    names, bodies, missing = [], [], None
+    with tempfile.TemporaryDirectory() as tmp:
+        for size in sorted(set(args.size)):
+            name = f"{base}{size}"
+            out_c = os.path.join(tmp, f"{name}.c")
+            cmd = converter + ["--font", os.path.abspath(args.input), "-r", ranges, "--size", str(size),
+                               "--bpp", str(args.bpp), "--format", "lvgl", "--lv-font-name", name,
+                               "--lv-include", "shapoco/gfx2d/lv_font_conv.h", "-o", out_c]
+            if not args.compress:
+                cmd += ["--no-compress", "--no-prefilter"]
+            if args.no_kerning:
+                cmd += ["--no-kerning"]
+            run = subprocess.run(cmd, capture_output=True, text=True)
+            if run.returncode != 0 or not os.path.isfile(out_c):
+                sys.exit(f"font2cpp: lv_font_conv failed for size {size}:\n{run.stdout}{run.stderr}".rstrip())
+            with open(out_c, encoding="utf-8") as f:
+                generated = f.read()
+            # (the path of the temporary directory is of no use in the header)
+            generated = generated.replace(os.path.abspath(args.input), os.path.basename(args.input))
+            generated = generated.replace(out_c, f"{name}.c")
+            bodies.append((name, size, convert_body(generated, name)))
+            names.append(name)
+            if missing is None:
+                # The glyphs the font really has: one comment per glyph
+                have = {int(m, 16) for m in re.findall(r"/\* U\+([0-9A-Fa-f]+) ", generated)}
+                missing = [c for c in codes if c not in have]
+
+    guard = re.sub(r"\W", "_", os.path.basename(args.output)).upper()
+    ns_open = "".join(f"namespace {n} {{\n" for n in args.namespace.split("::"))
+    ns_close = "".join(f"}}  // namespace {n}\n" for n in reversed(args.namespace.split("::")))
+    lines = [
+        f"#ifndef {guard}",
+        f"#define {guard}",
+        "",
+        f"// Generated by font2cpp from {os.path.basename(args.input)}: "
+        + ", ".join(f"{args.namespace}::{n}" for n in names),
+        f"// {len(codes) - len(missing)} glyphs, {args.bpp} bits per pixel"
+        + (", compressed" if args.compress else "") + ". Use: g.setFont(&" + f"{args.namespace}::{names[0]});",
+        "// The definitions are inline: include this header wherever a font is used.",
+        "",
+        '#include "shapoco/gfx2d/lv_font_conv.h"',
+        "",
+        "#if defined(__GNUC__)",
+        "#pragma GCC diagnostic push",
+        '#pragma GCC diagnostic ignored "-Wmissing-field-initializers"',
+        "#endif",
+        "",
+        ns_open.rstrip("\n"),
+    ]
+    for name, size, body in bodies:
+        lines += [
+            "",
+            f"// {name}: {size} px. The tables of lv_font_conv are in a namespace of their own.",
+            f"namespace {name}_data {{",
+            "using namespace shapoco::gfx2d;",
+            "",
+            body.rstrip("\n"),
+            "",
+            f"}}  // namespace {name}_data",
+            f"inline const shapoco::gfx2d::lv_font_t &{name} = {name}_data::{name};",
+        ]
+    lines += ["", ns_close.rstrip("\n"), "", "#if defined(__GNUC__)", "#pragma GCC diagnostic pop", "#endif", "",
+              "#endif", ""]
+    out_dir = os.path.dirname(os.path.abspath(args.output))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(args.output, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+    print(f"Generated {args.output}: {', '.join(names)} ({len(codes) - len(missing)} glyphs, {args.bpp} bpp)")
+    if missing:
+        shown = "".join(chr(c) for c in missing[:40])
+        print(f"note: the font has no glyph for {len(missing)} of the characters asked for: {shown}"
+              + (" ..." if len(missing) > 40 else ""), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

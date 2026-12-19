@@ -4,6 +4,7 @@ name: Publish Docs
 # generated HTML is ever committed to the repository. The site is:
 #   docs/**        hand-written pages and the demo WASM builds (committed)
 #   ref/           the Sphinx manual, built here from docsrc/
+#   llms.txt, llms-full.txt   generated here by docsrc/make_llms.py
 #
 # Requires Settings > Pages > Source = "GitHub Actions".
 
@@ -14,6 +15,7 @@ on:
     paths:
       - docs/**
       - docsrc/**
+      - AGENTS.md
       - requirements.txt
       - .github/workflows/publish-docs.yml
   workflow_dispatch:
@@ -53,6 +55,8 @@ jobs:
           rm -rf _site/ref
           # -d keeps Sphinx's internal cache out of the published output
           sphinx-build -b html -W --keep-going -d docsrc/_build/doctrees docsrc _site/ref
+          # llms.txt and llms-full.txt, the entry points for language models
+          python docsrc/make_llms.py _site
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

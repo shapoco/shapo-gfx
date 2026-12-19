@@ -8,13 +8,20 @@
 #include <cstring>
 
 #include "check.hpp"
+#include "data/font2cpp_test_font.hpp"
 #include "data/test_image_argb4444.hpp"
+#include "data/test_image_big_argb4444.hpp"
+#include "data/test_image_big_argb4444_compressed.hpp"
+#include "data/test_image_big_rgb565_swapped.hpp"
+#include "data/test_image_big_rgb565_swapped_compressed.hpp"
+#include "data/test_image_big_rgb565_swapped_stored.hpp"
 #include "data/test_image_gray1.hpp"
 #include "data/test_image_rgb444.hpp"
 #include "data/test_image_rgb444_keyed.hpp"
 #include "data/test_image_rgb565.hpp"
 #include "data/test_image_rgb565_keyed.hpp"
 #include "data/test_image_rgb565_swapped.hpp"
+#include "data/test_image_rgb565_swapped_compressed.hpp"
 #include "data/test_image_rgb565_swapped_keyed.hpp"
 #include "data/test_model.hpp"
 #include "data/test_model_packed.hpp"
@@ -23,6 +30,7 @@
 #include "data/test_vg.hpp"
 #include "data/test_vg_anim.hpp"
 #include "data/test_vg_text.hpp"
+#include "shapoco/gfx2d/compressed.hpp"
 #include "shapoco/gfx2d/fonts.hpp"
 #include "shapoco/gfx2d/rig.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
@@ -774,8 +782,81 @@ static void testSvg2cppRig() {
 }
 #endif
 
+// img2cpp --compress: the stream expands to the pixels of the uncompressed
+// header of the same image (dynamic codes, fixed codes and stored blocks),
+// and a damaged or oversized one is refused
+static void expectExpands(const g2::CompressedTexture &c, const g2::Texture &want) {
+  CHECK_EQ(c.width, want.width);
+  CHECK_EQ(c.height, want.height);
+  CHECK_EQ(c.stride, want.stride);
+  CHECK(c.format == want.format);
+  const size_t bytes = c.pixelBytes();
+  CHECK_EQ(bytes, (size_t)want.stride * (size_t)want.height);
+  // (guard bytes around the buffer: nothing may be written outside it)
+  uint16_t *buf = (uint16_t *)std::malloc(bytes + 16);
+  std::memset(buf, 0xA5, bytes + 16);
+  uint8_t *pixels = (uint8_t *)buf + 8;
+  g2::Texture t = {};
+  CHECK(g2::decompress(c, pixels, bytes, t));
+  CHECK(t.pixels == pixels && t.width == want.width && t.height == want.height &&
+        t.stride == want.stride && t.format == want.format);
+  CHECK(std::memcmp(pixels, want.pixels, bytes) == 0);
+  for (int i = 0; i < 8; i++) {
+    CHECK_EQ(((uint8_t *)buf)[i], 0xA5);
+    CHECK_EQ(pixels[bytes + i], 0xA5);
+  }
+  // A buffer that is too small, and a stream cut short
+  g2::Texture untouched = {};
+  CHECK(!g2::decompress(c, pixels, bytes - 1, untouched));
+  CHECK(untouched.pixels == nullptr);
+  g2::CompressedTexture cut = c;
+  cut.dataBytes = c.dataBytes / 2;
+  CHECK(!g2::decompress(cut, pixels, bytes, untouched));
+  cut.dataBytes = c.dataBytes - 1;
+  CHECK(!g2::decompress(cut, pixels, bytes, untouched));
+  // The stream holds more than the caller's capacity: refused, nothing past it
+  std::memset(buf, 0xA5, bytes + 16);
+  CHECK_EQ(g2::inflate(c.data, c.dataBytes, pixels, bytes / 2), (size_t)0);
+  for (size_t i = bytes / 2; i < bytes + 8; i++) {
+    if (pixels[i] != 0xA5) {
+      CHECK(false);
+      break;
+    }
+  }
+  CHECK_EQ(g2::inflate(c.data, c.dataBytes, pixels, bytes + 8), bytes);
+  std::free(buf);
+}
+
+static void testCompressed() {
+  expectExpands(test_image_rgb565_swapped_compressed::texture, test_image_rgb565_swapped::texture);
+  expectExpands(test_image_big_rgb565_swapped_compressed::texture, test_image_big_rgb565_swapped::texture);
+  expectExpands(test_image_big_rgb565_swapped_stored::texture, test_image_big_rgb565_swapped::texture);
+  expectExpands(test_image_big_argb4444_compressed::texture, test_image_big_argb4444::texture);
+  // The compression is worth something on the larger image
+  CHECK(test_image_big_rgb565_swapped_compressed::texture.dataBytes <
+        test_image_big_rgb565_swapped_compressed::texture.pixelBytes() * 3 / 4);
+  // Garbage never writes outside the buffer or loops forever
+  uint8_t junk[64], out[256];
+  uint32_t seed = 12345;
+  for (int round = 0; round < 2000; round++) {
+    for (uint8_t &b : junk) {
+      seed = seed * 1664525u + 1013904223u;
+      b = (uint8_t)(seed >> 24);
+    }
+    const size_t n = g2::inflate(junk, sizeof(junk), out, sizeof(out));
+    CHECK(n <= sizeof(out));
+  }
+  CHECK_EQ(g2::inflate(nullptr, 0, out, sizeof(out)), (size_t)0);
+  CHECK_EQ(g2::inflate(junk, 0, out, sizeof(out)), (size_t)0);
+}
+
+// The font of a font2cpp header as this translation unit sees it
+// (lvfont_test.cpp includes the same header and compares)
+const void *font2cppTestFontOfTools() { return &test_fonts::TestFont16; }
+
 void testTools() {
   testImg2cpp();
+  testCompressed();
   testDbones2cpp();
   testSvg2cppPicture();
 #if SHAPOGFX2D_RIG && SHAPOGFX2D_TRANSFORM

@@ -383,6 +383,7 @@ Text
    "``void setTextShadow(Color c, int dx = 1, int dy = 1)``", "A shadow of the glyphs and their outline, offset by (dx, dy) pixels of the glyph (-4 to 4). ``TRANSPARENT`` turns it off"
    "``void clearTextEffects()``", "Turns off the outline and the shadow"
    "``void setCursor(int x, int y)`` / ``vec2i cursor() const``", "Cursor (top left of the line box of the next glyph)"
+   "``void setTextAlign(TextAlign)`` / ``TextAlign textAlign() const``", "How ``drawString()`` places each line about its x: ``LEFT`` (default) starts there, ``CENTER`` is centered on it, ``RIGHT`` ends there. Part of the state"
    "``int drawChar(int x, int y, int code, int next = 0)``", "Draws one character (code point) with its line box top left at (x, y) and returns the advance. ``next`` is the following character (0: none), used to apply LVGL font kerning to the advance"
    "``void drawString(const char *)``", "Draws from the cursor position and advances the cursor. ``'\\n'`` starts a new line. Strings are UTF-8 (``SHAPOGFX2D_UNICODE``, default)"
    "``void drawString(int x, int y, const char *)``", "Calls ``setCursor()`` and then draws"
@@ -398,12 +399,27 @@ Text
      int height;            // line box height + line advances of the 2nd and later lines
      int ascent;            // from the top of the line box to the baseline
      int lineAdvance;       // line advance (the font's yAdvance)
+     int inkX, inkY;        // top left of the box of the glyphs themselves, from the position drawn at
+     int inkWidth, inkHeight;  // its size (all four 0 when nothing is visible)
    };
 
    struct TextMetricsF {    // the same in target pixels (measured along the text axes, so unchanged by rotation)
      float width;           // multiplied by the length of the transform matrix's x axis
      float height, ascent, lineAdvance;  // multiplied by the length of the transform matrix's y axis
+     float inkX, inkY, inkWidth, inkHeight;  // the ink box, scaled the same way
    };
+
+``width`` and ``height`` describe the line box, which is what the cursor moves by and is usually taller than the glyphs
+(room for accents and descenders). The ink box is the bounding box of the glyph bitmaps of this very text, relative to
+the ``x``, ``y`` it is drawn at and with the alignment applied, without the outline and the shadow. Use it to center text
+on what is visible or to draw a box that fits it:
+
+.. code-block:: cpp
+
+   g.setTextAlign(g2::TextAlign::CENTER);
+   const g2::TextMetrics m = g.textMetrics("12:34");
+   const int y = box.y + (box.height - m.inkHeight) / 2 - m.inkY;   // the digits in the middle of the box
+   g.drawString(box.x + box.width / 2, y, "12:34");
 
 Metrics are in the units of the coordinates passed to drawing functions (before the transform matrix), so they can be used directly to lay out text under a transform matrix.
 ``charMetrics()`` / ``textMetrics()`` use no floating point, so they stay cheap on cores without an FPU (Cortex-M0+, ESP8266, etc.).
@@ -444,10 +460,11 @@ which costs as many glyph passes as offsets and blends a translucent rim several
 
 .. code-block:: cpp
 
-   // Right-aligned
-   const char *s = "12.3 s";
+   // Right-aligned: each line of the string ends at the x given
    g.setFont(&g2::ShapoSansP_s12c09a01w02);
-   g.drawString(box.right() - 8 - g.textMetrics(s).width, box.y + 4, s);
+   g.setTextAlign(g2::TextAlign::RIGHT);
+   g.drawString(box.right() - 8, box.y + 4, "12.3 s\n4 fps");
+   g.setTextAlign(g2::TextAlign::LEFT);
 
    // Draw at 2x from (x, y)
    g.pushState();

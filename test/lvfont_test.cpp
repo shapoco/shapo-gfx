@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "data/font2cpp_test_font.hpp"
 #include "shapoco/gfx2d/fonts.hpp"
 #include "shapoco/gfx2d/gfx2d.hpp"
 #include "shapoco/gfx2d/lvfonts.hpp"
@@ -899,6 +900,158 @@ void testStateAndVg() {
 
 }  // namespace
 
+// The box of the pixels that are not black; false when there are none
+bool litBox(const Graphics2D &g, Rect &box) {
+  int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+  for (int y = 0; y < g.target().height; y++)
+    for (int x = 0; x < g.target().width; x++)
+      if (g.getPixel(x, y) != Colors::BLACK) {
+        x0 = std::min(x0, x), y0 = std::min(y0, y);
+        x1 = std::max(x1, x), y1 = std::max(y1, y);
+      }
+  if (x1 < 0) return false;
+  box = {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+  return true;
+}
+
+// setTextAlign() and the ink box of the metrics, with a GFXfont and an LVGL font
+void testAlignAndInk() {
+  OwnedSurface s = createSurface(PixelFormat::RGB565_SWAPPED, 96, 64);
+  OwnedSurface ref = createSurface(PixelFormat::RGB565_SWAPPED, 96, 64);
+  Graphics2D g(s), r(ref);
+  CHECK(g.textAlign() == TextAlign::LEFT);
+  const size_t bytes = (size_t)s.surface().stride * s.surface().height;
+  for (int pass = 0; pass < (SHAPOGFX2D_LVGL_FONT ? 2 : 1); pass++) {
+    const Font font = pass == 0 ? Font(&ShapoSansP_s12c09a01w02) : Font(&DejaVuSans16);
+    g.setFont(font), r.setFont(font);
+    g.setTextColor(Colors::WHITE), r.setTextColor(Colors::WHITE);
+    g.setTextAlign(TextAlign::LEFT);
+    // The ink box is the box of what is drawn, wherever it is drawn
+    for (const char *str : {"Ag", "x", "T.", "a\nTg"}) {
+      g.setTextAlign(TextAlign::LEFT);
+      const TextMetrics m = g.textMetrics(str);
+      CHECK(m.inkWidth > 0 && m.inkHeight > 0);
+      g.clear(Colors::BLACK);
+      g.drawString(20, 9, str);
+      Rect lit;
+      CHECK(litBox(g, lit));
+      // The glyph boxes of a 1-bit font are tight; those of an antialiased
+      // one may hold a row or column that rounds to nothing
+      const int slack = pass == 0 ? 0 : 1;
+      CHECK(lit.x >= 20 + m.inkX && lit.x <= 20 + m.inkX + slack);
+      CHECK(lit.y >= 9 + m.inkY && lit.y <= 9 + m.inkY + slack);
+      CHECK(lit.right() <= 20 + m.inkX + m.inkWidth && lit.right() >= 20 + m.inkX + m.inkWidth - slack);
+      CHECK(lit.bottom() <= 9 + m.inkY + m.inkHeight && lit.bottom() >= 9 + m.inkY + m.inkHeight - slack);
+      // Shorter than the line box of a font with room for accents
+      CHECK(m.inkHeight <= m.height);
+    }
+    const TextMetrics dot = g.charMetrics('.'), cap = g.charMetrics('T');
+    CHECK(dot.inkHeight < cap.inkHeight && dot.inkY > cap.inkY);
+    CHECK_EQ(dot.inkY + dot.inkHeight, cap.inkY + cap.inkHeight);  // both stand on the baseline
+    const TextMetrics none = g.textMetrics(" ");
+    CHECK(none.width > 0 && none.inkWidth == 0 && none.inkHeight == 0 && none.inkX == 0 && none.inkY == 0);
+    CHECK_EQ(g.textMetrics("").inkWidth, 0);
+
+    // One line: RIGHT ends and CENTER is centered where LEFT would be
+    const char *line = "ABC";
+    const int w = g.textMetrics(line).width;
+    r.clear(Colors::BLACK);
+    r.drawString(30, 20, line);
+    g.setTextAlign(TextAlign::RIGHT);
+    g.clear(Colors::BLACK);
+    g.drawString(30 + w, 20, line);
+    CHECK(std::memcmp(s.surface().pixels, ref.surface().pixels, bytes) == 0);
+    CHECK_EQ(g.cursor().x, 30 + w);  // the end of the text as drawn
+    g.setTextAlign(TextAlign::CENTER);
+    g.clear(Colors::BLACK);
+    g.drawString(30 + w / 2 + (w & 1), 20, line);
+    CHECK(std::memcmp(s.surface().pixels, ref.surface().pixels, bytes) == 0);
+    // The metrics follow the alignment
+    const TextMetrics left = r.textMetrics(line), right = (g.setTextAlign(TextAlign::RIGHT), g.textMetrics(line));
+    CHECK_EQ(right.inkX, left.inkX - w);
+    CHECK_EQ(right.inkWidth, left.inkWidth);
+    CHECK_EQ(right.width, left.width);
+
+    // Several lines: each one is aligned by itself
+    const char *text = "A\nABC\nAB";
+    const int lineAdvance = g.textMetrics("A").lineAdvance;
+    r.clear(Colors::BLACK);
+    int y = 4;
+    for (const char *l : {"A", "ABC", "AB"}) {
+      r.drawString(80 - r.textMetrics(l).width, y, l);
+      y += lineAdvance;
+    }
+    g.setTextAlign(TextAlign::RIGHT);
+    g.clear(Colors::BLACK);
+    g.drawString(80, 4, text);
+    CHECK(std::memcmp(s.surface().pixels, ref.surface().pixels, bytes) == 0);
+    const vec2i end = g.cursor();
+    CHECK_EQ(end.x, 80);
+    CHECK_EQ(end.y, 4 + 2 * lineAdvance);
+    Rect lit;
+    const TextMetrics mm = g.textMetrics(text);
+    CHECK(litBox(g, lit));
+    const int slack = pass == 0 ? 0 : 1;
+    CHECK(lit.x >= 80 + mm.inkX && lit.x <= 80 + mm.inkX + slack);
+    CHECK(lit.y >= 4 + mm.inkY && lit.y <= 4 + mm.inkY + slack);
+    CHECK(lit.right() <= 80 + mm.inkX + mm.inkWidth && lit.right() >= 80 + mm.inkX + mm.inkWidth - slack);
+    CHECK(lit.bottom() <= 4 + mm.inkY + mm.inkHeight && lit.bottom() >= 4 + mm.inkY + mm.inkHeight - slack);
+    // A string outside the clip rectangle leaves the cursor where a drawn one does
+    g.setClipRect(0, 60, 96, 4);
+    g.drawString(80, 4, text);
+    CHECK(g.cursor().x == end.x && g.cursor().y == end.y);
+    g.resetClipRect();
+
+    // The device metrics scale the ink with the transform
+    g.setTextAlign(TextAlign::LEFT);
+    const TextMetrics i1 = g.textMetrics("Ag");
+    g.scale(2.0f, 3.0f);
+    const TextMetricsF f = g.deviceTextMetrics("Ag");
+    CHECK(f.inkX == (float)i1.inkX * 2.0f && f.inkY == (float)i1.inkY * 3.0f);
+    CHECK(f.inkWidth == (float)i1.inkWidth * 2.0f && f.inkHeight == (float)i1.inkHeight * 3.0f);
+    g.resetTransform();
+    // pushState() keeps the alignment
+    g.setTextAlign(TextAlign::CENTER);
+    static uint8_t arena[4096];
+    Graphics2D ga(s);
+    CHECK(ga.init(arena, sizeof(arena)));
+    ga.setTextAlign(TextAlign::RIGHT);
+    CHECK(ga.pushState());
+    ga.setTextAlign(TextAlign::LEFT);
+    ga.popState();
+    CHECK(ga.textAlign() == TextAlign::RIGHT);
+  }
+}
+
+#if SHAPOGFX2D_LVGL_FONT
+// A header of bin/font2cpp: included here and from tools_test.cpp, which must
+// see the same object; the glyphs are those of the bundled font of the same
+// typeface and size
+void testFont2cpp() {
+  CHECK(&test_fonts::TestFont16 == font2cppTestFontOfTools());
+  OwnedSurface s = createSurface(PixelFormat::RGB565_SWAPPED, 96, 32);
+  OwnedSurface ref = createSurface(PixelFormat::RGB565_SWAPPED, 96, 32);
+  Graphics2D g(s), r(ref);
+  g.setFont(&test_fonts::TestFont16), r.setFont(&DejaVuSans16);
+  CHECK(g.font() == &test_fonts::TestFont16);
+  // lv_font_conv takes the line box from the glyphs converted, so a subset
+  // has a lower one than the whole font: compare on a common baseline
+  CHECK(test_fonts::TestFont16.line_height <= DejaVuSans16.line_height);
+  const int dy = r.textMetrics("A").ascent - g.textMetrics("A").ascent;
+  CHECK(dy >= 0);
+  g.setTextColor(Colors::WHITE), r.setTextColor(Colors::WHITE);
+  for (const char *str : {"A", "b", "2", "\xC3\xA9", "C a0"}) {
+    g.clear(Colors::BLACK), r.clear(Colors::BLACK);
+    g.drawString(4, 4 + dy, str), r.drawString(4, 4, str);
+    CHECK(countLit(g) > 0);
+    CHECK(std::memcmp(s.surface().pixels, ref.surface().pixels,
+                      (size_t)s.surface().stride * s.surface().height) == 0);
+  }
+  CHECK_EQ(g.charMetrics('Z').width, 0);  // not among the characters asked for
+  CHECK(g.charMetrics('A').width > 0);
+}
+#endif
+
 void testLvFont() {
 #if SHAPOGFX2D_LVGL_FONT
   testBundled();
@@ -921,5 +1074,9 @@ void testLvFont() {
   CHECK_EQ(Graphics2D::glyphScratchBytes(&DejaVuSans16), 0);
   g.setFont(&ShapoSansP_s08c07);
   CHECK(g.textMetrics("A").width > 0);
+#endif
+  testAlignAndInk();
+#if SHAPOGFX2D_LVGL_FONT
+  testFont2cpp();
 #endif
 }

@@ -14,8 +14,11 @@ using ucoord_t = uint16_t; // uint8_t with SHAPOGFX_COORD_BITS <= 8
 struct Config {};                     // settings of init() (none yet)
 enum class TransformKind : uint8_t { IDENTITY, TRANSLATE, SCALE, AFFINE };
 enum class BitOp : uint8_t { NOT, OR, AND, XOR };       // bitOpPhysRect()
-struct TextMetrics { int width, height, ascent, lineAdvance; };   // integer only
-struct TextMetricsF { float width, height, ascent, lineAdvance; };  // on the target
+struct TextMetrics { int width, height, ascent, lineAdvance;      // integer only
+                     int inkX, inkY, inkWidth, inkHeight; };       // box of the glyph bitmaps
+struct TextMetricsF { float width, height, ascent, lineAdvance;   // on the target
+                      float inkX, inkY, inkWidth, inkHeight; };
+enum class TextAlign : uint8_t { LEFT, CENTER, RIGHT };           // setTextAlign()
 enum class FontKind : uint8_t { NONE, GFX, LVGL };
 struct Font {                         // font.hpp: a GFXfont or an LVGL font, from a pointer to either
   const void *data; FontKind kind;    // Font(const GFXfont *), Font(const lv_font_t *), Font(nullptr)
@@ -138,6 +141,7 @@ class Graphics2D {
   void setTextShadow(Color, int dx = 1, int dy = 1);                // offset -4 .. 4 glyph pixels; TRANSPARENT: none
   void clearTextEffects();                                          // both TRANSPARENT
   void setCursor(int x, int y); vec2i cursor() const;
+  void setTextAlign(TextAlign); TextAlign textAlign() const;        // lines of drawString() about their x
   int drawChar(int x, int y, int code, int next = 0);  // a code point; returns the x advance, kerned before `next`
   void drawString(const char *); void drawString(int x, int y, const char *);  // UTF-8
   TextMetrics charMetrics(int code, int next = 0) const; TextMetrics textMetrics(const char *) const;
@@ -517,7 +521,21 @@ class Graphics2D {
   `deviceTextMetrics()` measure the same on the target, in float: `width` scaled by the
   length of the transform's x axis, `height`, `ascent` and `lineAdvance` by that of its
   y axis, so along the text's own axes and unchanged by a rotation (two square
-  roots).
+  roots). `width` and `height` are the line box (advances and line heights), which is
+  usually taller than the glyphs; `inkX`, `inkY`, `inkWidth` and `inkHeight` are the
+  bounding box of the glyph bitmaps themselves, relative to the position the text is
+  drawn at (the `x`, `y` of `drawString()` / `drawChar()`), with the alignment
+  applied and without the outline or the shadow, and all 0 when nothing would be
+  drawn (an empty string, spaces, glyphs the font lacks). The box of a glyph is that
+  of its bitmap, which in an antialiased font may hold an empty row or column.
+- **Alignment** (`setTextAlign()`, part of the state, `LEFT` by default) places each
+  line of `drawString()` about its x: `LEFT` starts the line there, `RIGHT` ends it
+  there and `CENTER` puts its middle there (the left half takes the odd pixel). The x
+  of the first line is the cursor's (or the `x` given) and that of the later lines is
+  where the string started, so a multi-line string is centered line by line about one
+  axis; the width of a line is the sum of its advances, as `textMetrics()` reports it.
+  The cursor is left at the end of the text as drawn. `drawChar()` is not affected,
+  and `textMetrics()` applies the alignment to the ink box only.
 - **Text effects** (`setTextOutline()`, `setTextShadow()`, `SHAPOGFX2D_TEXT_EFFECT`;
   `text_effect.cpp`) are computed in the pixels of the glyph (glyph space), so they
   scale and turn with the text under a transform. Let F be a glyph's coverage (0 ..

@@ -51,6 +51,7 @@ Unused formats can be compiled out.
 ### Tools
 
 - `img2cpp`: converts images to C++ headers
+- `font2cpp`: converts TrueType fonts to C++ headers
 - `gltf2cpp`: converts glTF 2.0 models to C++ headers
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers
@@ -75,13 +76,16 @@ Live demos that run in the browser.
 
 See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).
 
+Per-board starter projects are in [sgfx-examples](https://github.com/shapoco/sgfx-examples).
+Coding agents that build an application with ShapoGFX should start from [AGENTS.md](AGENTS.md).
+
 ## Repository layout
 
 ```
 include/shapoco/gfx2d/   2D API and shared types (pixel formats, Surface, Graphics2D, fonts, vg, rig)
 include/shapoco/gfx3d/   3D renderer (Graphics3D, shapes, static scenes, math)
 src/                     implementation
-bin/                     img2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
+bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
 library.json             PlatformIO manifest
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
 example/wasm/            demo2d, demo3d, demorig, grassland3d, shader3d (WASM and native entry points)

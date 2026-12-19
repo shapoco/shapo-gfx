@@ -188,6 +188,9 @@ License notices are in LICENSE.
 Using your own fonts
 --------------------------------------------------------------------------------
 
+The short way is :doc:`../tools/font2cpp`, which runs lv_font_conv for the characters and sizes you name and writes
+a header that can be included as it is. The rest of this section is for files converted by hand.
+
 Generate a font with lv_font_conv (``npm install -g lv_font_conv``) or the online converter.
 If you pass a ShapoGFX header to ``--lv-include``, the generated file includes it:
 
@@ -224,6 +227,31 @@ There are two ways to use the generated .c file.
       }
 
       g.setFont(&g2::MyFont16);
+
+   Every file lv_font_conv generates defines the same static names (``glyph_bitmap``, ``glyph_dsc``, ``cmaps``,
+   ``font_dsc``, ...), so two fonts included this way in one translation unit collide. Give each a namespace of its own
+   inside ``shapoco::gfx2d`` (or a .cpp file of its own):
+
+   .. code-block:: cpp
+
+      #include "shapoco/gfx2d/lv_font_conv.h"
+      namespace shapoco { namespace gfx2d {
+      namespace my_font16 {
+      #include "MyFont16.c"
+      }
+      namespace my_font24 {
+      #include "MyFont24.c"
+      }
+      } }
+
+      g.setFont(&g2::my_font16::MyFont16);
+
+   If the build system compiles every .c file it finds, give the generated files another extension (``.inc``) so that
+   they are not compiled a second time as C.
+
+The line box of a font converted from a TTF is taller than its glyphs (the font's ascent plus descent, often about 1.4
+times ``--size``), and ``drawString()`` places the top of the line box, not the top of the capitals, at ``y``. Check the
+layout of large text in a rendered picture.
 
 Compressed fonts (without ``--no-compress``) are smaller, but drawing is slower because each glyph is expanded into the arena.
 The license of the source font also applies to the bitmaps (the SIL OFL treats conversion as a Modified Version, so the Reserved Font

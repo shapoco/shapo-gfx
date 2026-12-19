@@ -30,6 +30,7 @@ preview: html
 	cp -r ../docs/. $(SITEDIR)/
 	rm -rf $(SITEDIR)/ref
 	cp -r $(BUILDDIR)/html $(SITEDIR)/ref
+	python3 make_llms.py $(SITEDIR)
 	python3 -m http.server --directory $(SITEDIR) 52880
 
 serve: preview

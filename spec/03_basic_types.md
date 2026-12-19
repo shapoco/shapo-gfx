@@ -91,6 +91,35 @@ A movable, non-copyable object holding a zero-initialized heap buffer in a
 `createSurface(format, w, h)` constructs one. This is the only place in the library
 that allocates; the core headers do not include `<memory>`.
 
+## Compressed images (`compressed.hpp`, `inflate.cpp`)
+
+```cpp
+struct CompressedTexture {
+  PixelFormat format; int16_t width, height; uint32_t stride;
+  uint32_t dataBytes; const uint8_t *data;       // raw DEFLATE (RFC 1951) of the pixel memory
+  size_t pixelBytes() const;                     // stride * height
+};
+size_t inflate(const uint8_t *src, size_t srcBytes, void *dst, size_t dstCapacity);
+bool decompress(const CompressedTexture &, void *pixels, size_t pixelCapacity, Texture &out);
+```
+
+An image kept compressed in flash and expanded once into memory of the caller
+(`img2cpp --compress`, see [Tools](13_tools.md#img2cpp)). The stream is the raw
+DEFLATE of the pixel memory as the target lays it out (rows of `stride` bytes,
+16-bit pixels little-endian), without a zlib or gzip wrapper and without a
+checksum. `inflate()` decodes stored, fixed and dynamic blocks, writes at most
+`dstCapacity` bytes and returns the number written, or 0 when the stream is
+malformed, truncated or longer than the buffer (it never reads or writes outside
+the two ranges, whatever the input); it allocates nothing and uses about 1.5 KB of
+stack for the code tables. `decompress()` expands into `pixels`, which must hold
+`pixelBytes()` and be aligned for the format (2 bytes for the 16-bit formats),
+checks that the stream gives exactly that many bytes and fills `out` with a
+`Texture` over the buffer; it returns false and leaves `out` unchanged otherwise.
+The texture is then used like any other; the decoder is not involved in drawing.
+The expanded picture costs its full size in RAM, so this suits pictures that are
+loaded and replaced (backgrounds, pictures shown one at a time), not ones that could
+be drawn straight from flash.
+
 
 ## Strip queue (`strip_queue.hpp`, optional)
 
