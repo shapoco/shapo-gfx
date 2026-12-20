@@ -39,7 +39,10 @@ The frame rate is capped by the panel transfer
 - **Do not make strips shorter than 4 rows.** Every strip is a transfer of its own (about 18 µs with ESP-IDF's ``spi_master``; a 320x240 frame takes
   31.3 ms to send in 8-row strips, 35.1 ms in 1-row strips) and a ``render()`` call of its own, whose fixed part is a pass over all primitives:
   8-row strips ran about 3% faster than 4-row strips, 2-row strips 4 to 19% slower than two 80-row strips.
-- **Send only what changed.** shader3d draws and sends only the rows that contain the model, and redraws its buttons only when the selection changes.
+- **Send only what changed.** shader3d draws and sends only a fixed square around its model (columns as well as rows; the board narrows its strips and
+  the panel's window to it) and redraws its buttons only when the selection changes. Against the whole 320x240 screen in every frame the water went from
+  21.8 to 28.2 fps on the CoreS3, 20.1 to 27.2 on the CYD and 24.1 to 33.2 on the RP2350; without a model the CoreS3 went from 28.3 (the SPI cap) to 81.5 fps.
+  Where the shading is the limit it gains little (the CoreP4X's water: 12.6 → 12.2 fps, within the noise).
 
 Drawing is slow on an ESP32 with code and data in flash
 --------------------------------------------------------------------------------
@@ -368,3 +371,14 @@ Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache m
 - **Read a smaller copy of a texture where it is minified.** The arowana's span shader switches to a half-size skin where more than about
   1.5 texels pass a pixel, which stops the scales flickering and reads less from flash.
 - **Lower the quality when the frame is late.** grassland3d reduces the grass shader's layers when the frame time exceeds its target.
+- **Compile the shaders with** ``-ffast-math`` **when they need no NaN, infinity or errno.** On the ESP32-P4 the comparisons and clamps of
+  shader3d's span shaders became ``fmax.s`` / ``fmin.s`` instead of branches: water 12.2 → 13.6 fps, grass 7.8 → 8.5 fps at 480x480, with a few pixels
+  per picture changed by a step. Without the reordering flags (``-fno-math-errno -ffinite-math-only -fno-signed-zeros -fno-trapping-math`` only)
+  water gained 7% and grass 1%. Set it on the shaders' source file alone.
+- **On the ESP32-P4 leave division and square root to the FPU.** ``fdiv.s`` takes about 8 cycles per result, a reciprocal from the bits of the number and
+  three Newton steps 21; ``1 / sqrtf()`` takes about 49, one from the bits with two Newton steps 22. Yet replacing every ``1 / sqrt`` of shader3d with the
+  latter changed nothing measurable: the FPU's root runs while the instructions after it go on, as long as they do not need its result.
+- **Shade every other pixel where the screen is large** and take the mean of the two neighbors for the pixels between: on the CoreP4X (480x480)
+  shader3d gained 10 to 35% (water 13.6 → 15.4, grass 8.5 → 11.4 fps), not 2x, because the knots of its interpolation and the
+  conversion to RGB565 still run for every pixel. Edges and fine detail (blades of grass, the outlines of scales) soften horizontally.
+  A shader as cheap as its toon lost 15% (45.7 → 38.6 fps) and shades every pixel.
