@@ -265,7 +265,7 @@ The arena holds fixed parts, the span pools and the triangle buffer; the triangl
 - ``SHAPOGFX3D_DEPTH_BITS=16`` saves 4 bytes per record with depth; the boundary of surfaces intersecting far away may shift slightly.
 - **Remove unused features** (``SHAPOGFX3D_TEXTURE``, ``GOURAUD``, ``BLEND``, ``LINES``, ``POINTS``) and shrink the fixed parts
   (``SHAPOGFX3D_VCACHE_SIZE``, ``STACK_DEPTH``, ``LAYER_MAX``; a smaller vertex cache changes only the speed).
-- **Mind the cost of extra render contexts:** each adds a span pool, 4 bytes per screen row and 2 bytes per primitive.
+- **Mind the cost of extra render contexts:** each adds a span pool, 4 bytes per screen row, 4 bytes per 16 screen columns and 2 bytes per primitive.
   Arenas above 256 KB address records in 8-byte units and pad some records by 4 bytes.
 - **Estimate** with ``primitiveBytes()`` and the triangle counts of the shapes ("Implementation and Cost" in :doc:`gfx3d/shapes`).
 
@@ -299,6 +299,8 @@ and a 1-pixel line costs as much as a quad.
 - **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
   that are redrawn only when the view has moved by about a pixel.
 - **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above).
+- **Know the cost per triangle on the ESP32-P4** (float): in a character bust (an application, 480 x 480) the setup of a visible triangle into its record
+  took about 2,900 cycles, a culled one about 270, and a float vertex shader of some 40 lines about 590 per vertex. Each fur shell (see below) repeats all three.
 
 render() is slow: many small or hidden spans
 --------------------------------------------------------------------------------
@@ -307,6 +309,17 @@ render() is slow: many small or hidden spans
 
 - **Avoid many tiny triangles.** On the ESP32-P4, flat spans of 3.8 pixels on average cost 17 cycles per pixel, mostly per-span overhead; small terrain triangles
   that break rows into short spans multiplied the per-span setup of the grass shader on the CoreS3.
+  Textured spans cost more per span: in the bust below an opaque, tinted RGB565 span took about 250 cycles plus 38 per pixel, an ARGB4444 span with alpha
+  (PIE path) about 600 plus 35 per pixel, and inserting an opaque span into its row about 300 (1.26; 1.27.0 starts the search from a hint
+  per 16 columns instead of the left end of the row, 2-3% more frames there); its spans averaged 8 pixels.
+- **Give opaque textures a format without alpha.** A texture with alpha (ARGB4444) makes its triangles translucent even with ``BlendMode::NONE``:
+  their spans are composited and hide nothing behind them. Before 1.27.0 every opaque span was also cut out of all translucent spans before it in its row,
+  so in a bust with two fur shells over its body on the CoreP4X the opaque body alone made the frame about 18% slower; 1.27.0 tests translucent spans
+  against the row's final opaque spans instead, and the same change made it about 8% faster (both measured with counters in the renderer; see also the next item).
+- **Draw fur shells only near the silhouette.** Seen face-on, a shell only adds a pattern to the surface below it: bake that pattern into the base texture
+  and give shells only to the triangles whose normal is nearly perpendicular to the line of sight, chosen per frame from precomputed face normals.
+  The bust above (2 shells, opaque body): 1,890 → 1,190 records and 12.5 → 23.0 fps with \|cos\| < 0.5, 26.9 fps with < 0.35 (1.26);
+  the fuzzy outline stays. With 1.27.0's span insertion: 26.3 and 30.6 fps (shells on every triangle: 11.8 → 14.2 fps).
 - **Cut away what is behind opaque geometry.** Hidden opaque spans are still inserted and cut, and every translucent span is composited.
 - **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
   and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.

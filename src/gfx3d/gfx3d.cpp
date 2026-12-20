@@ -663,6 +663,9 @@ struct LayerDesc {
 struct Span {
   coord_t x0, x1;  // pixel range [x0, x1)
   uint8_t lay;     // LayerId of the primitive (see fragNearer())
+#if SHAPOGFX3D_BLEND
+  uint16_t order;  // position of the primitive's entry (see behindOpaque())
+#endif
   const TriHead *tri;
   Span *next;
 };
@@ -700,6 +703,10 @@ struct RenderContext {
   int dropped;   // spans dropped because the pool overflowed
   Span *opaque;  // ascending x, non-overlapping
   Span *transHead, *transTail;        // insertion order (farthest first)
+  // Per HINT_COLUMNS columns of the screen: an opaque span of the current
+  // scanline that ends at or before the first of those columns (or null),
+  // where the search for an insertion point may start
+  Span **hint;
   uint16_t *bucketHead, *bucketTail;  // per scanline: entries starting there
   uint16_t *link;  // per entry: the next of its list (placed by beginRender())
 };
@@ -775,6 +782,9 @@ static constexpr int SPAN_CAPACITY_MAX = 512;
 static constexpr int RENDER_CONTEXTS_MAX = 4;
 static constexpr int VCACHE_SIZE = SHAPOGFX3D_VCACHE_SIZE;
 static constexpr uint16_t NONE = 0xFFFF;
+// Columns per entry of RenderContext::hint (a power of two)
+static constexpr int HINT_SHIFT = 4;
+static constexpr int HINT_COLUMNS = 1 << HINT_SHIFT;
 
 static_assert(STACK_DEPTH >= 1, "SHAPOGFX3D_STACK_DEPTH must be at least 1");
 static_assert(LAYER_MAX >= 1 && LAYER_MAX <= (int)LayerId::INDEX + 1,
@@ -1085,13 +1095,16 @@ void Graphics3D::init(const Config &cfg) {
       std::max(1, std::min(RENDER_CONTEXTS_MAX, (int)cfg.renderContexts));
   const size_t ctxBytes = alignUp8((size_t)nctx * sizeof(RenderContext));
   const size_t bucketBytes = alignUp8((size_t)h * 2 * sizeof(uint16_t));
+  const size_t hintBytes =
+      alignUp8((size_t)((w + HINT_COLUMNS - 1) >> HINT_SHIFT) * sizeof(Span *));
   // Fixed allocations: layer table, matrix stack, vertex cache
   const size_t layerBytes = alignUp8((size_t)LAYER_MAX * sizeof(LayerDesc));
   const size_t stackBytes = alignUp8((size_t)STACK_DEPTH * sizeof(StackEntry));
   const size_t vcacheBytes =
       alignUp8((size_t)VCACHE_SIZE * sizeof(CachedVertex));
   if (avail() <
-      ctxBytes + nctx * bucketBytes + layerBytes + stackBytes + vcacheBytes) {
+      ctxBytes + nctx * (bucketBytes + hintBytes) + layerBytes + stackBytes +
+          vcacheBytes) {
     *this = Graphics3D();
     return;
   }
@@ -1105,6 +1118,8 @@ void Graphics3D::init(const Config &cfg) {
     rc.bucketHead = (uint16_t *)p;
     rc.bucketTail = rc.bucketHead + h;
     p += bucketBytes;
+    rc.hint = (Span **)p;
+    p += hintBytes;
   }
   layers_ = (LayerDesc *)p;
   p += layerBytes;
@@ -3919,6 +3934,7 @@ static SHAPOGFX3D_HOT_ATTR Span **cutSpan(RenderContext &rc, int capacity,
     return pp;
   } else {
     *pp = e->next;  // fully covered: remove
+    e->x1 = e->x0;  // and mark it, for the hints of insertOpaque()
     return pp;
   }
 }
@@ -3926,10 +3942,16 @@ static SHAPOGFX3D_HOT_ATTR Span **cutSpan(RenderContext &rc, int capacity,
 #if SHAPOGFX3D_BLEND
 
 // Append (part of) a span [sp.x0, x1) to the translucent list
+// (in the node *reuse if not null, which is then taken)
 static SHAPOGFX3D_HOT_ATTR void appendTranslucent(RenderContext &rc,
                                                   int capacity, const Span &sp,
-                                                  int x1) {
-  Span *n = allocSpan(rc, capacity);
+                                                  int x1, Span *&reuse) {
+  Span *n = reuse;
+  if (n) {
+    reuse = nullptr;
+  } else {
+    n = allocSpan(rc, capacity);
+  }
   if (!n) return;  // pool overflow: drop this span
   *n = sp;
   n->x1 = (coord_t)x1;
@@ -3948,10 +3970,30 @@ static SHAPOGFX3D_HOT_ATTR void appendTranslucent(RenderContext &rc,
 // Overlaps with existing spans are resolved by comparing depth at the center of
 // the overlap and removing the farther part. Because this does not rely on the
 // per-triangle sort order, large and small polygons are ordered correctly too.
+//
+// The search for the first span that reaches past frag.x0 starts after the
+// hint of frag.x0's group of columns, a span that ends before the group, if
+// that span is still in the list (a removed span is marked by x0 == x1;
+// spans in the list are never empty and only ever shrink, so a hint stays
+// valid as long as its span is listed). The search leaves the last span it
+// passed that ends before the group as the new hint.
 static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
                                              Span &frag, int yi) {
+  const int g = frag.x0 >> HINT_SHIFT;
+  const int gx = g << HINT_SHIFT;
+  Span *h = rc.hint[g];
   Span **pp = &rc.opaque;
-  while (*pp && (*pp)->x1 <= frag.x0) pp = &(*pp)->next;
+  if (h && h->x0 < h->x1) {
+    pp = &h->next;
+  } else {
+    h = nullptr;
+  }
+  while (*pp && (*pp)->x1 <= frag.x0) {
+    Span *e = *pp;
+    if (e->x1 <= gx) h = e;
+    pp = &e->next;
+  }
+  rc.hint[g] = h;
   while (*pp && (*pp)->x0 < frag.x1) {
     Span *e = *pp;
     int ox0 = std::max(e->x0, frag.x0);
@@ -3991,22 +4033,43 @@ static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
 
 #if SHAPOGFX3D_BLEND
 
-// Add a translucent span to the translucent list, excluding the parts hidden by
-// nearer opaque spans
+// Is the translucent span t behind the opaque span o where they overlap
+// ([ox0, ox1) on row yi)? The same decision as when the spans were inserted
+// one by one in entry order (t was kept if it came later and was nearer, and
+// cut by a later opaque span that was nearer): the later layer wins, and so
+// does the later span in a layer without depth; else the depths decide,
+// equal depths in favour of the later span.
+static inline bool behindOpaque(const Span &t, const Span &o, int ox0, int ox1,
+                                int yi) {
+  if (t.lay != o.lay) {
+    return (t.lay & LayerId::INDEX) < (o.lay & LayerId::INDEX);
+  }
+  if (t.lay & LayerId::NO_DEPTH) return t.order < o.order;
+  const int xc = (ox0 + ox1 - 1) >> 1;
+  const int32_t dt = depthAt(*t.tri, xc, yi), dop = depthAt(*o.tri, xc, yi);
+  return dt != dop ? dop < dt : t.order < o.order;
+}
+
+// Add a translucent span to the translucent list, excluding the parts hidden
+// by nearer opaque spans. Called once the opaque list of the row is final.
+// The search starts at *start, a link of the opaque list before every span
+// that reaches past frag.x0. `node` holds frag in the pool and takes its
+// first piece.
 static SHAPOGFX3D_HOT_ATTR void insertTranslucent(RenderContext &rc,
                                                   int capacity, Span &frag,
-                                                  int yi) {
-  Span **pp = &rc.opaque;
+                                                  int yi, Span **start,
+                                                  Span *node) {
+  Span **pp = start;
   while (*pp && (*pp)->x1 <= frag.x0) pp = &(*pp)->next;
   while (*pp && (*pp)->x0 < frag.x1) {
     Span *e = *pp;
     int ox0 = std::max(e->x0, frag.x0);
     int ox1 = std::min(e->x1, frag.x1);
-    if (fragNearer(frag, *e, ox0, ox1, yi)) {
+    if (!behindOpaque(frag, *e, ox0, ox1, yi)) {
       pp = &e->next;  // translucent is nearer: keep both
       continue;
     }
-    if (frag.x0 < ox0) appendTranslucent(rc, capacity, frag, ox0);
+    if (frag.x0 < ox0) appendTranslucent(rc, capacity, frag, ox0, node);
     if (frag.x1 > ox1) {
       spanAdvance(frag, ox1 - frag.x0);
       pp = &e->next;
@@ -4014,33 +4077,32 @@ static SHAPOGFX3D_HOT_ATTR void insertTranslucent(RenderContext &rc,
       return;
     }
   }
-  if (frag.x0 < frag.x1) appendTranslucent(rc, capacity, frag, frag.x1);
+  if (frag.x0 < frag.x1) appendTranslucent(rc, capacity, frag, frag.x1, node);
 }
 
-// Remove the parts of translucent spans that lie behind the new opaque span
-// frag
-static SHAPOGFX3D_HOT_ATTR void clipTranslucent(RenderContext &rc, int capacity,
-                                                const Span &frag, int yi) {
-  Span **pp = &rc.transHead;
-  bool modified = false;
-  while (*pp) {
-    Span *e = *pp;
-    if (e->x1 <= frag.x0 || e->x0 >= frag.x1) {
-      pp = &e->next;
-      continue;
+// Insert the translucent spans of the row, pending in insertion order, now
+// that its opaque spans are final: each is tested against those only, and
+// no opaque span has to clip the translucent ones that came before it. The
+// hints become, per group of columns, the link of the opaque list after
+// which a search for a span from that group starts.
+static SHAPOGFX3D_HOT_ATTR void insertPending(RenderContext &rc, int capacity,
+                                             Span *pending, int rx0, int rx1,
+                                             int yi) {
+  Span **const hint = rc.hint;
+  Span *e = rc.opaque, *before = nullptr;
+  for (int g = rx0 >> HINT_SHIFT; (g << HINT_SHIFT) < rx1; g++) {
+    while (e && e->x1 <= (g << HINT_SHIFT)) {
+      before = e;
+      e = e->next;
     }
-    int ox0 = std::max(e->x0, frag.x0);
-    int ox1 = std::min(e->x1, frag.x1);
-    if (fragNearer(frag, *e, ox0, ox1, yi)) {
-      pp = cutSpan(rc, capacity, pp, ox0, ox1);
-      modified = true;
-    } else {
-      pp = &e->next;
-    }
+    hint[g] = before;
   }
-  if (modified) {
-    rc.transTail = nullptr;
-    for (Span *e = rc.transHead; e; e = e->next) rc.transTail = e;
+  for (Span *t = pending; t;) {
+    Span *next = t->next;
+    Span frag = *t;
+    Span *const h = hint[frag.x0 >> HINT_SHIFT];
+    insertTranslucent(rc, capacity, frag, yi, h ? &h->next : &rc.opaque, t);
+    t = next;
   }
 }
 
@@ -5350,6 +5412,12 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     rc.count = 0;
     rc.opaque = nullptr;
     rc.transHead = rc.transTail = nullptr;
+    for (int g = rx0 >> HINT_SHIFT; (g << HINT_SHIFT) < rx1; g++) {
+      rc.hint[g] = nullptr;
+    }
+#if SHAPOGFX3D_BLEND
+    Span *pending = nullptr, **pendingTail = &pending;
+#endif
 
     uint16_t *pp = &active;
     while (*pp != NONE) {
@@ -5362,11 +5430,17 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
       Span sp;
       if (makeSpan(t, yi, rx0, rx1, sp)) {
 #if SHAPOGFX3D_BLEND
+        sp.order = p;
+#endif
+#if SHAPOGFX3D_BLEND
         if (t.flags & TriFlags::OPAQUE) {
-          clipTranslucent(rc, cap, sp, yi);
           insertOpaque(rc, cap, sp, yi);
-        } else {
-          insertTranslucent(rc, cap, sp, yi);
+        } else if (Span *n = allocSpan(rc, cap)) {
+          // inserted once the opaque spans of the row are final
+          *n = sp;
+          n->next = nullptr;
+          *pendingTail = n;
+          pendingTail = &n->next;
         }
 #else
         insertOpaque(rc, cap, sp, yi);  // every primitive is opaque
@@ -5374,6 +5448,9 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
       }
       pp = &link[p];
     }
+#if SHAPOGFX3D_BLEND
+    if (pending) insertPending(rc, cap, pending, rx0, rx1, yi);
+#endif
     if (rc.count > rc.peak) rc.peak = rc.count;
 
     // Draw the opaque spans (ascending x) and the background in the gaps,

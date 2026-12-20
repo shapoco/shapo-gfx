@@ -5,7 +5,8 @@
 `init()` aligns the arena to 8 bytes and carves it as follows:
 
 1. **Fixed part**: the render contexts (`Config::renderContexts`, each with line
-   buckets of 2 x screen height x `uint16_t`), layer table (`SHAPOGFX3D_LAYER_MAX`
+   buckets of 2 x screen height x `uint16_t` and a pointer per 16 screen columns
+   for the span search hints), layer table (`SHAPOGFX3D_LAYER_MAX`
    entries of 8 bytes), matrix stack (16 entries), vertex cache (64 entries).
 2. **Span pools**: one per render context, `Config::spanCapacity` spans of 16 bytes
    each, or when it is 0 a quarter of the remaining space shared among the
@@ -56,7 +57,7 @@ dual-core RP2040/RP2350 core 0 renders the upper half with context 0 while core 
 renders the lower half with context 1, which roughly halves the time of the span
 stage and the pixel loops together. `beginScene()` ... `beginRender()` run on one
 core, and `endRender()` after both halves are done. Each extra context costs a span
-pool, 4 bytes per screen row and 2 bytes per primitive. `render()` without a context
+pool, 4 bytes per screen row, a pointer per 16 screen columns and 2 bytes per primitive. `render()` without a context
 uses context 0. The SIO interpolators are per core, so the RP2 paths work on both
 cores. The tests render two halves on two threads (checked with ThreadSanitizer)
 and compare with a single call byte for byte.

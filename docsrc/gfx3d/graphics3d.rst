@@ -290,7 +290,7 @@ Build the scene and call ``beginRender()`` on one core, and call ``endRender()``
    multicore_fifo_pop_blocking();
    g3d.endRender();
 
-Each additional context uses one span pool, 4 bytes per screen row and 2 bytes per primitive.
+Each additional context uses one span pool, 4 bytes per screen row, 4 bytes per 16 screen columns and 2 bytes per primitive.
 
 Example: Streaming Strips
 ================================================================================

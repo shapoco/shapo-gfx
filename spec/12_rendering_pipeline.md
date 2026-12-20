@@ -47,19 +47,31 @@ merged into the active list, triangles that have been passed are removed, and th
        (`x + floor(slope * (row center - y))`), which makes the x of a shared
        edge bit-identical in both triangles on every row: no pixel center falls
        between them.
-    3. The span is inserted. Opaque spans are kept in a list sorted by x that never
-       overlaps; translucent spans in a separate list in insertion order. Which of
-       two overlapping spans is nearer is decided in this order: spans reach the
-       list in layer order, so one from another layer is the one added later and
-       therefore in front; inside a layer without depth the later span wins for the
-       same reason; otherwise the NDC depths of the two records' depth planes are
-       compared at the pixel at the center of the overlapping interval. Cutting
-       a span only moves its ends. If the new span is nearer and opaque, the overlapping
-       part of the farther span is removed whether it is opaque or translucent; if a
-       translucent span is nearer, both are kept. Within a layer this does not rely
-       on the per-primitive sort order alone, so large and small polygons are ordered
-       correctly.
-3. The opaque spans are rasterized in x order. The gaps are filled with the clear
+    3. An opaque span is inserted into a list sorted by x that never overlaps.
+       Which of two overlapping spans is nearer is decided in this order: spans
+       reach the list in layer order, so one from another layer is the one added
+       later and therefore in front; inside a layer without depth the later span
+       wins for the same reason; otherwise the NDC depths of the two records' depth
+       planes are compared at the pixel at the center of the overlapping interval.
+       The overlapping part of the farther span is removed; cutting a span only
+       moves its ends. Within a layer this does not rely on the per-primitive sort
+       order alone, so large and small polygons are ordered correctly. The search
+       for the place of a span starts from a hint per 16 columns of the screen (an
+       opaque span of the row that ends before those columns, kept while it is in
+       the list) instead of the head of the list, so a row of many spans is not
+       walked from its left end for every span.
+       A translucent span is set aside, in this order, until the row's opaque spans
+       are final.
+3. The translucent spans set aside are tested against the final opaque spans only:
+   the parts behind an opaque span are dropped, the rest go to the translucent list
+   in insertion order. The decision is the one the insertion order would give: the
+   later layer is in front, and the later primitive in a layer without depth;
+   otherwise the depths at the center of the overlap, equal depths in favor of the
+   primitive that comes later. The search for the first overlapping opaque span
+   starts from an index per 16 columns. No opaque span has to clip the translucent
+   spans before it, which made a row of many opaque and translucent spans cost
+   their product.
+4. The opaque spans are rasterized in x order. The gaps are filled with the clear
    color when clearing is enabled and left untouched otherwise. Then the translucent
    spans are composited in list order according to their blend mode. Only now,
    and only for the spans that are drawn, are the color and the texture
@@ -246,7 +258,7 @@ following get the attribute, for example to run them from RAM
 
 - `Graphics3D::render()`, both overloads;
 - the span-list functions of `gfx3d.cpp`: `allocSpan`, `cutSpan`, `appendTranslucent`,
-  `insertOpaque`, `insertTranslucent`, `clipTranslucent`, `mergeLists` (static
+  `insertOpaque`, `insertTranslucent`, `insertPending`, `mergeLists` (static
   functions taking the render context or its link array);
 - the rasterizers `rasterSpanT<blend, texture format, flat, output format>`, one per
   non-null entry of the rasterizer table of each enabled output format (blend modes

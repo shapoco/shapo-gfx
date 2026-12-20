@@ -118,6 +118,8 @@ Triangles whose material ``blendMode`` is not ``NONE``, or whose texture is ``AR
   and by depth comparison otherwise.
   Within a layer, per-triangle sorting is not relied on, so the front-to-back order between large and small polygons comes out correctly.
 - Translucent spans are managed in a back-to-front list, and are composited according to the blend mode after the opaque parts are drawn.
+  They are tested against the opaque spans once those of the row are final, so the parts behind opaque geometry are dropped
+  however the opaque and translucent primitives are interleaved in depth.
 - With ``ARGB4444`` textures, the texel alpha is multiplied into the opacity per pixel.
   Texels with alpha = 0 are not drawn, so sprite-like billboard polygons with cut-outs can be made.
 
@@ -257,7 +259,7 @@ Interpolated colors are held as 8.8 gradients, so steep color changes exceeding 
 are drawn in the solid color of the first vertex.
 
 Removing a feature removes the corresponding record format and its code from the build.
-A span is 16 bytes (x range, layer, pointers to the record and the next span), the same size regardless of configuration.
+A span is 16 bytes on 32-bit targets (x range, layer, position of its primitive, pointers to the record and the next span), whatever the configuration.
 Colors and texture coordinates are computed from the record's planes when the span is drawn.
 
 Memory
@@ -269,6 +271,7 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
    :header: "Region", "Size"
 
    "Line buckets", "Screen height x 4 bytes"
+   "Span search hints", "Screen width / 16 x 4 bytes"
    "Layer table (``SHAPOGFX3D_LAYER_MAX`` entries, default 8)", "8 bytes each"
    "Matrix stack (``SHAPOGFX3D_STACK_DEPTH`` levels, default 16)", "About 1.1 KB"
    "Vertex cache (``SHAPOGFX3D_VCACHE_SIZE`` entries, default 64)", "About 2.8 KB"
