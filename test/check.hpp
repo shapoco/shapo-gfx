@@ -26,6 +26,15 @@
 #ifndef SHAPOGFX3D_SHADER
 #define SHAPOGFX3D_SHADER 0
 #endif
+#ifndef SHAPOGFX3D_FOG
+#define SHAPOGFX3D_FOG 0
+#endif
+#ifndef SHAPOGFX3D_DEPTH_OUTPUT
+#define SHAPOGFX3D_DEPTH_OUTPUT 0
+#endif
+#ifndef SHAPOGFX3D_DEPTH_MAP
+#define SHAPOGFX3D_DEPTH_MAP 0
+#endif
 
 // Optional features of the 2D renderer (see src/gfx2d/internal.hpp)
 #ifndef SHAPOGFX2D_TRANSFORM
@@ -83,6 +92,7 @@ void testPixel();
 void testGraphics2D();
 void testGfx3D();
 void testShader();
+void testDepthFeatures();
 void testTools();
 void testRig();
 void testVg();

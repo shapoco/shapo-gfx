@@ -202,6 +202,8 @@ struct Stats {
   int shadersDropped;  // primitives whose span shader was ignored because the
                        // scene uses SPAN_SHADER_MAX others (shader.hpp; reset
                        // by beginScene())
+  int depthMapTriangles;  // triangles drawn into the depth map
+                          // (SHAPOGFX3D_DEPTH_MAP; reset by beginScene())
 };
 
 // ---------------------------------------------------------------------------
@@ -276,6 +278,136 @@ constexpr uint32_t NO_DEPTH = 1u << 0;
 }  // namespace LayerFlags
 
 // ---------------------------------------------------------------------------
+// Fog (SHAPOGFX3D_FOG)
+//
+// Primitives are blended towards the fog color by their distance d along the
+// view axis (view-space -z, as OpenGL's eye-plane distance):
+//   LINEAR  f = (d - start) / (end - start), limited to 0..1
+//   EXP     f = 1 - exp(-density d)
+//   EXP2    f = 1 - exp(-(density d)^2)
+// Layers with LayerFlags::NO_DEPTH and the background are not fogged: set the
+// clear color to the fog color.
+enum class FogMode : uint8_t { NONE, LINEAR, EXP, EXP2 };
+
+// ---------------------------------------------------------------------------
+// Depth output of render() (SHAPOGFX3D_DEPTH_OUTPUT)
+//
+// The depth of the opaque primitives of each pixel, as the distance along the
+// view axis (view-space -z) times `scale`, limited to 0..0xFFFE; 0xFFFF where
+// no opaque primitive with depth covers the pixel (the background, layers
+// with LayerFlags::NO_DEPTH, translucent primitives). Rows [y, y + rows) of
+// the screen are written, in the columns of the region of the render() call;
+// pixels[0] is screen pixel (x, y). Rows outside the region of the call are
+// rendered for their depth alone (margins for a filter that reads the rows
+// around a strip, see StreamConfig::depth).
+struct DepthOutput {
+  uint16_t *pixels = nullptr;
+  int stride = 0;        // elements from one row to the next
+  int16_t x = 0, y = 0;  // the screen position of pixels[0]
+  int16_t rows = 0;
+  float scale = 256.0f;  // output units per view-space unit
+};
+
+// Depth of field by the depth output: a post-process that blurs what lies
+// away from the distance in focus. A coarse one, in two layers: the region
+// and margin() rows above and below it are brought down to half the
+// resolution (each pixel of it the first of 2 x 2, read from the even rows
+// alone) and blurred there by a box of 2^size pixels each way (4, 8 or 16 pixels of the
+// screen for size 1, 2, 3); each pixel is then blended from its own color
+// towards the blurred one of the half-resolution pixel it lies in, by the
+// weight of its depth d: aperture x (|d - focus| / d - zone), from 0 to 1
+// (zone: the relative distance from the focus kept sharp). The far distance
+// and pixels without depth (0xFFFF) get aperture x (1 - zone). Pixels of
+// weight 0 are not written. The blur does not keep the colors of things in
+// focus out of their blurred background (a halo), nor spread a blurred thing
+// in front over what is in focus behind it.
+struct DepthOfField {
+  float focus = 10.0f;    // the distance in focus, in view-space units
+  float aperture = 1.0f;  // how fast the blur grows away from it
+  float zone = 0.0f;      // |d - focus| / d below which nothing is blurred
+  float scale = 256.0f;   // DepthOutput::scale of the depth
+  int size = 2;           // 1..3: the blur's box
+  // The weight (0..64) by depth >> LUT_SHIFT, filled in by prepare() from
+  // the fields above: call it after changing them
+  static constexpr int LUT_SHIFT = 6, LUT_SIZE = 65536 >> LUT_SHIFT;
+  uint8_t weights[LUT_SIZE] = {};
+  void prepare();
+  // Rows above the region that are read (and as many below at most): 2^size
+  int margin() const { return 1 << (size < 1 ? 1 : (size > 3 ? 3 : size)); }
+  // Of the h + 2 x margin() rows of a region of h rows, depthOfField() reads
+  // rows[i] for the even i below readRows(h) alone (the box of n = 2^size
+  // half-resolution rows reaches n / 2 of them above a row, n / 2 - 1
+  // below): the others need not be rendered
+  int readRows(int h) const {
+    const int n = margin();
+    return 2 * ((n + h - 1) / 2 + n / 2 - 1) + 1;
+  }
+  // Bytes of the working memory of a region of w x h pixels
+  size_t workBytes(int w, int h) const;
+};
+
+// Blur a region of h rows of w pixels by the depth of field, in place.
+// rows[i] (h + 2 x dof.margin() of them) points at the pixels of the rows
+// from margin() above the region to margin() below it, which may lie apart
+// (the region in a strip, the margins rendered elsewhere), of which the
+// margins' odd rows and those from dof.readRows(h) on are not read; the
+// region's pixels are rows[margin() + y][x .. x + w). `format`: RGB565 or
+// RGB565_SWAPPED (others are left as they are). depth[0] is the depth of the
+// region's first pixel, `stride` elements per row, for the region's rows
+// alone. `work`: dof.workBytes(w, h) bytes, 4-byte aligned. Needs no feature
+// of the renderer.
+void depthOfField(const DepthOfField &dof, PixelFormat format,
+                  uint16_t *const *rows, int x, int w, int h,
+                  const uint16_t *depth, int stride, void *work);
+
+// ---------------------------------------------------------------------------
+// Depth map (SHAPOGFX3D_DEPTH_MAP)
+//
+// A depth buffer drawn from another point of view while the scene is built,
+// for span shaders to look up (shader.hpp, DepthMapWalker): with a matrix that
+// projects along the light, a shadow map. Each texel holds the depth (NDC z
+// mapped from -1..1 to 0..65535) of the nearest triangle, 0xFFFF where none.
+struct DepthMap {
+  uint16_t *pixels = nullptr;  // width x height, row by row
+  int16_t width = 0, height = 0;
+  // From the coordinates of the current matrix at beginDepthMap() (the
+  // world's, when the current matrix holds the camera alone) to the clip
+  // space of the map: typically projection x view of the light
+  mat4f matrix = mat4f::identity();
+  // Set by the renderer (beginRender()): from screen coordinates (x, y in
+  // pixels, the NDC depth of the screen, 1) to the map's homogeneous
+  // coordinates (x, y in texels, depth 0..65535, w). Column-major.
+  float screenToMap[16] = {};
+  // Optional, tileBytes() of memory or nullptr: the nearest and the farthest
+  // depth of each square of TILE x TILE texels, filled in by beginRender().
+  // With it DepthMapWalker passes over pixels whose neighborhood in the map
+  // is all in front of them or all behind them (most of the pixels of a
+  // shadow map: open ground and the inside of shadows) without looking at
+  // each texel.
+  static constexpr int TILE = 8;
+  uint16_t *tiles = nullptr;
+  int tileColumns() const { return (width + TILE - 1) / TILE; }
+  int tileRows() const { return (height + TILE - 1) / TILE; }
+  size_t tileBytes() const {
+    return (size_t)tileColumns() * (size_t)tileRows() * 2 * sizeof(uint16_t);
+  }
+};
+
+namespace DepthMapFlags {
+// Draw the triangles that follow into the depth map (default on)
+constexpr uint32_t WRITE = 1u << 0;
+// Also those of additive materials (BlendMode::ADD; default off)
+constexpr uint32_t INCLUDE_ADD = 1u << 1;
+// Into the depth map only, not into the scene: stand-ins that cast shadows
+constexpr uint32_t MAP_ONLY = 1u << 2;
+// Leave out the triangles that face the map's viewer (front) or face away
+// from it (back), by the winding of their projection into the map
+constexpr uint32_t CULL_FRONT = 1u << 3;
+constexpr uint32_t CULL_BACK = 1u << 4;
+constexpr uint32_t DEFAULT = WRITE;
+}  // namespace DepthMapFlags
+
+// ---------------------------------------------------------------------------
 // Initialization parameters
 //
 // Obtain the defaults from defaultConfig(), adjust what needs adjusting and
@@ -336,6 +468,21 @@ struct LightQ {
   int32_t col[3];  // 8.8
   int32_t env[3];  // 8.8
 };
+// From the NDC depth of a record (8.24) to a distance along the view axis in
+// some unit, in integers: c / ((a - z) >> shift) for a perspective
+// projection, ((z - a) * c) >> 32 for an orthographic one (DepthQ::eval() in
+// gfx3d.cpp). Derived from the projection by beginRender().
+struct DepthQ {
+  uint8_t kind;  // 0: unknown projection, 1: perspective, 2: orthographic
+  int8_t shift;
+  int32_t a, c;
+};
+// Fog as render() applies it (SHAPOGFX3D_FOG), derived by beginRender()
+struct FogQ {
+  DepthQ depth;       // to u = d / range, Q12
+  uint16_t lut[65];   // fog factor (0..4096) at u = i / 64
+  uint32_t color;     // ARGB8888
+};
 struct ViewPos;
 struct ShadedVertex;
 struct VertexQ;
@@ -373,6 +520,14 @@ struct StreamConfig {
   // Before and after the strip is rendered. What an underlay draws shows
   // where no primitive covers it only with disableClear().
   StripHook underlay = nullptr, overlay = nullptr;
+  // Depth output of each strip (SHAPOGFX3D_DEPTH_OUTPUT), for an overlay
+  // that filters the strip by the depth around it: per render context a
+  // buffer of (strip height + 2 x depthMargin) rows of the region's width,
+  // whose row 0 is depthMargin rows above the strip's first. The margins are
+  // rendered for their depth alone. nullptr: no depth output.
+  uint16_t *depth[4] = {};
+  int16_t depthMargin = 0;
+  float depthScale = 256.0f;  // DepthOutput::scale
 };
 
 enum class StreamStatus : uint8_t {
@@ -516,6 +671,27 @@ class Graphics3D {
   void disableClear();
   bool isClearEnabled() const { return clearEnabled_; }
 
+  // Fog (SHAPOGFX3D_FOG; see FogMode). Linear between the distances start
+  // and end along the view axis; exponential with `density` per unit. Read
+  // by beginRender(), with the projection: changes apply to the next frame.
+  void enableFog(const colorf &color, float start, float end);
+  void enableFogExp(const colorf &color, float density, bool squared = false);
+  void disableFog() { fogMode_ = FogMode::NONE; }
+  FogMode fogMode() const { return fogMode_; }
+
+  // Depth map (SHAPOGFX3D_DEPTH_MAP): from here to endDepthMap() or
+  // endScene() the triangles added are drawn into `map` as well (see
+  // DepthMapFlags), which is cleared now. Call it after beginScene(), where
+  // the current matrix holds the camera: map.matrix is taken relative to it.
+  // The map must stay valid until endRender(); beginRender() fills in
+  // map.screenToMap for the span shaders.
+  void beginDepthMap(DepthMap &map);
+  void endDepthMap() { depthMapOpen_ = false; }
+  // DepthMapFlags for the triangles that follow; may change at any time
+  // (DepthMapFlags::DEFAULT at beginDepthMap())
+  void setDepthMapFlags(uint32_t flags) { depthMapFlags_ = flags; }
+  uint32_t depthMapFlags() const { return depthMapFlags_; }
+
   void setPerspectiveProjection(float fovY, float aspect, float zNear,
                                 float zFar);
   void setOrthographicProjection(float left, float right, float bottom,
@@ -535,7 +711,15 @@ class Graphics3D {
   // endRender() render() only reads the scene. Calls with the same context
   // must not overlap. An invalid context draws nothing.
   void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
-              const Surface &dst, int16_t dstX = 0, int16_t dstY = 0);
+              const Surface &dst, int16_t dstX = 0, int16_t dstY = 0) {
+    render(ctx, x, y, w, h, dst, dstX, dstY, nullptr);
+  }
+  // The same, writing the depth of the region's columns into `depth` too
+  // (SHAPOGFX3D_DEPTH_OUTPUT, see DepthOutput; nullptr: none). dst may be a
+  // Surface without pixels: then only the depth is rendered.
+  void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
+              const Surface &dst, int16_t dstX, int16_t dstY,
+              const DepthOutput *depth);
 
   // The frame as a stream of strips through a StripQueue, in place of
   // render(): beginStream() once per frame after beginRender(), then
@@ -649,6 +833,32 @@ class Graphics3D {
 
   int pointSize_ = 1;
   float depthBias_ = 0.0f;
+
+  // Fog: as set, and as render() uses it (derived by beginRender())
+  FogMode fogMode_ = FogMode::NONE;
+  colorf fogColor_ = {0, 0, 0, 1};
+  float fogStart_ = 0.0f, fogEnd_ = 1.0f, fogDensity_ = 1.0f;
+  detail::FogQ fogQ_ = {};
+  bool fogOn_ = false;  // fogQ_ applies to the frame being rendered
+
+  // Depth map: the map, its matrix from view space and the flags
+  DepthMap *depthMap_ = nullptr;
+  bool depthMapOpen_ = false;
+  uint32_t depthMapFlags_ = DepthMapFlags::DEFAULT;
+  mat4f depthMapView_ = mat4f::identity();
+  int depthMapTris_ = 0;
+  // The texels drawn into the depth map: columns [0], [2), rows [1], [3)
+  int16_t depthMapBox_[4] = {0, 0, 0, 0};
+  // The map position of a vertex at view-space (x, y, z): false when it lies
+  // behind the map's viewer
+  bool depthMapVertex(float x, float y, float z, float out[3]) const;
+  bool mapVertex(const detail::ViewPos &view, detail::CachedVertex &out) const;
+  void putDepthMapTriangle(const detail::CachedVertex &a,
+                           const detail::CachedVertex &b,
+                           const detail::CachedVertex &c,
+                           const detail::PrimSetup &ps);
+  // Derive fogQ_ and the depth map's screenToMap (beginRender())
+  void deriveDepthConstants();
   // Fixed-point stage (SHAPOGFX3D_FIXED_POINT): see detail::MatQ
   detail::MatQ curQ_ = {};
   detail::ProjQ projQ_ = {};

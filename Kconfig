@@ -193,6 +193,27 @@ menu "ShapoGFX"
                 Vertex and span shaders of the application, attached to a
                 material. Disabled, Material::shader is ignored.
 
+        config SHAPOGFX3D_FOG
+            bool "Fog (enableFog())"
+            default n
+            help
+                Primitives blended towards a fog color by their distance.
+                Disabled, enableFog() is ignored.
+
+        config SHAPOGFX3D_DEPTH_OUTPUT
+            bool "Depth output of render() (DepthOutput)"
+            default n
+            help
+                render() writes the depth of the opaque primitives of each
+                pixel, for post-processes such as depthOfField().
+
+        config SHAPOGFX3D_DEPTH_MAP
+            bool "Depth maps drawn with the scene (beginDepthMap())"
+            default n
+            help
+                Triangles are drawn into a depth map from another point of
+                view while the scene is built: shadow maps for span shaders.
+
         config SHAPOGFX3D_FIXED_POINT
             bool "Fixed-point vertex stage and setup"
             default n

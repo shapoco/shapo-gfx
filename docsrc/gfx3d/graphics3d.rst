@@ -171,6 +171,7 @@ Stats
      int badIndices;        // out-of-range index references; their primitives are discarded (reset by beginScene())
      int nodesDropped;      // number of nodes skipped because the stack was full (reset by beginScene())
      int shadersDropped;    // number of primitives drawn the standard way because no span shader slot was free (reset by beginScene())
+     int depthMapTriangles; // triangles given to the depth map, culled ones too (reset by beginScene(); see depth)
    };
 
 Initialization
@@ -221,6 +222,8 @@ Lights and Background
    "``void setClearColor(const colorf &)``", "Sets the background color and enables background fill"
    "``void disableClear()``", "Does not fill the background, leaving the destination contents"
    "``bool isClearEnabled() const``", ""
+   "``enableFog()`` / ``enableFogExp()`` / ``disableFog()``", "Fog (``SHAPOGFX3D_FOG``, see :doc:`depth`)"
+   "``beginDepthMap()`` / ``endDepthMap()`` / ``setDepthMapFlags()``", "Depth maps (shadow maps; ``SHAPOGFX3D_DEPTH_MAP``, see :doc:`depth`)"
 
 Projection
 --------------------------------------------------------------------------------
@@ -240,6 +243,7 @@ Rendering
    "``void beginRender()``", "Sorts the triangles from back to front"
    "``void render(int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws the screen area (x, y, w, h) at (dstX, dstY) of ``dst``. Clipped to both the screen and ``dst``. ``dst`` must be RGB565_SWAPPED, RGB565 or RGB444"
    "``void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws with rendering context ``ctx`` (0 to ``Config::renderContexts`` - 1). Calls with different contexts can run concurrently (e.g. each core draws a different band). Calls with the same context must not overlap"
+   "``void render(int ctx, ..., int16_t dstX, int16_t dstY, const DepthOutput *depth)``", "The same, also writing the depth of each pixel into ``depth`` (``SHAPOGFX3D_DEPTH_OUTPUT``, see :doc:`depth`). ``dst`` may have no pixels"
    "``void endRender()``", "Finishes rendering"
    "``Stats getStats() const``", "Statistics (values for the frame when called after ``endRender()``)"
    "``size_t primitiveBytes(bool depth, bool smooth, bool textured) const``", "Bytes one primitive uses in the triangle buffer (record + entry), with or without depth plane, interpolated color and texture coordinates. Depends on build settings and ``Config::renderContexts``, so use this to estimate the arena"

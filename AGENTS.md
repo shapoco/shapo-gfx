@@ -44,9 +44,13 @@ Do not look for these; plan around them.
   wrapping are yours, with `textMetrics()`.
 - **No depth buffer.** The 3D renderer sorts triangles per scanline; it has layers for
   ordering what must not intersect. Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
-- **No shadows, no reflections, no post-processing** in 3D. Lighting is per vertex
+- **No built-in shadows, reflections or post-processing** in 3D. Lighting is per vertex
   (flat or Gouraud), plus textures and environment maps. Anything more is a custom
-  shader (`SHAPOGFX3D_SHADER=1`, `docsrc/gfx3d/shader.rst`).
+  shader (`SHAPOGFX3D_SHADER=1`, `docsrc/gfx3d/shader.rst`). Optional building blocks:
+  fog (`SHAPOGFX3D_FOG=1`), the depth of each pixel from `render()` with
+  `depthOfField()` (`SHAPOGFX3D_DEPTH_OUTPUT=1`), and depth maps drawn from a light
+  for shadow maps read by span shaders (`SHAPOGFX3D_DEPTH_MAP=1`); see
+  `docsrc/gfx3d/depth.rst`.
 
 ## Where to read
 
@@ -67,7 +71,7 @@ the concepts and has examples.
 | Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
-| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demo3d`, `demorig`, `shader3d`, `grassland3d`) |
+| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `grassland3d`) |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
 pages as plain text, and `llms-full.txt` beside it is this file and the whole manual in

@@ -191,6 +191,9 @@ Notes
 - Even at perspective correction level 2, spans with a shader get the same correction as level 1.
 - On RP2040 / RP2350 the interpolators can be used, but ``drawStandard()`` overwrites ``interp0`` / ``interp1``.
   Place shaders in RAM (``__not_in_flash_func``).
+- With fog (``SHAPOGFX3D_FOG``) on, the fog is blended over the pixels the shader drew, unless ``ShaderFlags::NO_FOG`` is set
+  (for a shader that applies the fog itself or wants none). Additive spans are left as drawn.
+- A shader can read a depth map, such as a shadow map, with ``DepthMapWalker``: see :doc:`depth`.
 
 Passing Values from Vertex Shaders to Span Shaders
 ================================================================================

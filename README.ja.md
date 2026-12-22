@@ -43,6 +43,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - 環境マッピング
 - アルファブレンディング、加算ブレンディング、キーカラー透過
 - アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」
+- フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、光源から描くシャドウマップ用の深度マップ（オプション）
 - アニメーション用のビジターフックを持つ静的シーングラフ
 
 ### ツール群
@@ -61,6 +62,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 [![2D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demorig.png)](https://shapoco.github.io/sgfx-examples/demorig/)
 [![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
+[![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## アプリケーション例

@@ -72,3 +72,20 @@ triangle setup: on ARM with `SHAPOGFX3D_TEXTURE=0` about 570 bytes in the float 
 is a separate function, so its buffers are on the stack only then) and 890 bytes in
 the fixed-point build; lines take about 660 / 860. Measure the target's own compiler
 with `-fstack-usage`; Xtensa frames are larger than ARM's.
+
+## Memory of the depth features
+
+Fog, the depth output and depth maps take nothing from the arena: their memory is the
+application's.
+
+- Fog: a table of 65 factors inside the `Graphics3D` object.
+- Depth output: the `DepthOutput` buffer, 2 bytes per pixel of the rows it covers; for
+  streaming, one buffer per render context of `(strip rows + 2 x depthMargin)` rows of
+  the region's width (`StreamConfig::depth`).
+- Depth map: `width x height x 2` bytes, plus `tileBytes()` (4 bytes per 8 x 8
+  texels) for its tiles. It is read at random by the span shaders, so it belongs in
+  the fastest memory that holds it.
+- `depthOfField()`: its `work` (`workBytes(w, h)`: the half-resolution image of the
+  region and its margins, 2 bytes per 4 pixels, and a row of sums), the application's;
+  the margins' rows are the application's too. `DepthOfField` holds its table of
+  weights (1 KB).

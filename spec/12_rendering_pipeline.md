@@ -145,6 +145,82 @@ the `FULL` result; blue is stepped in software. Both paths give the same pixels 
 the portable ones, which was checked on the host against an emulation of the
 interpolator (`tmp.work`), not on silicon.
 
+### Fog in `render()`
+
+With [fog](09_scene_construction.md#fog-shapogfx3d_fog) on, `beginRender()` derives
+from the projection a constant form of the distance as a function of the NDC depth of
+a record (`c / (a - z)` for a perspective, linear for an orthographic projection) and
+a table of 65 fog factors (0..4096) over the distance, from 0 to the end of `LINEAR`
+or to where `EXP` / `EXP2` are within 1/4096 of full. Per span, the factor is computed
+at its first pixel, every 32 pixels (64 and more for spans over 2048 pixels) and at
+its end, each a division and a lookup in the table interpolated linearly; between
+these points it is interpolated linearly. A span with no fog draws as without it; a
+span lost in the fog becomes a fill of the fog color (opaque) or a blend of it. The
+colors of an untextured or additive span are blended (or faded) before the
+rasterizer draws it, piece by piece, so no second pass follows; a textured span and a
+span shader's are drawn, then the fog is blended over their pixels.
+
+## Depth output (`SHAPOGFX3D_DEPTH_OUTPUT`)
+
+`render(ctx, x, y, w, h, dst, dstX, dstY, &depth)` writes, along with the picture, the
+depth of the opaque spans of each pixel: the distance along the view axis
+(view-space `-z`) times `DepthOutput::scale`, limited to 0..0xFFFE, and 0xFFFF where no
+opaque primitive with depth covers the pixel (the background, layers with
+`LayerFlags::NO_DEPTH`, translucent spans, which do not count). The rows
+`[depth.y, depth.y + depth.rows)` of the screen are written, in the columns of the
+region of the call; `depth.pixels[0]` is screen pixel `(depth.x, depth.y)`. Rows of the
+output outside the region of the call are rendered for their depth alone (no
+translucent spans, no pixels), which gives a filter the rows around a band; rows
+beyond the screen are not written. `dst` may be a `Surface` without pixels: then only
+the depth is rendered. The depth of a span is computed from the record's depth plane
+exactly every 32 pixels and linearly in between, so it is linear in the distance with
+a perspective projection to the precision of the 16 bits.
+
+Streaming writes the depth of each strip when `StreamConfig::depth[ctx]` is set:
+
+```c++
+struct StreamConfig {
+  // ...
+  uint16_t *depth[4] = {};     // per render context: (strip rows + 2 x depthMargin) rows
+  int16_t depthMargin = 0;     // rows of depth above and below the strip
+  float depthScale = 256.0f;   // DepthOutput::scale
+};
+```
+
+Row 0 of a buffer is `depthMargin` rows above the strip's first; margin rows beyond the
+screen are filled with 0xFFFF. The overlay of the strip then finds the depth of the
+strip and of the rows around it.
+
+## Depth of field (`depthOfField()`)
+
+`depthOfField(dof, format, rows, x, w, h, depth, stride, work)` blurs a region of `h`
+rows of `w` pixels in place, by the depth of each pixel, in two layers. The region and
+`dof.margin()` = 2^`size` rows above and below it are brought down to half the
+resolution, each half-resolution pixel being the first pixel of its 2 x 2 (the even
+rows alone are read), and blurred there by a box of 2^`size` half-resolution pixels
+each way (columns and rows -2^(`size`-1) .. 2^(`size`-1) - 1; the region's edge columns
+repeated; rows from the margins), with running sums. Each pixel is then blended from
+its own color towards the blurred color of the half-resolution pixel it lies in, by
+the weight of its depth `d` (in view-space units: the depth divided by `scale`):
+`aperture` x (|`d` - `focus`| / `d` - `zone`), from 0 to 1, in 64ths; pixels of weight 0
+are not written. `prepare()` fills `weights` (indexed by `depth >> LUT_SHIFT`, each
+entry computed for the middle of its depths) from the fields; 0xFFFF (no depth) falls
+in the last entry, the far distance.
+
+`rows[i]`, `h + 2 x margin()` of them, point at the rows from `margin()` above the
+region to `margin()` below it, which may lie in different buffers (the region in the
+strip being drawn, the margins rendered elsewhere); the region's pixels are
+`rows[margin() + y][x .. x + w)`. Only the even `i` below `readRows(h)` are read
+(`2 x ((n + h - 1) / 2 + n / 2 - 1) + 1` with `n = 2^size`): the other rows need not be
+rendered. `format` is RGB565 or RGB565_SWAPPED; other formats are left as they are.
+`depth[0]` is the depth of the region's first pixel, `stride` elements per row, the
+region's rows alone. `work` holds `workBytes(w, h)` bytes, 4-byte aligned.
+The function is in `src/gfx3d/depth_of_field.cpp` and needs no feature of the
+renderer.
+
+The blur does not keep the colors of what is in focus out of its blurred background
+(a halo), nor spread what is blurred in front over what is in focus behind it.
+
 ## Streaming
 
 `beginStream()`, `stepStream()` and `finishStream()` render the frame through a
@@ -157,6 +233,9 @@ struct StreamConfig {
   gfx2d::StripQueue *queue = nullptr;
   int16_t x = 0, y = 0, w = 0, h = 0;   // w or h of 0: up to the screen's edge
   StripHook underlay = nullptr, overlay = nullptr;
+  uint16_t *depth[4] = {};              // see Depth output
+  int16_t depthMargin = 0;
+  float depthScale = 256.0f;
 };
 enum class StreamStatus : uint8_t { DREW, BUSY, DONE };
 ```

@@ -124,19 +124,30 @@ ESP-IDF version and the memory of drawing tasks (ESP32-S3 / ESP32-P4)
 ``SHAPOGFX_PIE`` (on by default on these chips) puts the chip's SIMD instructions in inline assembly, which the
 assembler of the ESP-IDF in use must know.
 
-- **ESP-IDF version:** the library is built and run with ESP-IDF 5.5.4. ESP-IDF 5.5.1 was reported to reject the
-  ESP32-P4's instructions; with an older ESP-IDF set ``CONFIG_SHAPOGFX_PIE=n``.
-- **ESP32-P4 chip revision:** the ESP-IDF 5.5 releases differ in the chip revision they build for by default
-  (``CONFIG_ESP32P4_REV_MIN_*``). An image for revisions below v3 does not start on a v3 chip (the CoreP4X has
-  v3.2): the screen stays dark and the USB serial port does not come up. Check which revision the board has
-  (``esptool.py chip_id`` prints it) and set the minimum in ``sdkconfig.defaults``.
-- **Stack of a task that draws:** the PIE kernels keep 16-byte buffers on the calling task's stack. On the ESP32-P4
-  a stack in internal SRAM or in PSRAM works, a stack in the LP SRAM (``0x5010xxxx``) faults. ESP-IDF hands out the
-  LP SRAM as internal heap once the rest is used up (``CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP``, on by default),
-  so a drawing task created late with ``xTaskCreate()`` can end up there. Create drawing tasks early, give them a
-  stack allocated with ``MALLOC_CAP_INTERNAL`` (``xTaskCreateStatic()``), or turn that option off
-  ("PIE SIMD kernels" in `the architecture chapter of the specification
-  <https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#pie-simd-kernels-shapogfx_pie>`__).
+ESP-IDF version
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The library is built and run with ESP-IDF 5.5.4. ESP-IDF 5.5.1 was reported to reject the
+ESP32-P4's instructions; with an older ESP-IDF set ``CONFIG_SHAPOGFX_PIE=n``.
+
+ESP32-P4 chip revision
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ESP-IDF 5.5 releases differ in the chip revision they build for by default
+(``CONFIG_ESP32P4_REV_MIN_*``). An image for revisions below v3 does not start on a v3 chip (the CoreP4X has
+v3.2): the screen stays dark and the USB serial port does not come up. Check which revision the board has
+(``esptool.py chip_id`` prints it) and set the minimum in ``sdkconfig.defaults``.
+
+Stack of a task that draws
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The PIE kernels keep 16-byte buffers on the calling task's stack. On the ESP32-P4
+a stack in internal SRAM or in PSRAM works, a stack in the LP SRAM (``0x5010xxxx``) faults. ESP-IDF hands out the
+LP SRAM as internal heap once the rest is used up (``CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP``, on by default),
+so a drawing task created late with ``xTaskCreate()`` can end up there. Create drawing tasks early, give them a
+stack allocated with ``MALLOC_CAP_INTERNAL`` (``xTaskCreateStatic()``), or turn that option off
+("PIE SIMD kernels" in `the architecture chapter of the specification
+<https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#pie-simd-kernels-shapogfx_pie>`__).
 
 Using with PlatformIO
 ================================================================================
@@ -212,6 +223,9 @@ Compile-time options
    "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 removes the line / point primitives (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_FIXED_POINT``", "0", "1 does the vertex stage and the primitive setup in fixed point, for cores without an FPU. The API stays float except for the numbers of a vertex shader (``scalar``), which become 16.16 fixed point: **an application with vertex shaders must be compiled with the same value** (CMake and ESP-IDF pass it on; a mismatch does not link; :doc:`../gfx3d/shader`)"
    "``SHAPOGFX3D_SHADER``", "0", "1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_FOG``", "0", "1 enables fog (:doc:`../gfx3d/depth`). With 0, ``enableFog()`` / ``enableFogExp()`` do nothing (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_DEPTH_OUTPUT``", "0", "1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_DEPTH_MAP``", "0", "1 enables depth maps drawn while the scene is built, for shadow maps (:doc:`../gfx3d/depth`). With 0, ``beginDepthMap()`` does nothing (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_STACK_DEPTH``", "16", "Depth of the matrix stack (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_VCACHE_SIZE``", "64", "Number of vertex cache entries (power of two; ``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_LAYER_MAX``", "8", "Number of layers a scene can have (1 to 128; ``gfx3d.cpp`` only)"

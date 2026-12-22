@@ -54,25 +54,40 @@ Options
 Supported SVG
 ================================================================================
 
-- **Elements**: ``svg`` (``width`` / ``height`` / ``viewBox`` / ``preserveAspectRatio``), ``g``, ``a``,
-  ``path`` (all commands, absolute and relative; arcs are converted to cubic Béziers), ``rect`` (``rx`` / ``ry``), ``circle``, ``ellipse``,
-  ``line``, ``polyline``, ``polygon``, ``image`` (``data:`` URI or a file in the same location as the SVG;
-  ``preserveAspectRatio`` supported; format set by ``--image-format``), ``text`` / ``tspan``, ``defs``, ``use``
-  (expanded; ``symbol``'s ``viewBox`` when the use has a size), ``switch`` (the first child with a matching ``systemLanguage``),
-  ``linearGradient`` / ``radialGradient`` (``href`` inheritance, ``objectBoundingBox`` and ``userSpaceOnUse``,
-  ``gradientTransform``, ``spreadMethod``, stop-opacity; ``fx`` / ``fy`` are ignored with a warning),
-  ``clipPath`` (a single ``rect`` only; ``clipPathUnits`` supported; if rotated, its bounding rectangle is used with a warning).
-- **Styles**: Presentation attributes, the ``style`` attribute, ``<style>`` (type, class, id, ``*``, comma, and descendant selectors;
-  specificity and last-wins; other selectors are dropped with a warning), inheritance, ``currentColor`` (``SHAPE_*_CURRENT_COLOR`` flags),
-  CSS color notations in general, units (px, pt, mm, cm, in, pc, %), ``fill-rule``, ``stroke-linecap`` / ``linejoin`` /
-  ``miterlimit``, static ``stroke-dasharray`` / ``dashoffset`` (the path is cut along its length into a subpath per dash),
-  ``visibility`` / ``display``. A group's ``opacity`` is applied to the brushes of its descendants (an approximation that differs from SVG
-  where they overlap; noted in the header comment).
-- **Text**: If the family is found via ``--font`` / ``--font-dir``, it is outlined with fontTools, and one ``text`` element
-  becomes one path (``x`` / ``y`` lists, ``dx`` / ``dy``, ``text-anchor``, ``letter-spacing``, the ``kern``
-  table). If not found, it becomes a ``vg::Text`` (drawn with the ``--text-font`` bitmap font) with a warning.
-- **Unsupported** (ignored with a warning): ``mask``, ``pattern`` (fill becomes none), ``filter``, ``marker``, ``foreignObject``,
-  ``textPath``, images in SVG format, unknown elements.
+Elements
+--------------------------------------------------------------------------------
+
+svg2cpp converts these elements: ``svg`` (``width`` / ``height`` / ``viewBox`` / ``preserveAspectRatio``), ``g``, ``a``,
+``path`` (all commands, absolute and relative; arcs are converted to cubic Béziers), ``rect`` (``rx`` / ``ry``), ``circle``, ``ellipse``,
+``line``, ``polyline``, ``polygon``, ``image`` (``data:`` URI or a file in the same location as the SVG;
+``preserveAspectRatio`` supported; format set by ``--image-format``), ``text`` / ``tspan``, ``defs``, ``use``
+(expanded; ``symbol``'s ``viewBox`` when the use has a size), ``switch`` (the first child with a matching ``systemLanguage``),
+``linearGradient`` / ``radialGradient`` (``href`` inheritance, ``objectBoundingBox`` and ``userSpaceOnUse``,
+``gradientTransform``, ``spreadMethod``, stop-opacity; ``fx`` / ``fy`` are ignored with a warning),
+``clipPath`` (a single ``rect`` only; ``clipPathUnits`` supported; if rotated, its bounding rectangle is used with a warning).
+
+Styles
+--------------------------------------------------------------------------------
+
+svg2cpp understands presentation attributes, the ``style`` attribute, ``<style>`` (type, class, id, ``*``, comma, and descendant selectors;
+specificity and last-wins; other selectors are dropped with a warning), inheritance, ``currentColor`` (``SHAPE_*_CURRENT_COLOR`` flags),
+CSS color notations in general, units (px, pt, mm, cm, in, pc, %), ``fill-rule``, ``stroke-linecap`` / ``linejoin`` /
+``miterlimit``, static ``stroke-dasharray`` / ``dashoffset`` (the path is cut along its length into a subpath per dash),
+and ``visibility`` / ``display``. A group's ``opacity`` is applied to the brushes of its descendants (an approximation that differs from SVG
+where they overlap; noted in the header comment).
+
+Text
+--------------------------------------------------------------------------------
+
+If the family is found via ``--font`` / ``--font-dir``, it is outlined with fontTools, and one ``text`` element
+becomes one path (``x`` / ``y`` lists, ``dx`` / ``dy``, ``text-anchor``, ``letter-spacing``, the ``kern``
+table). If not found, it becomes a ``vg::Text`` (drawn with the ``--text-font`` bitmap font) with a warning.
+
+Unsupported
+--------------------------------------------------------------------------------
+
+These are ignored with a warning: ``mask``, ``pattern`` (fill becomes none), ``filter``, ``marker``, ``foreignObject``,
+``textPath``, images in SVG format, unknown elements.
 
 Animation (Rig Mode)
 ================================================================================
@@ -82,34 +97,53 @@ An SVG with ``animate``, ``set``, ``animateTransform``, or ``animateMotion`` mak
 into as few slots as possible (one slot per run of consecutive static siblings; the first
 run under a parent takes the parent's name, e.g. ``root``). Bone names are the element ids.
 
-- An element's static ``transform`` becomes one bone (``<id>_base`` when animated bones follow). Any affine matrix is
-  decomposed exactly into the rig's rotation, skew, and scale (the scale is kept within the Q12 range; a warning is issued if exceeded).
-- Each ``animateTransform`` adds one bone whose bind pose is the identity matrix, with the values themselves as keys
-  (an ``additive="sum"`` chain is represented as is; ``replace`` uses one static term of the same type as the base value and
-  drops the others with a warning): ``_translate``, ``_scale``, ``_pivot`` + ``_rotate`` (+ ``_unpivot``) for rotation with a center,
-  ``_skewX`` / ``_skewY`` (approximated by ROTATE + SCALE keys). ``animateMotion`` becomes a ``_motion`` bone,
-  sampled per frame along the path (``keyPoints`` / ``keyTimes`` / ``calcMode``; straight segments are merged into one key),
-  and ``rotate`` auto / auto-reverse / angle become ROTATE keys. The last bone in the chain carries the element's name.
-- Animations of ``x`` / ``y`` / ``cx`` / ``cy`` become TRANSLATE keys on a position bone (``<id>_pos``, or ``<id>`` if there is no other bone),
-  and ``r`` / ``rx`` / ``ry`` / ``width`` / ``height`` become SCALE keys relative to the base size
-  (with a warning, since the stroke is scaled too).
-- ``opacity`` (including ``fill-opacity`` / ``stroke-opacity`` reaching shapes) becomes ALPHA keys; ``fill`` / ``stroke`` / ``color``
-  colors put ``SHAPE_*_CURRENT_COLOR`` on the shapes and use the slot's COLOR timeline (one color per slot);
-  ``stroke-width`` puts ``SHAPE_STROKE_CURRENT_WIDTH`` on the shapes and uses the slot's STROKE_WIDTH timeline
-  (one per slot; if a size animation of the same element has become the bone's scale, the keys are divided by that scale, sampled per frame,
-  and straight segments are merged, so that the drawn width matches the SVG);
-  ``visibility`` / ``display`` become ATTACHMENT keys (0 / -1).
-- Timing: ``begin`` (offset only; event triggers are dropped with a warning), ``dur``, ``repeatCount`` / ``repeatDur``,
-  ``fill`` (``remove`` returns to the base value with a STEP key at the end frame), ``calcMode`` (discrete as STEP keys, linear,
-  paced, spline with ``keySplines`` as 17-point curve tables), ``keyTimes``, ``values`` / ``from`` / ``to`` / ``by``,
-  ``additive``. ``end``, ``min`` / ``max``, ``accumulate``, and animations of ``d`` / ``points`` / ``transform``
-  (by ``animate``) / line endpoints are dropped with a warning.
-- Keys are rounded to ``--fps`` frames (within half a frame), each timeline starts at the base value at frame 0, and repetitions are
-  expanded to the ``--duration`` length. Rotations are split so that the interval between keys is at most 1/4 turn, so that shortest-path interpolation does not break.
-- Images directly under an element that becomes a bone, or images that are animated, become IMAGE attachments with a dedicated texture.
-  A slot's clip is the rectangle of the innermost ``clip-path``, in the coordinate system of that element's bone.
-- The armature's ``features`` are ``FEATURE_SLOT_COLOR`` (plus ``FEATURE_STROKE_WIDTH`` if there are stroke width
-  animations), and the header requires ``rig::FORMAT_VERSION >= 3``.
+Transforms
+--------------------------------------------------------------------------------
+
+An element's static ``transform`` becomes one bone (``<id>_base`` when animated bones follow). Any affine matrix is
+decomposed exactly into the rig's rotation, skew, and scale (the scale is kept within the Q12 range; a warning is issued if exceeded).
+
+Each ``animateTransform`` adds one bone whose bind pose is the identity matrix, with the values themselves as keys
+(an ``additive="sum"`` chain is represented as is; ``replace`` uses one static term of the same type as the base value and
+drops the others with a warning): ``_translate``, ``_scale``, ``_pivot`` + ``_rotate`` (+ ``_unpivot``) for rotation with a center,
+``_skewX`` / ``_skewY`` (approximated by ROTATE + SCALE keys). ``animateMotion`` becomes a ``_motion`` bone,
+sampled per frame along the path (``keyPoints`` / ``keyTimes`` / ``calcMode``; straight segments are merged into one key),
+and ``rotate`` auto / auto-reverse / angle become ROTATE keys. The last bone in the chain carries the element's name.
+
+Attributes
+--------------------------------------------------------------------------------
+
+Animations of ``x`` / ``y`` / ``cx`` / ``cy`` become TRANSLATE keys on a position bone (``<id>_pos``, or ``<id>`` if there is no other bone),
+and ``r`` / ``rx`` / ``ry`` / ``width`` / ``height`` become SCALE keys relative to the base size
+(with a warning, since the stroke is scaled too).
+
+``opacity`` (including ``fill-opacity`` / ``stroke-opacity`` reaching shapes) becomes ALPHA keys; ``fill`` / ``stroke`` / ``color``
+colors put ``SHAPE_*_CURRENT_COLOR`` on the shapes and use the slot's COLOR timeline (one color per slot);
+``stroke-width`` puts ``SHAPE_STROKE_CURRENT_WIDTH`` on the shapes and uses the slot's STROKE_WIDTH timeline
+(one per slot; if a size animation of the same element has become the bone's scale, the keys are divided by that scale, sampled per frame,
+and straight segments are merged, so that the drawn width matches the SVG);
+``visibility`` / ``display`` become ATTACHMENT keys (0 / -1).
+
+Timing
+--------------------------------------------------------------------------------
+
+svg2cpp reads ``begin`` (offset only; event triggers are dropped with a warning), ``dur``, ``repeatCount`` / ``repeatDur``,
+``fill`` (``remove`` returns to the base value with a STEP key at the end frame), ``calcMode`` (discrete as STEP keys, linear,
+paced, spline with ``keySplines`` as 17-point curve tables), ``keyTimes``, ``values`` / ``from`` / ``to`` / ``by``
+and ``additive``. ``end``, ``min`` / ``max``, ``accumulate``, and animations of ``d`` / ``points`` / ``transform``
+(by ``animate``) / line endpoints are dropped with a warning.
+
+Keys are rounded to ``--fps`` frames (within half a frame), each timeline starts at the base value at frame 0, and repetitions are
+expanded to the ``--duration`` length. Rotations are split so that the interval between keys is at most 1/4 turn, so that shortest-path interpolation does not break.
+
+Images, clips and features
+--------------------------------------------------------------------------------
+
+Images directly under an element that becomes a bone, or images that are animated, become IMAGE attachments with a dedicated texture.
+A slot's clip is the rectangle of the innermost ``clip-path``, in the coordinate system of that element's bone.
+
+The armature's ``features`` are ``FEATURE_SLOT_COLOR`` (plus ``FEATURE_STROKE_WIDTH`` if there are stroke width
+animations), and the header requires ``rig::FORMAT_VERSION >= 3``.
 
 Output Structure
 ================================================================================

@@ -225,3 +225,75 @@ that needs a few shades is better drawn from pre-shaded copies of its texture, a
 with white vertices, than with a tinted material). It is not taken at
 perspective correction level 2, whose texture coordinates are evaluated per
 sub-span.
+
+## Fog (`SHAPOGFX3D_FOG`)
+
+`enableFog(color, start, end)` and `enableFogExp(color, density, squared)` blend the
+primitives towards `color` by their distance `d` along the view axis (view-space `-z`,
+OpenGL's eye-plane distance), with the factor
+
+| Mode | Factor `f` (0: none, 1: the fog color alone) |
+|---|---|
+| `LINEAR` | `(d - start) / (end - start)`, limited to 0..1 |
+| `EXP` | `1 - exp(-density d)` |
+| `EXP2` | `1 - exp(-(density d)^2)` |
+
+`disableFog()` turns it off (`fogMode()` is then `NONE`). The settings are read by
+`beginRender()` together with the projection, so a change applies from the next
+frame; perspective and orthographic projections both work. Primitives of a layer
+with `LayerFlags::NO_DEPTH` and the background are not fogged: a scene sets its clear
+color (or the sky it draws under the 3D picture) to the fog color. How each kind of
+span takes the fog:
+
+- an opaque span: `c + (fog - c) f`;
+- a translucent (`ALPHA`) span: the same, weighted by its opacity, so the pixels
+  behind it are fogged by their own spans; an ARGB4444 texel's alpha weighs the fog too;
+- an additive (`ADD`) span fades instead: `c (1 - f)`, the fog adding nothing;
+- a span of a custom shader: the shader draws, then the fog is blended over its
+  pixels, unless the shader has `ShaderFlags::NO_FOG` or the span is additive (see
+  [Custom shaders](10_custom_shaders.md#fog-and-depth-maps)).
+
+How the renderer computes it: [Fog in `render()`](12_rendering_pipeline.md#fog-in-render).
+
+## Depth maps (`SHAPOGFX3D_DEPTH_MAP`)
+
+A depth map is a depth buffer of the application's (`DepthMap::pixels`, `width` x
+`height`, 16 bits per texel) that the renderer draws while the scene is built, from
+another point of view: with a projection along a light, a shadow map, which span
+shaders read ([Custom shaders](10_custom_shaders.md#fog-and-depth-maps)). The scene
+renderer itself has no depth buffer; this one is drawn triangle by triangle as they
+are added.
+
+- `beginDepthMap(map)`, after `beginScene()` where the current matrix holds the
+  camera, clears the map to 0xFFFF and opens it: `map.matrix` maps the coordinates of
+  that current matrix (the world's) to the map's clip space, typically the projection
+  times the view of the light. Each texel holds the depth of the nearest triangle as
+  the map's NDC z from -1..1 mapped to 0..65535 (smaller is nearer).
+- Every triangle added from then on, up to `endDepthMap()` or `endScene()`, is drawn
+  into the map as well, by its vertices in view space (any transform, shape, mesh or
+  vertex shader), covering the texels whose centers it covers. Points and lines are
+  not drawn. Triangles with a vertex behind the map's viewer (`w <= 0`) are left out.
+- `setDepthMapFlags(flags)` applies to the triangles that follow and may change at any
+  time (`DepthMapFlags::DEFAULT`, `WRITE` alone, at `beginDepthMap()`):
+
+  | Flag | |
+  |---|---|
+  | `WRITE` | draw them into the map |
+  | `INCLUDE_ADD` | also those of materials with `BlendMode::ADD` (left out otherwise) |
+  | `MAP_ONLY` | into the map only, not into the scene: stand-ins that cast shadows |
+  | `CULL_FRONT`, `CULL_BACK` | leave out the triangles whose projection into the map is counter-clockwise (facing the map's viewer) or clockwise |
+
+  The texture's alpha is ignored: a triangle covers what it covers. `CULL_FRONT`
+  keeps the faces turned away from the light, the "second depth" that lets a lit face
+  never shadow itself.
+- `beginRender()` fills in `map.screenToMap`: the projective map from screen
+  coordinates (x, y in pixels, the NDC depth of the screen, 1) to the map's homogeneous
+  coordinates (x, y in texels, depth 0..65535, w), column-major. With `map.tiles` set
+  (`tileBytes()` of memory) it also writes the nearest and the farthest depth of each
+  square of `DepthMap::TILE` x `TILE` texels, pairs row by row, from what the renderer
+  drew (a tile it drew nothing into holds 0xFFFF twice).
+- `Stats::depthMapTriangles` counts the triangles given to the map, culled ones too.
+
+The map and its tiles must stay valid until `endRender()`. The map is drawn on the
+core that builds the scene; it costs a vertex transform per vertex and the texels of
+each triangle.

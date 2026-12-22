@@ -382,3 +382,41 @@ Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache m
   shader3d gained 10 to 35% (water 13.6 → 15.4, grass 8.5 → 11.4 fps), not 2x, because the knots of its interpolation and the
   conversion to RGB565 still run for every pixel. Edges and fine detail (blades of grass, the outlines of scales) soften horizontally.
   A shader as cheap as its toon lost 15% (45.7 → 38.6 fps) and shades every pixel.
+
+Fog, shadows or depth of field are slow
+--------------------------------------------------------------------------------
+
+The depth features (:doc:`gfx3d/depth`) cost per pixel, and shadows also in the scene update. In the depth3d sample
+(standing stones, a held camera) each alone at 480 x 480 on the CoreP4X took the frame from 32.8 fps to: fog 25.5, shadows 19.2,
+depth of field 22.6, all three 13.8 fps; at 320 x 240: CoreS3 22.2 → 11.0, CYD 19.1 → 8.8, RP2350 24.2 → 12.4 fps with all three (:doc:`samples`).
+
+- **Give a shadow map tiles** (``DepthMap::tiles``, 4 bytes per 8 x 8 texels). ``beginRender()`` records the nearest and farthest depth of each tile,
+  and ``DepthMapWalker`` decides pieces of 16 pixels whose texels are all behind them or all in front from them, without reading texels.
+  The walker also evaluates the projective mapping once per piece, reusing the end of the last. Together on the CoreP4X the shadows' drawing cost
+  fell from +26 to +17 ms a frame (soft edges); the tiles alone gave 3 ms of it, because most of the walker's time was the per-piece setup
+  (a callgrind profile on the PC: 4.8 M instructions a frame in it against 2.8 M in the per-pixel lookups).
+- **Use hard edges where soft ones are not needed.** ``filter = false`` reads 1 texel per pixel instead of 4: about 4 ms less at 480 x 480 on the CoreP4X.
+- **Draw only the casters into the map, with** ``CULL_FRONT``. The ground that only receives shadows stays out of the map (``setDepthMapFlags(0)``),
+  which keeps the map's tiles open over it, and the faces turned away from the light are half the triangles. The map is drawn on the core that
+  builds the scene: 1100 stone triangles, with clearing the map and its tiles, cost about 4 ms of ``update()`` on the CoreP4X and the RP2350,
+  6 ms on the CYD and 9 ms on the CoreS3 (its map in PSRAM).
+- **Keep the map in fast memory if there is room, but the arena first.** On the CoreS3 the map in internal RAM and the arena in PSRAM was 3% slower
+  than the other way round; on the CoreP4X moving the arena to internal RAM changed nothing measurable.
+- **Render taller pieces with a filter that reads margins.** Each piece renders the rows above and below it that the filter reads once more;
+  on boards whose cores take turns at a few rows of a strip (``APP_CONFIG_TURN_ROWS``), depth3d raised the turn to 12 or 16 rows so the
+  margins are a smaller share.
+- **Filter the depth of field in place, the margins apart.** ``depthOfField()`` takes row pointers, so the band is rendered straight into the
+  strip and only the margins into a buffer of their own. depth3d first rendered each piece with its margins into a buffer and filtered it into
+  the strip: +23 ms a frame at 480 x 480 on the CoreP4X, of which 7 ms were the copy and the rendering into PSRAM; in place +18.5 ms, and pixels
+  in focus are not written at all.
+- **Render only the margin rows the blur reads** (``DepthOfField::readRows()``): the even ones, 2 above a band and 1 below for ``size = 2``.
+  With strips of 16 rows on the CoreS3 the margins (rendered twice, once for the band above or below) and the depth output were the larger part
+  of the cost: 5.4 ms and 2.7 ms against 6.3 ms for the filter, before rendering every other margin row only.
+- **Point-sample the half resolution.** Taking the first pixel of each 2 x 2 instead of the mean of 2 brought the downsampling and the row blur from
+  6 to 4.3 ms on the CoreP4X (where the strip it reads lies in PSRAM); the box blur after it hides the difference. On the CoreP4X the rest of the
+  filter is the column blur 1.8 ms and the blend 5.9 ms; the blend is the pixels that are blended at all, so depth3d keeps a ``zone`` in focus.
+- Measured and not worth it for the depth of field: the filter's working memory in internal RAM instead of PSRAM on the CoreP4X, reading the depth
+  two pixels at a time, the filter's code in RAM on the RP2350 and in IRAM on the CYD (each within the noise); ``size = 1`` (a box of 4 pixels),
+  which halves the margins but looks blocky rather than blurred at 320 x 240.
+- **Fog is cheapest on untextured spans**, whose colors take the fog before they are drawn; textured and shader spans get a second pass over their pixels.
+  Spans entirely in the fog become fills.

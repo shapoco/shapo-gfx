@@ -13,7 +13,8 @@ are counter-clockwise in screen space. All angles are in radians.
   `reflect(in, n)` (a direction of travel after a mirror of unit normal `n`)
 - `mat4f`: 4x4 column-major matrix with `identity`, `translation`, `rotation(angle, axis)`,
   `scaling`, `perspective(fovY, aspect, zNear, zFar)`, `orthographic(l, r, b, t, zNear, zFar)`,
-  `lookAt(eye, target, up)`, `fromQuaternion(x, y, z, w)`, `operator*`, `transformPoint`, `transformPoint4` (also returns w), `transformDir`
+  `lookAt(eye, target, up)`, `fromQuaternion(x, y, z, w)`, `operator*`, `transformPoint`, `transformPoint4` (also returns w), `transformDir`,
+  `inverse()` (the identity for a singular matrix)
 - `projectToScreen(viewProj, p, w, h, out)`: the pixel position of a 3D point, for
   placing 2D things on a scene; false behind the camera
 - `envMapUV(d)` and its inverse `envMapDir(u, v)`: the projection of the environment
@@ -111,7 +112,49 @@ struct Stats {
   int badIndices;    // out-of-range index references (their primitives are dropped)
   int nodesDropped;  // nodes skipped because the state stack was full
   int shadersDropped;  // primitives whose span shader found no free place (see Custom shaders)
+  int depthMapTriangles;  // triangles drawn into the depth map (see Depth maps), culled ones too
 };
+
+// Fog (see Scene construction)
+enum class FogMode : uint8_t { NONE, LINEAR, EXP, EXP2 };
+
+// Depth output of render() (see Rendering pipeline)
+struct DepthOutput {
+  uint16_t *pixels = nullptr;
+  int stride = 0;        // elements from one row to the next
+  int16_t x = 0, y = 0;  // the screen position of pixels[0]
+  int16_t rows = 0;
+  float scale = 256.0f;  // output units per view-space unit
+};
+
+// Depth of field from the depth output (see Rendering pipeline)
+struct DepthOfField {
+  float focus = 10.0f;  float aperture = 1.0f;  float zone = 0.0f;
+  float scale = 256.0f;  int size = 2;
+  static constexpr int LUT_SHIFT = 6, LUT_SIZE = 65536 >> LUT_SHIFT;
+  uint8_t weights[LUT_SIZE] = {};
+  void prepare();
+  int margin() const;          // 2^size
+  int readRows(int h) const;
+  size_t workBytes(int w, int h) const;
+};
+void depthOfField(const DepthOfField &, PixelFormat format, uint16_t *const *rows,
+                  int x, int w, int h, const uint16_t *depth, int stride, void *work);
+
+// Depth map (see Scene construction)
+struct DepthMap {
+  uint16_t *pixels = nullptr;  // width x height
+  int16_t width = 0, height = 0;
+  mat4f matrix = mat4f::identity();  // from the current matrix at beginDepthMap() to the map's clip space
+  float screenToMap[16] = {};        // set by beginRender()
+  static constexpr int TILE = 8;
+  uint16_t *tiles = nullptr;         // optional: nearest / farthest depth per TILE x TILE texels
+  int tileColumns() const; int tileRows() const; size_t tileBytes() const;
+};
+namespace DepthMapFlags {
+constexpr uint32_t WRITE = 1u << 0, INCLUDE_ADD = 1u << 1, MAP_ONLY = 1u << 2,
+                   CULL_FRONT = 1u << 3, CULL_BACK = 1u << 4, DEFAULT = WRITE;
+}
 
 // Static scene description (see Static scenes)
 constexpr uint16_t MODEL_FORMAT_VERSION = 3;  // members added so far (see "Room for later features" in Static scenes)
@@ -217,6 +260,13 @@ class Graphics3D {
   void disableClear();                  // uncovered pixels keep the target content
   bool isClearEnabled() const;
 
+  // fog and depth maps (see Scene construction)
+  void enableFog(const colorf &color, float start, float end);
+  void enableFogExp(const colorf &color, float density, bool squared = false);
+  void disableFog(); FogMode fogMode() const;
+  void beginDepthMap(DepthMap &map); void endDepthMap();
+  void setDepthMapFlags(uint32_t flags); uint32_t depthMapFlags() const;
+
   void setPerspectiveProjection(float fovY, float aspect, float zNear, float zFar);
   void setOrthographicProjection(float l, float r, float b, float t, float zNear, float zFar);
 
@@ -228,6 +278,9 @@ class Graphics3D {
   // the same time (e.g. one per core, each on its own band)
   void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
               const Surface &dst, int16_t dstX = 0, int16_t dstY = 0);
+  // The same, writing the depth too (see Rendering pipeline); dst may have no pixels
+  void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h,
+              const Surface &dst, int16_t dstX, int16_t dstY, const DepthOutput *depth);
 
   // The frame as a stream of strips through a StripQueue (see Rendering pipeline)
   bool beginStream(const StreamConfig &);

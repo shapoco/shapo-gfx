@@ -17,6 +17,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 | `test/graphics2d_test.cpp` | `Graphics2D` |
 | `test/gfx3d_test.cpp` | `Graphics3D` |
 | `test/shader_test.cpp` | custom shaders of the 3D renderer |
+| `test/depth_test.cpp` | fog, depth output, depth maps, `depthOfField()` |
 | `test/tools_test.cpp` | the output of the tools (img2cpp, gltf2cpp, dbones2cpp, svg2cpp) |
 | `test/rig_test.cpp` | skeletal animation |
 | `test/vg_test.cpp` | vector graphics, antialiasing |
@@ -252,6 +253,33 @@ The test includes the internal header for the helpers.
 - Coordinates of an untextured material, depth, another texture, a row buffer in
   another format, the table of seven.
 - Without the option `Material::shader` changes nothing.
+
+## Fog and depth (`test/depth_test.cpp`)
+
+Each part runs where its option is on (the suite is run with them on and off, in the
+float and fixed-point builds).
+
+- Fog: linear and exponential factors at known distances, none before the start and
+  the fog color alone beyond the end, no fog on a layer with `NO_DEPTH`, textured,
+  ARGB4444, additive (faded, not colored) and translucent spans, and a smooth gradient
+  over a plane seen at a slant.
+- Depth output: perspective and orthographic distances, the picture unchanged by the
+  output, 0xFFFF for the background, rows beyond the screen left as they were, depth
+  alone with rows outside the region of the call, and a tilted plane linear in the
+  distance to 2%.
+- Depth maps: an orthographic light from above, the values of the map, `MAP_ONLY`
+  (in the map, not in the scene), `Stats::depthMapTriangles`, a span shader that
+  colors the shadow and the light by `DepthMapWalker`, and the tiles `beginRender()`
+  writes against the nearest and farthest texels.
+- `DepthMapWalker`: its runs cover the span when the last pixel starts a run of its
+  own, and with tiles it gives the levels without, pixel by pixel, over thousands of
+  spans at random slopes and depths near those of the map, edges included.
+- `depthOfField()`: against a reference computed by the definition, for each `size`,
+  with the margins in another buffer than the region, an odd region at an odd column,
+  random colors and depths (some in focus, one without depth), a depth stride odd and
+  even; the rows it does not read (the margins' odd ones, those
+  from `readRows()` on) changed without changing the result; a plain color left as it
+  is; `prepare()`'s weights at the focus, in the far distance and around a `zone`.
 
 ## Generated images and models (`test/tools_test.cpp`)
 

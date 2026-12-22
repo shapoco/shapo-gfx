@@ -82,6 +82,27 @@
 #ifndef SHAPOGFX3D_SHADER
 #define SHAPOGFX3D_SHADER 0
 #endif
+//   SHAPOGFX3D_FOG           1: fog (enableFog()). Off by default.
+//   SHAPOGFX3D_DEPTH_OUTPUT  1: depth output of render() (DepthOutput). Off by
+//                               default.
+//   SHAPOGFX3D_DEPTH_MAP     1: depth maps drawn while the scene is built
+//                               (beginDepthMap()). Off by default.
+#ifndef SHAPOGFX3D_FOG
+#define SHAPOGFX3D_FOG 0
+#endif
+#ifndef SHAPOGFX3D_DEPTH_OUTPUT
+#define SHAPOGFX3D_DEPTH_OUTPUT 0
+#endif
+#ifndef SHAPOGFX3D_DEPTH_MAP
+#define SHAPOGFX3D_DEPTH_MAP 0
+#endif
+// Spans that bring their attributes with them (AttrSpan): drawn by shaders
+// and by fog, which changes the colors of a span
+#if SHAPOGFX3D_SHADER || SHAPOGFX3D_FOG
+#define SHAPOGFX3D_ATTR_SPAN 1
+#else
+#define SHAPOGFX3D_ATTR_SPAN 0
+#endif
 
 // Fixed part of the arena: the matrix stack of pushState(), the direct-mapped
 // cache of transformed vertices (a power of two; a smaller cache costs
@@ -222,6 +243,7 @@ static constexpr int32_t SCREEN_MAX = (COORD_BITS <= 12 ? 8191 : 32767)
                                       << FP_SHIFT;
 static constexpr int32_t SLOPE_MAX = INT32_MAX;  // |edge slope|, 16.16 px/row
 static constexpr int Z_SHIFT = 24;
+static constexpr float Z_ONE_F = 16777216.0f;  // 1.0 of an 8.24 depth
 static constexpr int32_t Z_MAX_FP = 120 << Z_SHIFT;
 [[maybe_unused]] static constexpr int32_t COLOR_MAX_FP = 255 << FIX_SHIFT;
 [[maybe_unused]] static constexpr int32_t TEX_MAX_FP = 30000 << FIX_SHIFT;
@@ -722,6 +744,10 @@ struct CachedVertex {
   view_t viewZ;
   uint16_t tag;  // vertex index (NONE = empty)
   bool ok;  // false: in front of the near plane (the whole triangle is dropped)
+#if SHAPOGFX3D_DEPTH_MAP
+  bool mapOk;    // map[] is valid (the vertex is in front of the map's viewer)
+  float map[3];  // position in the depth map: x, y in texels, depth 0..65535
+#endif
 };
 
 // Vertex of a point or line: view-space position and unlit color (0..255)
@@ -1182,13 +1208,19 @@ void Graphics3D::beginScene() {
   layersDropped_ = 0;
   shaderCount_ = 0;
   shadersDropped_ = 0;
+  depthMap_ = nullptr;
+  depthMapOpen_ = false;
+  depthMapTris_ = 0;
   layerFlags_ = 0;
   layerOpen_ = false;
   cur_ = mat4f::identity();
   curQDirty_ = true;
 }
 
-void Graphics3D::endScene() { layerOpen_ = false; }
+void Graphics3D::endScene() {
+  layerOpen_ = false;
+  depthMapOpen_ = false;
+}
 
 void Graphics3D::beginLayer(uint32_t flags) {
   if (layerCount_ >= LAYER_MAX) {
@@ -1384,6 +1416,299 @@ void Graphics3D::setOrthographicProjection(float left, float right,
 }
 
 // ---------------------------------------------------------------------------
+// Fog, depth output and depth maps
+
+void Graphics3D::enableFog(const colorf &color, float start, float end) {
+  fogMode_ = FogMode::LINEAR;
+  fogColor_ = color;
+  fogStart_ = start;
+  fogEnd_ = end > start ? end : start;
+}
+
+void Graphics3D::enableFogExp(const colorf &color, float density,
+                              bool squared) {
+  fogMode_ = squared ? FogMode::EXP2 : FogMode::EXP;
+  fogColor_ = color;
+  fogDensity_ = density > 0.0f ? density : 0.0f;
+}
+
+namespace detail {
+
+// The NDC depth of a record in 8.24 to the distance along the view axis
+// (w = -z of view space) times `scale`, for the projection p (see DepthQ).
+// Perspective: z = -m10 + m14 / w, so with a = -m10 and b = -m14 (both in
+// 8.24), a - z = b / w and w scale = b scale / (a - z). Orthographic: z =
+// -m10 w + m14, so w scale = (z - m14) scale / -m10.
+static DepthQ makeDepthQ(const mat4f &p, float scale) {
+  DepthQ q = {};
+  const float *m = p.m;
+  if (!(scale > 0.0f) || m[3] != 0.0f || m[7] != 0.0f) return q;
+  if (m[11] == -1.0f && m[15] == 0.0f) {
+    const float a = -m[10] * Z_ONE_F, b = -m[14] * Z_ONE_F;
+    if (!(b > 0.0f) || !(std::fabs(a) < 1073741824.0f)) return q;
+    // c = b scale / 2^shift below 2^30; (a - z) is shifted alike
+    float c = b * scale;
+    int shift = 0;
+    while (c >= 1073741824.0f && shift < 24) {
+      c *= 0.5f;
+      shift++;
+    }
+    if (c >= 1073741824.0f || c < 1.0f) return q;
+    q.kind = 1;
+    q.shift = (int8_t)shift;
+    q.a = (int32_t)a;
+    q.c = (int32_t)c;
+  } else if (m[11] == 0.0f && m[15] == 1.0f && m[10] != 0.0f) {
+    const float a = m[14] * Z_ONE_F;
+    // (z - a) c >> 32 with c = scale 2^32 / (-m10 2^24)
+    const float c = scale * 256.0f / -m[10];
+    if (!(std::fabs(c) < 2147483520.0f) || !(std::fabs(a) < 1073741824.0f))
+      return q;
+    q.kind = 2;
+    q.a = (int32_t)a;
+    q.c = (int32_t)c;
+  }
+  return q;
+}
+
+// DepthQ at the NDC depth z (8.24): 0 .. max (max beyond, and for kind 0)
+static inline uint32_t depthQEval(const DepthQ &q, int32_t z, uint32_t max) {
+  if (q.kind == 1) {
+    const int32_t t = (int32_t)(((int64_t)q.a - z) >> q.shift);
+    if (t <= 0) return max;
+    const uint32_t v = (uint32_t)q.c / (uint32_t)t;
+    return v < max ? v : max;
+  }
+  if (q.kind == 2) {
+    const int64_t v = ((int64_t)z - q.a) * q.c >> 32;
+    return v <= 0 ? 0u : (v < (int64_t)max ? (uint32_t)v : max);
+  }
+  return max;
+}
+
+// Fog factor 0..4096 at the NDC depth z (8.24)
+static inline int32_t fogAt(const FogQ &f, int32_t z) {
+  const uint32_t u = depthQEval(f.depth, z, 4096);
+  const uint32_t i = u >> 6, fr = u & 63u;
+  if (i >= 64) return f.lut[64];
+  return f.lut[i] + (((int32_t)f.lut[i + 1] - (int32_t)f.lut[i]) * (int32_t)fr >> 6);
+}
+
+}  // namespace detail
+
+#if SHAPOGFX3D_DEPTH_MAP
+static void buildDepthMapTiles(DepthMap &map, const int16_t *box);
+#endif
+
+void Graphics3D::deriveDepthConstants() {
+  fogOn_ = false;
+#if SHAPOGFX3D_FOG
+  if (fogMode_ != FogMode::NONE) {
+    // u = d / range in Q12, where the fog is complete (or 1/4096 short of it)
+    float range = fogEnd_;
+    if (fogMode_ == FogMode::EXP) range = 8.3178f / fogDensity_;  // ln 4096
+    if (fogMode_ == FogMode::EXP2) range = 2.8841f / fogDensity_;
+    if (range > 1e-6f && range < 1e30f) {
+      fogQ_.depth = makeDepthQ(proj_, 4096.0f / range);
+      for (int i = 0; i <= 64; i++) {
+        const float d = range * (float)i / 64.0f;
+        float f;
+        switch (fogMode_) {
+          case FogMode::LINEAR:
+            f = fogEnd_ > fogStart_ ? (d - fogStart_) / (fogEnd_ - fogStart_)
+                                    : (d >= fogStart_ ? 1.0f : 0.0f);
+            break;
+          case FogMode::EXP: f = 1.0f - std::exp(-fogDensity_ * d); break;
+          default: {
+            const float k = fogDensity_ * d;
+            f = 1.0f - std::exp(-k * k);
+            break;
+          }
+        }
+        f = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+        fogQ_.lut[i] = (uint16_t)(f * 4096.0f + 0.5f);
+      }
+      if (fogMode_ != FogMode::LINEAR) fogQ_.lut[64] = 4096;
+      fogQ_.color = gfx2d::makeColor(
+          (uint8_t)(clamp01(fogColor_.r) * 255.0f + 0.5f),
+          (uint8_t)(clamp01(fogColor_.g) * 255.0f + 0.5f),
+          (uint8_t)(clamp01(fogColor_.b) * 255.0f + 0.5f));
+      fogOn_ = fogQ_.depth.kind != 0;
+    }
+  }
+#endif
+#if SHAPOGFX3D_DEPTH_MAP
+  if (depthMap_) {
+    // Screen (x, y in pixels, NDC z, 1) to NDC, to view space by the
+    // inverse projection, to the map (depthMapView_ includes its viewport)
+    mat4f fromScreen = mat4f::identity();
+    fromScreen.m[0] = 2.0f / (float)screenW_;
+    fromScreen.m[12] = -1.0f;
+    fromScreen.m[5] = -2.0f / (float)screenH_;
+    fromScreen.m[13] = 1.0f;
+    const mat4f s = depthMapView_ * (proj_.inverse() * fromScreen);
+    for (int i = 0; i < 16; i++) depthMap_->screenToMap[i] = s.m[i];
+    buildDepthMapTiles(*depthMap_, depthMapBox_);
+  }
+#endif
+}
+
+#if SHAPOGFX3D_DEPTH_MAP
+// The nearest and the farthest depth of each tile, pairs row by row, from
+// the texels in `box` (columns [0], [2), rows [1], [3)): the others hold
+// 0xFFFF since beginDepthMap()
+static void buildDepthMapTiles(DepthMap &map, const int16_t *box) {
+  if (!map.tiles) return;
+  constexpr int T = DepthMap::TILE;
+  const int cols = map.tileColumns(), rows = map.tileRows();
+  const int tx0 = box[0] / T, tx1 = box[2] > box[0] ? (box[2] + T - 1) / T : tx0;
+  const int ty0 = box[1] / T, ty1 = box[3] > box[1] ? (box[3] + T - 1) / T : ty0;
+  for (int i = 0; i < cols * rows * 2; i++) map.tiles[i] = 0xFFFF;
+  for (int ty = ty0; ty < ty1; ty++) {
+    uint16_t *out = map.tiles + (size_t)ty * cols * 2;
+    for (int tx = tx0; tx < tx1; tx++) out[tx * 2] = 0xFFFF, out[tx * 2 + 1] = 0;
+    const int y1 = std::min((int)map.height, (ty + 1) * T);
+    for (int y = ty * T; y < y1; y++) {
+      const uint16_t *row = map.pixels + (size_t)y * map.width;
+      for (int tx = tx0; tx < tx1; tx++) {
+        const int x1 = std::min((int)map.width, (tx + 1) * T);
+        uint16_t lo = out[tx * 2], hi = out[tx * 2 + 1];
+        for (int x = tx * T; x < x1; x++) {
+          const uint16_t d = row[x];
+          lo = d < lo ? d : lo;
+          hi = d > hi ? d : hi;
+        }
+        out[tx * 2] = lo, out[tx * 2 + 1] = hi;
+      }
+    }
+  }
+}
+#endif
+
+void Graphics3D::beginDepthMap(DepthMap &map) {
+  depthMap_ = nullptr;
+  depthMapOpen_ = false;
+  depthMapFlags_ = DepthMapFlags::DEFAULT;
+#if SHAPOGFX3D_DEPTH_MAP
+  if (!map.pixels || map.width <= 0 || map.height <= 0) return;
+  std::memset(map.pixels, 0xFF,
+              (size_t)map.width * (size_t)map.height * sizeof(uint16_t));
+  // The map's viewport: x' = W (x + w) / 2, y' = H (w - y) / 2, z' = 65535
+  // (z + w) / 2, in homogeneous coordinates
+  mat4f vp = {};
+  vp.m[0] = vp.m[12] = 0.5f * (float)map.width;
+  vp.m[5] = -0.5f * (float)map.height;
+  vp.m[13] = 0.5f * (float)map.height;
+  vp.m[10] = vp.m[14] = 32767.5f;
+  vp.m[15] = 1.0f;
+  depthMapView_ = vp * (map.matrix * cur_.inverse());
+  depthMapBox_[0] = map.width, depthMapBox_[1] = map.height;
+  depthMapBox_[2] = depthMapBox_[3] = 0;
+  depthMap_ = &map;
+  depthMapOpen_ = true;
+#else
+  (void)map;
+#endif
+}
+
+#if SHAPOGFX3D_DEPTH_MAP
+bool Graphics3D::depthMapVertex(float x, float y, float z,
+                                float out[3]) const {
+  const float *m = depthMapView_.m;
+  const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+  if (!(w > 1e-6f)) return false;
+  const float k = 1.0f / w;
+  out[0] = (m[0] * x + m[4] * y + m[8] * z + m[12]) * k;
+  out[1] = (m[1] * x + m[5] * y + m[9] * z + m[13]) * k;
+  const float d = (m[2] * x + m[6] * y + m[10] * z + m[14]) * k;
+  out[2] = d < 0.0f ? 0.0f : (d > 65535.0f ? 65535.0f : d);
+  // far beyond the map: no use (and no overflow in the rasterizer)
+  return std::fabs(out[0]) < 1e6f && std::fabs(out[1]) < 1e6f;
+}
+
+// Draw a triangle into the depth map: the pixels whose centers it covers
+// take its depth where it is nearer than what they hold. False when it is
+// culled or covers none.
+static bool drawDepthTriangle(DepthMap &map, const float *p0, const float *p1,
+                              const float *p2, uint32_t flags) {
+  const float area2 =
+      (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+  if (area2 == 0.0f || area2 != area2) return false;
+  // (y down, as on the screen: front-facing = negative area)
+  if ((flags & DepthMapFlags::CULL_FRONT) && area2 < 0.0f) return false;
+  if ((flags & DepthMapFlags::CULL_BACK) && area2 > 0.0f) return false;
+  const float *v0 = p0, *v1 = p1, *v2 = p2;
+  if (v1[1] < v0[1]) std::swap(v0, v1);
+  if (v2[1] < v1[1]) std::swap(v1, v2);
+  if (v1[1] < v0[1]) std::swap(v0, v1);
+  const int W = map.width, H = map.height;
+  const int r0 = std::max(0, (int)std::ceil(v0[1] - 0.5f));
+  const int r1 = std::min(H, (int)std::ceil(v2[1] - 0.5f));
+  if (r0 >= r1) return false;
+  // The depth plane, in 16.8
+  const float inv = 1.0f / area2;
+  const float dzdx = ((p1[2] - p0[2]) * (p2[1] - p0[1]) -
+                      (p2[2] - p0[2]) * (p1[1] - p0[1])) * inv;
+  const float dzdy = ((p2[2] - p0[2]) * (p1[0] - p0[0]) -
+                      (p1[2] - p0[2]) * (p2[0] - p0[0])) * inv;
+  const int32_t zdx = (int32_t)(dzdx * 256.0f);
+  auto slope = [](const float *a, const float *b) {
+    const float dy = b[1] - a[1];
+    return dy > 0.0f ? (b[0] - a[0]) / dy : 0.0f;
+  };
+  const float sLong = slope(v0, v2), sTop = slope(v0, v1),
+              sBot = slope(v1, v2);
+  for (int r = r0; r < r1; r++) {
+    const float yc = (float)r + 0.5f;
+    const float xl = v0[0] + (yc - v0[1]) * sLong;
+    const float xs = yc < v1[1] ? v0[0] + (yc - v0[1]) * sTop
+                                : v1[0] + (yc - v1[1]) * sBot;
+    const float left = std::min(xl, xs), right = std::max(xl, xs);
+    const int c0 = std::max(0, (int)std::ceil(left - 0.5f));
+    const int c1 = std::min(W, (int)std::ceil(right - 0.5f));
+    if (c0 >= c1) continue;
+    const float z0 = p0[2] + ((float)c0 + 0.5f - p0[0]) * dzdx +
+                     (yc - p0[1]) * dzdy;
+    int32_t z = (int32_t)(z0 * 256.0f);
+    uint16_t *row = map.pixels + (size_t)r * (size_t)W;
+    for (int c = c0; c < c1; c++) {
+      const uint32_t d = (uint32_t)(z >> 8);
+      if (d < row[c]) row[c] = (uint16_t)d;
+      z += zdx;
+    }
+  }
+  return true;
+}
+
+void Graphics3D::putDepthMapTriangle(const CachedVertex &a,
+                                     const CachedVertex &b,
+                                     const CachedVertex &c,
+                                     const PrimSetup &ps) {
+  if (!a.mapOk || !b.mapOk || !c.mapOk) return;
+  if (ps.mat->blendMode == BlendMode::ADD &&
+      !(depthMapFlags_ & DepthMapFlags::INCLUDE_ADD))
+    return;
+  if (drawDepthTriangle(*depthMap_, a.map, b.map, c.map, depthMapFlags_)) {
+    // (the box of its corners, for the tiles of the map)
+    const DepthMap &m = *depthMap_;
+    const float x0 = std::min(a.map[0], std::min(b.map[0], c.map[0]));
+    const float x1 = std::max(a.map[0], std::max(b.map[0], c.map[0]));
+    const float y0 = std::min(a.map[1], std::min(b.map[1], c.map[1]));
+    const float y1 = std::max(a.map[1], std::max(b.map[1], c.map[1]));
+    auto fit = [](float v, int hi) {
+      return v < 0.0f ? 0 : (v > (float)hi ? hi : (int)v);
+    };
+    int16_t *box = depthMapBox_;
+    box[0] = (int16_t)std::min((int)box[0], fit(x0, m.width));
+    box[1] = (int16_t)std::min((int)box[1], fit(y0, m.height));
+    box[2] = (int16_t)std::max((int)box[2], fit(x1 + 1.0f, m.width));
+    box[3] = (int16_t)std::max((int)box[3], fit(y1 + 1.0f, m.height));
+  }
+  depthMapTris_++;
+}
+#endif
+
+// ---------------------------------------------------------------------------
 // Vertex processing (transform + lighting + projection)
 
 // --- The vertex stage's numbers: what the two builds do differently ---------
@@ -1476,10 +1801,11 @@ void Graphics3D::refreshFixed() {
     p.zNear = fToFix(zNear_, FP_SHIFT, INT32_MAX);
     p.cx = (int32_t)screenW_ << (FP_SHIFT - 1);
     p.cy = (int32_t)screenH_ << (FP_SHIFT - 1);
-    // Perspective: sx = cx + (x / w) * m[0] * (W / 2); z = m[10] + m[14] / w
+    // Perspective: sx = cx + (x / w) * m[0] * (W / 2); z = -m[10] + m[14] / w
+    // (with w = -z of view space, as the float stage computes it)
     p.fx = fToFix(proj_.m[0] * hw, 8, INT32_MAX);
     p.fy = fToFix(proj_.m[5] * hh, 8, INT32_MAX);
-    p.zA = fToFix(proj_.m[10], 24, INT32_MAX);
+    p.zA = fToFix(-proj_.m[10], 24, INT32_MAX);
     p.zB = fToFix(proj_.m[14], FP_SHIFT, INT32_MAX);
     // Orthographic: sx = x * m[0] * (W / 2) + (m[12] / 2 + 1 / 2) * W
     p.sxScale = fToFix(proj_.m[0] * hw, 16, INT32_MAX);
@@ -1936,11 +2262,34 @@ struct detail::VertexStage {
 };
 #endif
 
+#if SHAPOGFX3D_DEPTH_MAP
+static inline float viewFloat(float v) { return v; }
+#if SHAPOGFX3D_FIXED_POINT
+static inline float viewFloat(view_t v) { return v.toFloat(); }
+#endif
+
+// The position of a vertex at `view` in the depth map (CachedVertex::map);
+// true when the triangles go into the map alone, so that the vertex needs
+// nothing more
+inline bool Graphics3D::mapVertex(const ViewPos &view, CachedVertex &out) const {
+  out.mapOk = false;
+  if (!depthMapOpen_) return false;
+  if (depthMapFlags_ & DepthMapFlags::WRITE) {
+    out.mapOk = depthMapVertex(viewFloat(view.x), viewFloat(view.y),
+                               viewFloat(view.z), out.map);
+  }
+  return (depthMapFlags_ & DepthMapFlags::MAP_ONLY) != 0;
+}
+#endif
+
 void Graphics3D::shadeVertex(const StageVertex &in, const PrimSetup &ps,
                              CachedVertex &out) const {
   const VertexStage stage = {*this};
   out.ok = false;
   const ViewPos view = stage.viewPosition(in);
+#if SHAPOGFX3D_DEPTH_MAP
+  if (mapVertex(view, out)) return;  // for the depth map only
+#endif
   // Triangles crossing or in front of the near plane are dropped
   if (view.z > nearViewOf(projQ_, zNear_)) return;
   ShadedVertex &sv = out.sv;
@@ -2003,6 +2352,9 @@ void Graphics3D::shadeVertexCustom(const StageVertex &in, uint16_t index,
   shader.vertex(ctx, vin, index, vo);
 
   const ViewPos view = stage.shaderView(vo);
+#if SHAPOGFX3D_DEPTH_MAP
+  if (mapVertex(view, out)) return;  // for the depth map only
+#endif
   // Triangles crossing or in front of the near plane are dropped
   if (!(view.z <= nearViewOf(projQ_, zNear_))) return;
   ShadedVertex &sv = out.sv;
@@ -3500,6 +3852,12 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
 
 void Graphics3D::putTriangle(const CachedVertex &a, const CachedVertex &b,
                              const CachedVertex &c, const PrimSetup &ps) {
+#if SHAPOGFX3D_DEPTH_MAP
+  if (depthMapOpen_) {
+    putDepthMapTriangle(a, b, c, ps);
+    if (depthMapFlags_ & DepthMapFlags::MAP_ONLY) return;
+  }
+#endif
 #if SHAPOGFX3D_TEXTURE
   if (ps.envMap) {
     emitEnvTriangle(a, b, c, ps);
@@ -3825,6 +4183,7 @@ void Graphics3D::beginRender() {
   // layers the order the layers were opened in decides. Only the entries are
   // permuted, never the records.
   if (!recBase_) return;
+  deriveDepthConstants();
   // The links of each context go between the entries and the records
   uint16_t *link =
       (uint16_t *)(recBase_ + (size_t)triCount_ * sizeof(TriEntry));
@@ -4900,9 +5259,10 @@ __attribute__((always_inline)) static inline void rasterAttrsT(
   }
 }
 
-#if SHAPOGFX3D_SHADER
+#if SHAPOGFX3D_ATTR_SPAN
 // A span that brings its attributes with it instead of a triangle to evaluate
-// them from (tri is null): what drawStandard() hands to the rasterizers
+// them from (tri is null): what drawStandard() and fog hand to the
+// rasterizers
 struct AttrSpan : Span {
   uint32_t a64;
   SpanColor col;
@@ -4920,7 +5280,7 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
   SpanColor col;
   SpanTex st;
   uint32_t a64;
-#if SHAPOGFX3D_SHADER
+#if SHAPOGFX3D_ATTR_SPAN
   if (__builtin_expect(sp.tri == nullptr, 0)) {
     const AttrSpan &a = static_cast<const AttrSpan &>(sp);
     a64 = a.a64;
@@ -5144,7 +5504,7 @@ static inline const RasterFn *rasterTable(PixelFormat f) {
   }
 }
 
-#if SHAPOGFX3D_SHADER
+#if SHAPOGFX3D_ATTR_SPAN
 // The attributes of span sp on screen row yi, by the parts its record has
 static SHAPOGFX3D_HOT_ATTR void spanAttrsOf(const Span &sp, int yi, int n,
                                             SpanColor &col, SpanTex &st) {
@@ -5165,7 +5525,9 @@ static SHAPOGFX3D_HOT_ATTR void spanAttrsOf(const Span &sp, int yi, int n,
 #endif
   spanAttrs<false, false>(h, ox, oy, n, col, st);
 }
+#endif  // SHAPOGFX3D_ATTR_SPAN
 
+#if SHAPOGFX3D_SHADER
 // Draw span sp with its shader. `args` is storage of the caller: whatever a
 // shader left in it is overwritten.
 static SHAPOGFX3D_HOT_ATTR void shadeSpan(const SpanShaderContext &sc,
@@ -5280,6 +5642,203 @@ SHAPOGFX3D_HOT_ATTR void SpanShaderContext::drawStandard(
 }
 #endif  // SHAPOGFX3D_SHADER
 
+// ---------------------------------------------------------------------------
+// Fog and depth output of render()
+//
+// Both are functions of the distance along the view axis, which is not
+// linear across a span (1 / distance is): they are evaluated exactly, by a
+// division each, every spanStep() pixels and at the end of the span, and
+// interpolated linearly in between.
+
+#if SHAPOGFX3D_FOG || SHAPOGFX3D_DEPTH_OUTPUT
+// NDC depth (8.24) of record h, whose layer has depth, at pixel (x, yi)
+static inline int32_t depth824At(const TriHead &h, int x, int yi) {
+#if SHAPOGFX3D_DEPTH_BITS == 16
+  return depthAt(h, x, yi) * (1 << (Z_SHIFT - 15));
+#else
+  return depthAt(h, x, yi);
+#endif
+}
+
+// Pixels between exact evaluations: 32, or more so that a span has at most
+// 64 of them
+static inline int spanStep(int n) {
+  int s = 32;
+  while (n > s * 64) s <<= 1;
+  return s;
+}
+static constexpr int SPAN_POINTS_MAX = 66;
+#endif
+
+#if SHAPOGFX3D_DEPTH_OUTPUT
+// The depth of an opaque span [x0, x1) of record h on row yi into row
+// (indexed by screen x) as DepthQ q gives it
+static SHAPOGFX3D_HOT_ATTR void writeDepthSpan(uint16_t *row, int x0, int x1,
+                                               const TriHead &h, int yi,
+                                               const DepthQ &q) {
+  const int step = spanStep(x1 - x0);
+  int32_t vS = (int32_t)depthQEval(q, depth824At(h, x0, yi), 0xFFFE);
+  for (int c = x0; c < x1; c += step) {
+    const int e = std::min(c + step, x1);
+    const int32_t vE = (int32_t)depthQEval(q, depth824At(h, e, yi), 0xFFFE);
+    const int n = e - c;
+    // 16.8, so that a step reaches the end of a chunk to a fraction
+    int32_t acc = vS * 256 + 128;
+    const int32_t d = (vE - vS) * 256 / n;
+    for (int i = 0; i < n; i++) {
+      row[c + i] = (uint16_t)(acc >> 8);
+      acc += d;
+    }
+    vS = vE;
+  }
+}
+#endif
+
+#if SHAPOGFX3D_FOG
+// Fog factors (0..4096) of a span [x0, x1) on row yi: at x0 + k step for
+// k = 0 .. and at x1, so that pixel x0 + k step + i of the chunk is
+// f[k] + (f[k + 1] - f[k]) i / (chunk length)
+struct FogPoints {
+  int step, count;  // count: chunks
+  int16_t f[SPAN_POINTS_MAX];
+  bool none, full;  // every factor 0, every factor 4096
+};
+static inline void fogPoints(const FogQ &fq, const TriHead &h, int x0, int x1,
+                             int yi, FogPoints &fp) {
+  fp.step = spanStep(x1 - x0);
+  fp.count = (x1 - x0 + fp.step - 1) / fp.step;
+  int32_t lo = 4096, hi = 0;
+  for (int k = 0; k <= fp.count; k++) {
+    const int x = k < fp.count ? x0 + k * fp.step : x1;
+    const int32_t f = fogAt(fq, depth824At(h, x, yi));
+    fp.f[k] = (int16_t)f;
+    lo = std::min(lo, f);
+    hi = std::max(hi, f);
+  }
+  fp.none = hi == 0;
+  fp.full = lo == 4096;
+}
+
+// The fog color blended over n pixels of a drawn span, with the factor f0 at
+// the first and f1 one past the last, times w64 / 64 (the opacity of a
+// translucent span); ALPHA_TEX: times the alpha of an ARGB4444 texture,
+// walked by `tex` alongside
+template <PixelFormat OUT, bool ALPHA_TEX>
+static SHAPOGFX3D_HOT_ATTR void fogRowT(uint8_t *line, int x, int n,
+                                        int32_t f0, int32_t f1, uint32_t w64,
+                                        uint32_t fog, void *tex) {
+  using O = OutTraits<OUT>;
+  (void)tex;
+  typename O::Cursor cur;
+  cur.init(line, x);
+  // weight x 2^12 x 64, stepped per pixel
+  int32_t acc = f0 * (int32_t)w64 + 2048;
+  const int32_t d = (f1 - f0) * (int32_t)w64 / n;
+  for (int i = 0; i < n; i++) {
+    uint32_t a = (uint32_t)acc >> 12;
+#if SHAPOGFX3D_TEXTURE && SHAPOGFX_FORMAT_ARGB4444
+    if constexpr (ALPHA_TEX) {
+      uint32_t a4;
+      static_cast<SoftTex<TexFmt::ARGB4444> *>(tex)->fetchNext(a4);
+      a = (a * a4 * 273u + 2048u) >> 12;  // x a4 / 15
+    }
+#endif
+    if (a) cur.write(a >= 64 ? fog : O::blend(cur.read(), fog, a));
+    cur.next();
+    acc += d;
+  }
+}
+using FogRowFn = void (*)(uint8_t *, int, int, int32_t, int32_t, uint32_t,
+                          uint32_t, void *);
+
+// The fog pass over a drawn span: chunk by chunk
+static SHAPOGFX3D_HOT_ATTR void fogSpanPass(FogRowFn fn, uint8_t *line,
+                                            int px, const FogPoints &fp,
+                                            int n, uint32_t w64, uint32_t fog,
+                                            void *tex) {
+  for (int k = 0; k < fp.count; k++) {
+    const int c = k * fp.step;
+    const int len = std::min(fp.step, n - c);
+    fn(line, px + c, len, fp.f[k], fp.f[k + 1], w64, fog, tex);
+  }
+}
+
+// Texture coordinates of a span, linear from its first pixel (for walking
+// the alpha of its texture beside the rasterizer's own walk)
+static inline void spanTexLinear(const TriHead &h, int ox, int oy, int n,
+                                 const SpanTex &st, int32_t &u, int32_t &v,
+                                 int32_t &du, int32_t &dv) {
+#if SHAPOGFX3D_PERSPECTIVE == 2
+  (void)st;
+  const bool depth = !(h.layer & LayerId::NO_DEPTH);
+  const size_t ofs = (h.flags & TriFlags::FLAT) ? texPartOffset<false>(depth)
+                                                : texPartOffset<true>(depth);
+  spanTexAffine(*(const PartTex *)((const uint8_t *)&h + ofs), ox, oy, n, u,
+                v, du, dv);
+#else
+  (void)h, (void)ox, (void)oy, (void)n;
+  u = st.u, v = st.v, du = st.du, dv = st.dv;
+#endif
+}
+
+// A channel (8.16) blended towards the fog's (0..255) by f (0..4096), or
+// for additive blending (fogC < 0) faded by it
+static inline int32_t fogChannel(int32_t c, int32_t fogC, int32_t f) {
+  if (fogC < 0) return (int32_t)(((int64_t)c * (4096 - f)) >> 12);
+  return c + (int32_t)((((int64_t)fogC << FIX_SHIFT) - c) * f >> 12);
+}
+
+// The colors of an untextured span (or of an additive one) with the fog in
+// them, chunk by chunk: the rasterizer draws the fog, no pass follows
+static SHAPOGFX3D_HOT_ATTR void drawFoggedColors(
+    const RasterFn *table, uint8_t *line, int px, const Span &sp, int yi,
+    const FogPoints &fp, uint32_t fogColor, bool add) {
+  const TriHead &h = *sp.tri;
+  const int n = sp.x1 - sp.x0;
+  AttrSpan as;
+  as.tri = nullptr;
+  as.a64 = h.alpha64;
+  spanAttrsOf(sp, yi, n, as.col, as.st);
+  const int32_t fr = add ? -1 : (int32_t)gfx2d::colorR(fogColor);
+  const int32_t fg = add ? -1 : (int32_t)gfx2d::colorG(fogColor);
+  const int32_t fb = add ? -1 : (int32_t)gfx2d::colorB(fogColor);
+  const int base = h.rasterFn & ~1;
+  const bool textured = (h.flags & TriFlags::TEX) != 0;
+#if SHAPOGFX3D_GOURAUD
+  const SpanColor c0 = as.col;
+  // A textured (additive) span is drawn whole, with the factors of its
+  // ends: its walker cannot start in the middle
+  const int chunks = textured ? 1 : fp.count;
+  for (int k = 0; k < chunks; k++) {
+    const int c = k * fp.step;
+    const int len = textured ? n : std::min(fp.step, n - c);
+    const int32_t fS = fp.f[k], fE = textured ? fp.f[fp.count] : fp.f[k + 1];
+    auto at = [&](int32_t v, int32_t dv, int i) { return v + dv * i; };
+    const int32_t r0 = fogChannel(at(c0.r, c0.dr, c), fr, fS);
+    const int32_t g0 = fogChannel(at(c0.g, c0.dg, c), fg, fS);
+    const int32_t b0 = fogChannel(at(c0.b, c0.db, c), fb, fS);
+    const int32_t r1 = fogChannel(at(c0.r, c0.dr, c + len), fr, fE);
+    const int32_t g1 = fogChannel(at(c0.g, c0.dg, c + len), fg, fE);
+    const int32_t b1 = fogChannel(at(c0.b, c0.db, c + len), fb, fE);
+    as.col.r = r0, as.col.g = g0, as.col.b = b0;
+    as.col.dr = (r1 - r0) / len;
+    as.col.dg = (g1 - g0) / len;
+    as.col.db = (b1 - b0) / len;
+    const bool flat = (as.col.dr | as.col.dg | as.col.db) == 0;
+    table[base | (flat ? 1 : 0)](line, px + c, len, as, yi);
+  }
+#else
+  // One color per span: the fog at its middle
+  const int32_t f = (fp.f[0] + fp.f[fp.count]) >> 1;
+  as.col.r = (uint32_t)(fogChannel((int32_t)as.col.r << FIX_SHIFT, fr, f) >> FIX_SHIFT);
+  as.col.g = (uint32_t)(fogChannel((int32_t)as.col.g << FIX_SHIFT, fg, f) >> FIX_SHIFT);
+  as.col.b = (uint32_t)(fogChannel((int32_t)as.col.b << FIX_SHIFT, fb, f) >> FIX_SHIFT);
+  (void)textured;
+  table[base | 1](line, px, n, as, yi);
+#endif
+}
+#endif  // SHAPOGFX3D_FOG
+
 // Merge two ascending lists (links are stored in the entries)
 static SHAPOGFX3D_HOT_ATTR uint16_t mergeLists(uint16_t *link, uint16_t a,
                                                uint16_t b) {
@@ -5303,7 +5862,7 @@ static SHAPOGFX3D_HOT_ATTR uint16_t mergeLists(uint16_t *link, uint16_t a,
 SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int16_t x, int16_t y, int16_t w,
                                             int16_t h, const Surface &dst,
                                             int16_t dstX, int16_t dstY) {
-  render(0, x, y, w, h, dst, dstX, dstY);
+  render(0, x, y, w, h, dst, dstX, dstY, nullptr);
 }
 
 // Everything render() changes is in its context, so calls with different
@@ -5311,56 +5870,99 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int16_t x, int16_t y, int16_t w,
 SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
                                             int16_t w, int16_t h,
                                             const Surface &dst, int16_t dstX,
-                                            int16_t dstY) {
-  if (!recBase_ || !dst.pixels || ctx < 0 || ctx >= contextCount_) return;
+                                            int16_t dstY,
+                                            const DepthOutput *depth) {
+  if (!recBase_ || ctx < 0 || ctx >= contextCount_) return;
   // Without beginRender() for this scene the links are unplaced (or placed
   // for fewer primitives): draw nothing rather than write through them
   if (linkedCount_ != triCount_) return;
+#if !SHAPOGFX3D_DEPTH_OUTPUT
+  depth = nullptr;
+#endif
+  if (depth && (!depth->pixels || depth->rows <= 0)) depth = nullptr;
   RenderContext &rc = contexts_[ctx];
   const int cap = spanCapacity_;
 
-  // Output format
-  const RasterFn *const table = rasterTable(dst.format);
-  if (!table) return;
+  // Output format (none: depth only)
+  const bool color = dst.pixels != nullptr;
+  const RasterFn *const table = color ? rasterTable(dst.format) : nullptr;
   FillFn fillFn = nullptr;
-  switch (dst.format) {
+#if SHAPOGFX3D_FOG
+  FogRowFn fogFn = nullptr, fogAlphaFn = nullptr;
+#define SHAPOGFX3D_FOG_FNS(F)            \
+  fogFn = fogRowT<F, false>;             \
+  fogAlphaFn = fogRowT<F, true>;
+#else
+#define SHAPOGFX3D_FOG_FNS(F)
+#endif
+  if (color) {
+    if (!table) return;
+    switch (dst.format) {
 #if SHAPOGFX_FORMAT_RGB565_SWAPPED
-    case PixelFormat::RGB565_SWAPPED:
-      fillFn = fillLineT<PixelFormat::RGB565_SWAPPED>;
-      break;
+      case PixelFormat::RGB565_SWAPPED:
+        fillFn = fillLineT<PixelFormat::RGB565_SWAPPED>;
+        SHAPOGFX3D_FOG_FNS(PixelFormat::RGB565_SWAPPED)
+        break;
 #endif
 #if SHAPOGFX_FORMAT_RGB565
-    case PixelFormat::RGB565: fillFn = fillLineT<PixelFormat::RGB565>; break;
+      case PixelFormat::RGB565:
+        fillFn = fillLineT<PixelFormat::RGB565>;
+        SHAPOGFX3D_FOG_FNS(PixelFormat::RGB565)
+        break;
 #endif
 #if SHAPOGFX_FORMAT_RGB444
-    case PixelFormat::RGB444: fillFn = fillLineT<PixelFormat::RGB444>; break;
+      case PixelFormat::RGB444:
+        fillFn = fillLineT<PixelFormat::RGB444>;
+        SHAPOGFX3D_FOG_FNS(PixelFormat::RGB444)
+        break;
 #endif
-    default: return;
+      default: return;
+    }
   }
-  const uint32_t clearNative = gfx2d::colorToNative(dst.format, clearColor8_);
+#undef SHAPOGFX3D_FOG_FNS
+  const uint32_t clearNative =
+      color ? gfx2d::colorToNative(dst.format, clearColor8_) : 0;
 
   // Clip the region to the destination
   int rx = x, ry = y, rw = w, rh = h, dx = dstX, dy = dstY;
-  if (dx < 0) {
-    rx -= dx;
-    rw += dx;
-    dx = 0;
+  if (color) {
+    if (dx < 0) {
+      rx -= dx;
+      rw += dx;
+      dx = 0;
+    }
+    if (dy < 0) {
+      ry -= dy;
+      rh += dy;
+      dy = 0;
+    }
+    if (dx + rw > dst.width) rw = dst.width - dx;
+    if (dy + rh > dst.height) rh = dst.height - dy;
   }
-  if (dy < 0) {
-    ry -= dy;
-    rh += dy;
-    dy = 0;
-  }
-  if (dx + rw > dst.width) rw = dst.width - dx;
-  if (dy + rh > dst.height) rh = dst.height - dy;
-  if (rw <= 0 || rh <= 0) return;
+  if (rw <= 0) return;
 
-  // ... and to the screen
+  // ... and to the screen. Rows [cy0, cy1) take color, [zy0, zy1) depth.
   const int rx0 = std::max(rx, 0);
   const int rx1 = std::min(rx + rw, (int)screenW_);
-  const int y0 = std::max(ry, 0);
-  const int y1 = std::min(ry + rh, (int)screenH_);
-  if (y0 >= y1 || rx0 >= rx1) return;
+  if (rx0 >= rx1) return;
+  int cy0 = 0, cy1 = 0;
+  if (color && rh > 0) {
+    cy0 = std::max(ry, 0);
+    cy1 = std::min(ry + rh, (int)screenH_);
+  }
+  int zy0 = 0, zy1 = 0;
+  [[maybe_unused]] DepthQ depthQ = {};
+  if (depth) {
+    zy0 = std::max((int)depth->y, 0);
+    zy1 = std::min((int)depth->y + depth->rows, (int)screenH_);
+#if SHAPOGFX3D_DEPTH_OUTPUT
+    depthQ = makeDepthQ(proj_, depth->scale);
+#endif
+  }
+  const bool anyColor = cy0 < cy1, anyDepth = zy0 < zy1;
+  if (!anyColor && !anyDepth) return;
+  const int y0 = !anyDepth ? cy0 : (!anyColor ? zy0 : std::min(cy0, zy0));
+  const int y1 = !anyDepth ? cy1 : (!anyColor ? zy1 : std::max(cy1, zy1));
   const TriEntry *const ent = entries_;
   uint16_t *const link = rc.link;
   uint16_t *const bucketHead = rc.bucketHead, *const bucketTail = rc.bucketTail;
@@ -5393,7 +5995,82 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   shaderCtx.table_ = table;
   SpanArgs shaderArgs;
 #endif
+#if SHAPOGFX3D_FOG
+  const bool fogOn = fogOn_ && color;
+  const FogQ &fq = fogQ_;
+  const uint32_t fogNative =
+      color ? gfx2d::colorToNative(dst.format, fq.color) : 0;
+  // (the cursors of fogRowT() write native pixels but blend in 5/6/5)
+  const uint32_t fogBlend =
+      color ? (dst.format == PixelFormat::RGB444
+                   ? gfx2d::makeRgb444(gfx2d::colorR(fq.color) >> 4,
+                                       gfx2d::colorG(fq.color) >> 4,
+                                       gfx2d::colorB(fq.color) >> 4)
+                   : gfx2d::makeRgb565(gfx2d::colorR(fq.color) >> 3,
+                                       gfx2d::colorG(fq.color) >> 2,
+                                       gfx2d::colorB(fq.color) >> 3))
+            : 0;
+#endif
   auto draw = [&](uint8_t *line, int px, const Span &sp, int yi) {
+#if SHAPOGFX3D_FOG
+    if (fogOn && !(sp.lay & LayerId::NO_DEPTH)) {
+      const TriHead &t = *sp.tri;
+      const int n = sp.x1 - sp.x0;
+      FogPoints fp;
+      fogPoints(fq, t, sp.x0, sp.x1, yi, fp);
+      if (!fp.none) {
+        const BlendMode blend = (BlendMode)((t.rasterFn % RASTER_PER_TEX) >> 1);
+        const bool add = blend == BlendMode::ADD;
+        const bool textured = (t.flags & TriFlags::TEX) != 0;
+        const bool texAlpha = textured && texFmtHasAlpha((TexFmt)(
+                                              t.rasterFn / RASTER_PER_TEX));
+#if SHAPOGFX3D_SHADER
+        if (const int s = t.shader) {
+          shadeSpan(shaderCtx, *shaders_[s - 1], shaderArgs, dst.format, ctx,
+                    line, px, sp, yi);
+          if (!add && !(shaders_[s - 1]->flags & ShaderFlags::NO_FOG)) {
+            fogSpanPass(fogFn, line, px, fp, n,
+                        blend == BlendMode::ALPHA ? t.alpha64 : 64u,
+                        fogBlend, nullptr);
+          }
+          return;
+        }
+#endif
+        if (fp.full && !add && !texAlpha) {
+          // Lost in the fog: its color whatever the primitive's
+          if (blend == BlendMode::NONE) {
+            fillFn(line, px, n, fogNative);
+          } else {
+            fogSpanPass(fogFn, line, px, fp, n, t.alpha64, fogBlend, nullptr);
+          }
+          return;
+        }
+        if (!textured || add) {
+          drawFoggedColors(table, line, px, sp, yi, fp, fq.color, add);
+          return;
+        }
+        table[t.rasterFn](line, px, n, sp, yi);
+#if SHAPOGFX3D_TEXTURE && SHAPOGFX_FORMAT_ARGB4444
+        if (texAlpha) {
+          SpanColor col;
+          SpanTex st;
+          spanAttrsOf(sp, yi, n, col, st);
+          int32_t u, v, du, dv;
+          spanTexLinear(t, sp.x0 - refColumn(t), yi - t.yMin, n, st, u, v,
+                        du, dv);
+          SoftTex<TexFmt::ARGB4444> tx;
+          tx.init(*st.tex, st.log2w, st.log2h, u, v, du, dv);
+          fogSpanPass(fogAlphaFn, line, px, fp, n, t.alpha64, fogBlend, &tx);
+          return;
+        }
+#endif
+        fogSpanPass(fogFn, line, px, fp, n,
+                    blend == BlendMode::ALPHA ? t.alpha64 : 64u, fogBlend,
+                    nullptr);
+        return;
+      }
+    }
+#endif
 #if SHAPOGFX3D_SHADER
     if (const int h = sp.tri->shader) {
       shadeSpan(shaderCtx, *shaders_[h - 1], shaderArgs, dst.format, ctx, line,
@@ -5407,6 +6084,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   uint16_t active = NONE;  // triangles intersecting the current line (by depth)
   for (int yi = y0; yi < y1; yi++) {
     active = mergeLists(link, active, bucketHead[yi]);
+    const bool rowColor = yi >= cy0 && yi < cy1;
 
     // Clear the span lists (per scanline)
     rc.count = 0;
@@ -5435,6 +6113,8 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
 #if SHAPOGFX3D_BLEND
         if (t.flags & TriFlags::OPAQUE) {
           insertOpaque(rc, cap, sp, yi);
+        } else if (!rowColor) {
+          // a depth-only row: translucent spans have no depth
         } else if (Span *n = allocSpan(rc, cap)) {
           // inserted once the opaque spans of the row are final
           *n = sp;
@@ -5452,6 +6132,28 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     if (pending) insertPending(rc, cap, pending, rx0, rx1, yi);
 #endif
     if (rc.count > rc.peak) rc.peak = rc.count;
+
+#if SHAPOGFX3D_DEPTH_OUTPUT
+    if (yi >= zy0 && yi < zy1) {
+      // Depth of the opaque spans, 0xFFFF in the gaps
+      uint16_t *zrow = depth->pixels +
+                       (ptrdiff_t)(yi - depth->y) * depth->stride - depth->x;
+      int cursor = rx0;
+      for (const Span *e = rc.opaque; e; e = e->next) {
+        if (e->x0 > cursor) {
+          std::fill(zrow + cursor, zrow + e->x0, (uint16_t)0xFFFF);
+        }
+        if (e->lay & LayerId::NO_DEPTH) {
+          std::fill(zrow + e->x0, zrow + e->x1, (uint16_t)0xFFFF);
+        } else {
+          writeDepthSpan(zrow, e->x0, e->x1, *e->tri, yi, depthQ);
+        }
+        cursor = e->x1;
+      }
+      if (cursor < rx1) std::fill(zrow + cursor, zrow + rx1, (uint16_t)0xFFFF);
+    }
+#endif
+    if (!rowColor) continue;
 
     // Draw the opaque spans (ascending x) and the background in the gaps,
     // then composite the translucent spans on top
@@ -5519,6 +6221,7 @@ Stats Graphics3D::getStats() const {
   st.badIndices = badIndices_;
   st.nodesDropped = nodesDropped_;
   st.shadersDropped = shadersDropped_;
+  st.depthMapTriangles = depthMapTris_;
   return st;
 }
 

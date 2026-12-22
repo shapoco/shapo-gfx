@@ -80,31 +80,50 @@ Data Structures
    };
    struct Picture { const Shape *shapes; uint16_t shapeCount, features; RectF bounds; };
 
-- **Path**: every op except the first continues from the current point. A ``LINE`` / ``QUAD`` /
-  ``CUBIC`` right after ``CLOSE`` (or at the start) begins at the point of the last ``MOVE``. Fills close all subpaths; strokes
-  close only subpaths that end with ``CLOSE``. Overlapping regions are decided by ``NONZERO`` (the SVG default; counts winding) or
-  ``EVEN_ODD`` (alternating).
-- **Brush**: a solid color or a gradient (the α of ``color`` becomes its opacity and RGB is ignored).
-  A gradient has its own coordinate system: ``LINEAR`` varies along the x axis from 0 to 1, and ``RADIAL`` from the origin to the unit circle.
-  ``toGradient`` maps drawing coordinates (before the ``Graphics2D`` transform matrix) into that coordinate system, so
-  linear gradients between two points, and elliptical or skewed radial gradients, are expressed by the same mechanism. ``linearGradient(p0, p1, stops, n, spread)``
-  and ``radialGradient(center, radius, stops, n, spread)`` create the common ones.
-- **Stroke**: ``width`` is the width centered on the path, in drawing coordinates, so it is scaled by the transform matrix
-  (correctly even when non-uniform). Caps are ``BUTT`` / ``ROUND`` / ``SQUARE``, joins are ``MITER`` / ``ROUND`` / ``BEVEL``, and
-  ``miterLimit`` has the same meaning as in SVG (a miter farther than ``miterLimit × width / 2`` from the corner becomes BEVEL).
-  A zero-length subpath (``M L`` to the same point, or ``M Z``) draws a dot with ``ROUND`` and a square with ``SQUARE``,
-  and a subpath with only ``MOVE`` draws nothing (as in SVG). Dashes are not supported
-  (svg2cpp splits static dashes into subpaths).
-- **Picture**: shapes are drawn in order. For shapes with ``SHAPE_FILL_CURRENT_COLOR`` / ``SHAPE_STROKE_CURRENT_COLOR``,
-  the RGB of the brush color is replaced by the color passed to ``drawPicture()`` (SVG ``currentColor``; the slot color in rig)
-  (α and gradients are kept). For shapes with ``SHAPE_STROKE_CURRENT_WIDTH``, the stroke width is replaced by the
-  width passed to ``drawPicture()`` (the slot stroke width in rig, which can be animated). ``clip`` is applied as the ``Graphics2D`` clip rectangle, so
-  under rotation it becomes the bounding rectangle. ``IMAGE`` places the texture at ``(0, 0)-(width, height)`` in shape space
-  (``drawImage()`` through the transform matrix, nearest-neighbor sampling), with the α of ``fill.color`` as opacity.
-  ``TEXT`` draws ``text`` in ``fill.color`` with the bitmap font ``font`` (the context's font if nullptr)
-  (the baseline at ``(x, y)``).
-- ``FORMAT_VERSION`` and ``Picture::features`` are reserved on the same principle as in rig: generated headers initialize positionally,
-  and members are only added at the end. Pictures with bits set that are not in ``SUPPORTED_FEATURES`` are not drawn.
+Path
+--------------------------------------------------------------------------------
+
+Every op except the first continues from the current point. A ``LINE`` / ``QUAD`` /
+``CUBIC`` right after ``CLOSE`` (or at the start) begins at the point of the last ``MOVE``. Fills close all subpaths; strokes
+close only subpaths that end with ``CLOSE``. Overlapping regions are decided by ``NONZERO`` (the SVG default; counts winding) or
+``EVEN_ODD`` (alternating).
+
+Brush
+--------------------------------------------------------------------------------
+
+A solid color or a gradient (the α of ``color`` becomes its opacity and RGB is ignored).
+A gradient has its own coordinate system: ``LINEAR`` varies along the x axis from 0 to 1, and ``RADIAL`` from the origin to the unit circle.
+``toGradient`` maps drawing coordinates (before the ``Graphics2D`` transform matrix) into that coordinate system, so
+linear gradients between two points, and elliptical or skewed radial gradients, are expressed by the same mechanism. ``linearGradient(p0, p1, stops, n, spread)``
+and ``radialGradient(center, radius, stops, n, spread)`` create the common ones.
+
+Stroke
+--------------------------------------------------------------------------------
+
+``width`` is the width centered on the path, in drawing coordinates, so it is scaled by the transform matrix
+(correctly even when non-uniform). Caps are ``BUTT`` / ``ROUND`` / ``SQUARE``, joins are ``MITER`` / ``ROUND`` / ``BEVEL``, and
+``miterLimit`` has the same meaning as in SVG (a miter farther than ``miterLimit × width / 2`` from the corner becomes BEVEL).
+A zero-length subpath (``M L`` to the same point, or ``M Z``) draws a dot with ``ROUND`` and a square with ``SQUARE``,
+and a subpath with only ``MOVE`` draws nothing (as in SVG). Dashes are not supported
+(svg2cpp splits static dashes into subpaths).
+
+Picture
+--------------------------------------------------------------------------------
+
+Shapes are drawn in order. For shapes with ``SHAPE_FILL_CURRENT_COLOR`` / ``SHAPE_STROKE_CURRENT_COLOR``,
+the RGB of the brush color is replaced by the color passed to ``drawPicture()`` (SVG ``currentColor``; the slot color in rig)
+(α and gradients are kept). For shapes with ``SHAPE_STROKE_CURRENT_WIDTH``, the stroke width is replaced by the
+width passed to ``drawPicture()`` (the slot stroke width in rig, which can be animated). ``clip`` is applied as the ``Graphics2D`` clip rectangle, so
+under rotation it becomes the bounding rectangle. ``IMAGE`` places the texture at ``(0, 0)-(width, height)`` in shape space
+(``drawImage()`` through the transform matrix, nearest-neighbor sampling), with the α of ``fill.color`` as opacity.
+``TEXT`` draws ``text`` in ``fill.color`` with the bitmap font ``font`` (the context's font if nullptr)
+(the baseline at ``(x, y)``).
+
+Format version
+--------------------------------------------------------------------------------
+
+``FORMAT_VERSION`` and ``Picture::features`` are reserved on the same principle as in rig: generated headers initialize positionally,
+and members are only added at the end. Pictures with bits set that are not in ``SUPPORTED_FEATURES`` are not drawn.
 
 PathBuilder
 ================================================================================
@@ -170,28 +189,47 @@ Unscaled blits are unchanged. Bilinear costs about 10 ns per pixel on the host, 
 How Drawing Works
 --------------------------------------------------------------------------------
 
-- A curve is split into ``ceil(sqrt(1.5 L))`` segments (at most 64) for a transformed control polygon of length ``L`` pixels
-  (error of about 1/10 pixel; the density is set by the coefficient in ``segmentsFor()`` in ``vg.cpp``). Edges are collected in the arena's scratch memory (16 + 2 bytes per edge; strokes use
-  about 7 edges per segment), and with the same scan as polygons in ``shapes.cpp`` (columns of 1/16 pixel, filling pixels whose center
-  is inside), intersections are sorted per row and joined according to the fill rule (up to 64 intersections per row).
-- A stroke makes a quadrilateral per segment, a join polygon per corner and a cap per end, all as loops of the same orientation, and
-  fills them at once with nonzero, so overlaps do not get darker even when translucent. Round joins and caps are 8-, 16- or 32-gons depending on the radius,
-  and no trigonometric functions are used at runtime.
-- When edges do not fit in memory, fill curves are subdivided more coarsely to match (the number of segments is proportional to the square root of the length, so
-  coarseness grows with the square of the shortfall; stroke loops are convex and correct even when cut, so they are not coarsened). A loop that still does not fit is cut, and both parts are closed with a chord to the first point.
-  This is exact for convex loops (all stroke loops are convex); for concave fills the chord may be visible.
-  The path is drawn part by part in sequence, so with translucency the seams between parts may be visible.
-  Without an arena, drawing works the same way with a 24-edge buffer on the stack.
-- **Anti-aliasing** (``setAntialias()``, default OFF, ``SHAPOGFX2D_ANTIALIAS``): each pixel row is scanned as 4 sub-rows, and
-  the number of inside 1/16 columns in each sub-row is summed into the pixel coverage (0..64). This is used directly as the blend
-  weight (alpha64), so a half-covered pixel is blended with half of the color's α × opacity.
-  Coverage is accumulated in a one-row difference array (2 bytes per pixel of path width; in scratch memory, or on the
-  stack up to 128 pixels); runs of equal coverage are merged for solid colors, and gradients are filled per pixel.
-  It has no effect with the ``NONE`` blend mode (overwrite). Area fills are anti-aliased via the same path as described above,
-  while lines, outlines, images and text are not.
-- Gradients build a 64-color table per call and step the pixel position in Q16 integers (restarting from the exact value every 32 pixels,
-  so errors do not accumulate). The radial distance is computed with ``isqrt32`` of Q12 components (saturating at 8 times
-  the radius). There are no per-pixel floating-point operations.
+Filling
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A curve is split into ``ceil(sqrt(1.5 L))`` segments (at most 64) for a transformed control polygon of length ``L`` pixels
+(error of about 1/10 pixel; the density is set by the coefficient in ``segmentsFor()`` in ``vg.cpp``). Edges are collected in the arena's scratch memory (16 + 2 bytes per edge; strokes use
+about 7 edges per segment), and with the same scan as polygons in ``shapes.cpp`` (columns of 1/16 pixel, filling pixels whose center
+is inside), intersections are sorted per row and joined according to the fill rule (up to 64 intersections per row).
+
+Stroking
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A stroke makes a quadrilateral per segment, a join polygon per corner and a cap per end, all as loops of the same orientation, and
+fills them at once with nonzero, so overlaps do not get darker even when translucent. Round joins and caps are 8-, 16- or 32-gons depending on the radius,
+and no trigonometric functions are used at runtime.
+
+When the edges do not fit
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When edges do not fit in memory, fill curves are subdivided more coarsely to match (the number of segments is proportional to the square root of the length, so
+coarseness grows with the square of the shortfall; stroke loops are convex and correct even when cut, so they are not coarsened). A loop that still does not fit is cut, and both parts are closed with a chord to the first point.
+This is exact for convex loops (all stroke loops are convex); for concave fills the chord may be visible.
+The path is drawn part by part in sequence, so with translucency the seams between parts may be visible.
+Without an arena, drawing works the same way with a 24-edge buffer on the stack.
+
+Anti-aliasing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With ``setAntialias()`` (default OFF, ``SHAPOGFX2D_ANTIALIAS``), each pixel row is scanned as 4 sub-rows, and
+the number of inside 1/16 columns in each sub-row is summed into the pixel coverage (0..64). This is used directly as the blend
+weight (alpha64), so a half-covered pixel is blended with half of the color's α × opacity.
+Coverage is accumulated in a one-row difference array (2 bytes per pixel of path width; in scratch memory, or on the
+stack up to 128 pixels); runs of equal coverage are merged for solid colors, and gradients are filled per pixel.
+It has no effect with the ``NONE`` blend mode (overwrite). Area fills are anti-aliased via the same path as described above,
+while lines, outlines, images and text are not.
+
+Gradients
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Gradients build a 64-color table per call and step the pixel position in Q16 integers (restarting from the exact value every 32 pixels,
+so errors do not accumulate). The radial distance is computed with ``isqrt32`` of Q12 components (saturating at 8 times
+the radius). There are no per-pixel floating-point operations.
 
 Compile-Time Options
 ================================================================================

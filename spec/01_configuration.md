@@ -45,6 +45,9 @@ defaulted inside `src/` (`src/gfx2d/internal.hpp`, `src/gfx3d/gfx3d.cpp`, the
 | `SHAPOGFX3D_LINES` | 1 | `LINES` / `LINE_STRIP` / `LINE_LOOP` primitives |
 | `SHAPOGFX3D_POINTS` | 1 | `POINTS` primitives |
 | `SHAPOGFX3D_SHADER` | 0 | Custom shaders (`shader.hpp`, see [Custom shaders](10_custom_shaders.md)). 0 ignores `Material::shader` |
+| `SHAPOGFX3D_FOG` | 0 | Fog (see [Fog](09_scene_construction.md#fog-shapogfx3d_fog)). 0 ignores `enableFog()` and `enableFogExp()` |
+| `SHAPOGFX3D_DEPTH_OUTPUT` | 0 | The depth output of `render()` and of streaming (see [Depth output](12_rendering_pipeline.md#depth-output-shapogfx3d_depth_output)). 0 ignores `DepthOutput` and `StreamConfig::depth` |
+| `SHAPOGFX3D_DEPTH_MAP` | 0 | Depth maps drawn while the scene is built, for shadow maps (see [Depth maps](09_scene_construction.md#depth-maps-shapogfx3d_depth_map)). 0 makes `beginDepthMap()` do nothing |
 | `SHAPOGFX3D_STACK_DEPTH` | 16 | Levels of the matrix stack (`pushState()`) |
 | `SHAPOGFX3D_VCACHE_SIZE` | 64 | Entries of the vertex cache (power of two) |
 | `SHAPOGFX3D_LAYER_MAX` | 8 | Layers a scene can hold (1..128) |
@@ -102,6 +105,9 @@ scene data written for the full renderer still compiles and draws.
 | `SHAPOGFX3D_LINES` | Line primitives draw nothing, and so do `putLine()` and `putWireCube()` |
 | `SHAPOGFX3D_POINTS` | Point primitives draw nothing |
 | `SHAPOGFX3D_SHADER` (off by default) | `Material::shader` is ignored; the material draws the standard way |
+| `SHAPOGFX3D_FOG` (off by default) | No fog |
+| `SHAPOGFX3D_DEPTH_OUTPUT` (off by default) | Nothing; `render()` writes no depth |
+| `SHAPOGFX3D_DEPTH_MAP` (off by default) | Nothing; a `DepthMap` stays as the application left it and `DepthMapWalker` reads it as such |
 
 ### Record sizes
 

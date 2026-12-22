@@ -196,6 +196,53 @@ pattern or more, not repeats): in a small unit the pattern is off by a texel or 
 a large triangle and jumps between frames. demo3d's lace passes 64.0 a repeat of 128
 texels.
 
+## Fog and depth maps
+
+With [fog](09_scene_construction.md#fog-shapogfx3d_fog) on, the renderer blends the fog
+over the pixels a span shader drew, by the depth of the span, weighted by the
+material's opacity for `BlendMode::ALPHA`; additive spans are left as drawn. A shader
+that applies the fog itself, or wants none, sets `ShaderFlags::NO_FOG`.
+
+`DepthMapWalker` (`shader.hpp`) reads a [depth map](09_scene_construction.md#depth-maps-shapogfx3d_depth_map)
+for a span: which of its pixels the map's viewer sees, run by run. With the map of a
+light it tells which pixels the light reaches.
+
+```c++
+class DepthMapWalker {
+ public:
+  static constexpr int LIT_MAX = 16;
+  DepthMapWalker(const DepthMap &map, const SpanArgs &args, int bias, bool filter = false);
+  int next(int &lit);  // the length of the next run (0 at the end), its level in lit
+};
+
+DepthMapWalker w(map, args, 64, true);
+int lit;
+while (int k = w.next(lit)) {
+  SpanArgs part = args.first(k);
+  // ... the color of part from lit (0: hidden, in the shadow .. LIT_MAX: seen, lit)
+  ctx.drawStandard(part);
+  args.advance(k);
+}
+```
+
+- Each pixel's position in the map comes from its screen position and its depth
+  (`args.z`) by `DepthMap::screenToMap`, computed exactly every 16 pixels and
+  linearly in between, in 16.16 texels and a 16.8 depth.
+- A pixel is seen where its depth, less `bias` (units of the map's 0..65535), is not
+  behind the map's texel. Pixels outside the map count as seen. Without `filter` the
+  level is 0 or `LIT_MAX` by the nearest texel; with it the 2 x 2 nearest texels are
+  weighed by the pixel's position among them (percentage-closer filtering), for edges
+  in `LIT_MAX` steps.
+- A run ends where the level changes; the runs of a span add up to `args.n`.
+- With `DepthMap::tiles`, a piece of 16 pixels whose texels all lie behind its
+  pixels (or, inside the map, all in front of them) by the tiles' nearest and farthest
+  depths takes its level without a texel being read. The levels are those without
+  tiles, pixel by pixel. In a shadow map most pixels are of open ground or inside a
+  shadow: see [Performance tuning](../docsrc/performance_tuning.rst) for what the
+  tiles save.
+
+The walker uses floats in its constructor and once per 16 pixels.
+
 ## Cost
 
 A record holds the index of its span shader in a table of the renderer, in what

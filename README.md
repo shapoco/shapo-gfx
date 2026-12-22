@@ -46,6 +46,8 @@ Unused formats can be compiled out.
 - Alpha blending, additive blending, color-key transparency
 - "Custom shaders", which plug application-defined shaders into the rendering
   process
+- Fog, the depth of each pixel for post-processes such as depth of field, and
+  depth maps drawn from a light for shadow maps (optional)
 - Static scene graphs with a visitor hook for animation
 
 ### Tools
@@ -64,6 +66,7 @@ Live demos that run in the browser.
 [![2D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demorig.png)](https://shapoco.github.io/sgfx-examples/demorig/)
 [![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
+[![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## Applications
