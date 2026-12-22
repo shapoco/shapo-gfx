@@ -77,6 +77,7 @@ DESCRIPTIONS = {
     "gfx3d/shapes": "the built-in shapes (cube, sphere, torus, ...)",
     "gfx3d/scene": "meshes, nodes and static scene graphs, animation through a visitor",
     "gfx3d/shader": "custom vertex and span shaders",
+    "gfx3d/depth": "fog, the depth output of render(), shadow-map depth maps, depth of field",
     "gfx3d/math": "vectors and matrices, hashing and noise, projection helpers",
     "tools/img2cpp": "images to `Texture` headers, optionally compressed",
     "tools/font2cpp": "TrueType fonts to antialiased bitmap font headers",
