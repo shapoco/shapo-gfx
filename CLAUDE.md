@@ -25,7 +25,7 @@
 - ドキュメントだけの変更では、バージョン番号を上げない。
 - 他のプロジェクトからこのライブラリを参照するときは `SHAPOGFX_PATH` を使う。チェックアウト先への相対パスは、ドキュメントにもサンプルのビルドファイルにも書かない。
 - サンプルプログラムは sgfx-examples にある。各デモの詳しい説明と、ボードで測った fps は `demo/<name>/README.md` に書く。マニュアルの `samples.rst` には各デモの概要とリンクを書く。
-- デモはどこに並べるときも demo2d、demorig、demo3d、shader3d、depth3d、grassland3d の順にする。公開ページでの表示名は、この順に Graphics2D、2D Rig、Graphics3D、Shaders、Depth、Grassland3D とする。
+- デモはどこに並べるときも demo2d、demorig、demo3d、shader3d、depth3d、rig3d、grassland3d の順にする。公開ページでの表示名は、この順に Graphics2D、2D Rig、Graphics3D、Shaders、Depth、3D Rig、Grassland3D とする。
 - 測った数値はサンプルでの一例として書く。M5Stack Tab5 でのアンチエイリアスの fps は載せない。
 
 ## コミュニケーション

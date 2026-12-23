@@ -23,6 +23,11 @@ Options
    "``--key-color``", "None", "Color to make transparent in textures"
    "``--max-texture-size N``", "None", "Downscales textures larger than N"
    "``--no-resize-pot``", "Off", "Does not resize to a power of 2; only warns"
+   "``--max-influences N``", "4", "Joints per vertex of a skinned mesh (1 to 4; the heaviest are kept)"
+   "``--rotation-tolerance DEG``", "0.25", "Animation keys: degrees a rotation may be off where keys are dropped"
+   "``--translation-tolerance U``", "1/1000 of the largest mesh", "Animation keys: units a position may be off"
+   "``--scale-tolerance S``", "0.001", "Animation keys: how far a scale may be off"
+   "``--anim-rate R``", "Picked from the key times", "Ticks per second of the animations"
 
 Supported glTF Features
 ================================================================================
@@ -44,7 +49,10 @@ Supported glTF Features
    "doubleSided", "``MaterialFlags::DOUBLE_SIDED``"
    "Node transforms", "TRS (including quaternions) or matrix, composed by the tool into a column-major 4x4"
    "Scenes", "All scenes, plus ``scene`` as an alias for the default scene"
-   "Unsupported", "Skins, animations, cameras, lights, KHR extensions (texture transform etc.)"
+   "JOINTS_0 / WEIGHTS_0 (and _1)", "``<prefix>Weights`` (``g3::SkinVertex``) on the ``VertexBuffer``: at most ``--max-influences`` joints per vertex"
+   "Skins", "``skin<i>`` (``g3::Skin``) pointed to by the mesh's node (``Node::skin``)"
+   "Animations", "``anim_<name>`` (``rig::Animation``). CUBICSPLINE is resampled into LINEAR keys"
+   "Unsupported", "Morph targets (dropped with a warning), cameras, lights, KHR extensions (texture transform etc.)"
 
 Output Structure
 ================================================================================
@@ -62,9 +70,13 @@ The namespace contains ``static const`` objects with the following names.
    "``node_<name>Trs``", "T / R / S before composition (``NodeTRS``). Only for nodes given as TRS (``trs`` is nullptr for matrix nodes)"
    "``nodes[]``", "Table of all nodes (in glTF index order). Pointed to by each ``Scene``'s ``nodes`` / ``nodeCount``"
    "``scene<i>``, ``scene``", "Scenes and a reference to the default scene"
+   "``NODE_<NAME>``", "Index of each node in ``nodes[]``, for :doc:`../gfx3d/rig`"
+   "``skin<i>``, ``skin<i>InverseBind``", "Skins (``g3::Skin``) and their inverse bind matrices"
+   "``anim_<name>``, ``animations[]``, ``ANIMATION_COUNT``, ``ANIM_<NAME>``", "Animations (``rig::Animation``), the table of all of them and the index of each"
 
 The ``static_assert`` at the top requires a ``g3::MODEL_FORMAT_VERSION`` that has the members this header initializes
-(compilation stops with an older library): 1, or 3 when the model has normal maps or tangents. Members reserved for future features (``Material``'s
+(compilation stops with an older library): 1, 3 when the model has normal maps or tangents, or 4 when it has skins.
+A header with animations also includes ``shapoco/gfx3d/rig.hpp`` and checks ``rig::FORMAT_VERSION``. Members reserved for future features (``Material``'s
 ``alphaCutoff`` / ``wrap`` / ``shininess``, ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``) are written
 as 0 ("Reserved for Future Extensions" in :doc:`../gfx3d/scene`).
 
@@ -76,7 +88,37 @@ as 0 ("Reserved for Future Extensions" in :doc:`../gfx3d/scene`).
    g3d.putNode(windmill::node_Blades);         // subtree only
    const g3::Mesh *m = windmill::node_Tower.mesh;
 
-For animating parts by node name, see ``NodeVisitor`` in :doc:`../gfx3d/scene`.
+For animating parts by node name, see ``NodeVisitor`` in :doc:`../gfx3d/scene`; for playing the animations of the glTF, see
+:doc:`../gfx3d/rig`.
+
+Skins and Animations
+================================================================================
+
+Weights
+--------------------------------------------------------------------------------
+
+The ``JOINTS_0`` / ``WEIGHTS_0`` (and ``_1``) of a skinned primitive become one ``SkinVertex`` per vertex: the heaviest
+joints, at most ``--max-influences``, with weights out of 255 that add up to 255 (the remainder of the rounding goes to
+the largest fractions), the largest first. A model without skins is generated as before, with no ``weights``.
+
+Keys
+--------------------------------------------------------------------------------
+
+The rate of an animation is the smallest of 24, 25, 30, 48, 50, 60, 100, 120 and 1000 ticks per second that puts every key
+within 1 ms of a tick (or ``--anim-rate``). It is lowered with a warning when the last key would not fit 16 bits.
+CUBICSPLINE channels are resampled at every tick into LINEAR keys.
+
+Keys are then dropped where the linear interpolation of the ones kept (nlerp for rotations) stays within the tolerance of
+every key dropped. A channel that holds the node's own value all along is left out, and one that holds a single value
+keeps one key. Rotations are stored as ``Quat16`` (8 bytes) and translations and scales as ``vec3f`` (12 bytes). The tool
+prints how many keys it kept: for the cat of the rig3d sample, 1750 of 4712, about 92 KB in all with its texture.
+
+What Is Dropped
+--------------------------------------------------------------------------------
+
+Morph targets and their ``weights`` channels are dropped with a warning, and so is a channel of a node given as a matrix
+(such a node is not animated). Blender bakes inverse kinematics and constraints into the keys when "Sampling Animations" is on (the default) in the
+glTF exporter.
 
 Size Estimates
 ================================================================================
@@ -99,3 +141,6 @@ The model of demo3d's "plant by the window" scene is built as follows (``demo/de
 
 When exporting from Blender, use "glTF Binary (.glb)", embed the textures,
 and keep +Y up (the default).
+
+The cat of the rig3d sample, a skinned mesh with seven animations, is built with
+``--vertex-format packed --max-influences 2`` (``demo/rig3d/make_models.sh``).

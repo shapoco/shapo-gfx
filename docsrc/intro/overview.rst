@@ -25,7 +25,7 @@ Namespaces and layout
    :header: "Namespace / directory", "Contents"
 
    "``shapoco::gfx2d``  (``include/shapoco/gfx2d/``)", "Pixel formats, colors, Surface / Texture, the Graphics2D drawing API, fonts"
-   "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D renderer, basic shapes, static scenes (Mesh / Node / Scene), vectors and matrices"
+   "``shapoco::gfx3d``  (``include/shapoco/gfx3d/``)", "Graphics3D renderer, basic shapes, static scenes (Mesh / Node / Scene), skeletal animation (``rig``), vectors and matrices"
    "``src/gfx2d/``, ``src/gfx3d/``", "Implementation (sources compiled as C++17)"
    "``bin/``", "Python tools that convert images, glTF, DragonBones and SVG into C++ code (img2cpp, gltf2cpp, dbones2cpp, svg2cpp)"
    "``test/``", "Self-checking tests (CTest)"

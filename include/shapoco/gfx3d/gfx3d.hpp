@@ -30,9 +30,11 @@ using gfx2d::Texture;
 // MODEL_FORMAT_VERSION counts the members added this way; a generated header
 // static_asserts on the version it needs, so old library code refuses new
 // data at compile time rather than misreading it.
-constexpr uint16_t MODEL_FORMAT_VERSION = 3;  // 2: Material::shader
+constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // 2: Material::shader
                                               // 3: Material::normalMap,
                                               //    VertexBuffer::tangents
+                                              // 4: VertexBuffer::weights,
+                                              //    Node::skin
 
 struct Vertex {
   vec3f position;
@@ -91,6 +93,16 @@ struct PackedTangent {
 };
 static_assert(sizeof(PackedTangent) == 4, "PackedTangent must stay 4 bytes");
 
+// The joints that move a vertex of a skinned mesh, and how much each does
+// (glTF's JOINTS_0 and WEIGHTS_0, at most four): indices into the joint
+// matrices given to Graphics3D::setSkin(), and weights out of 255 that add up
+// to 255, the largest first; the unused ones are 0 and follow the others.
+struct SkinVertex {
+  uint8_t joints[4];
+  uint8_t weights[4];
+};
+static_assert(sizeof(SkinVertex) == 8, "SkinVertex must stay 8 bytes");
+
 struct VertexBuffer {
   uint16_t vertexCount;
   const Vertex *vertices;                // nullptr: the buffer is packed
@@ -101,6 +113,10 @@ struct VertexBuffer {
   // One per vertex, or nullptr. The renderer does not read them: they are
   // for vertex shaders (VertexShaderContext::tangent())
   const PackedTangent *tangents = nullptr;
+  // One per vertex, or nullptr: the buffer is skinned, and putPrimitive()
+  // moves its vertices by the joint matrices of Graphics3D::setSkin()
+  // (SHAPOGFX3D_SKIN). Without them it is drawn as stored (the bind pose).
+  const SkinVertex *weights = nullptr;
 };
 
 namespace MaterialFlags {
@@ -226,6 +242,17 @@ struct NodeTRS {
   vec3f scale;
 };
 
+// The skeleton of a skinned mesh (glTF's skin): its joints, in the order of
+// SkinVertex::joints, as indices into Scene::nodes, and for each the inverse
+// of its world transform in the bind pose (nullptr: identity). gfx3d/rig.hpp
+// turns them into the joint matrices of Graphics3D::setSkin().
+struct Skin {
+  const uint16_t *joints;
+  const mat4f *inverseBind;
+  uint16_t jointCount;
+  uint16_t flags;  // reserved; 0
+};
+
 struct Node {
   const char *name;             // may be nullptr
   mat4f transform;              // local transform relative to the parent
@@ -234,7 +261,12 @@ struct Node {
   uint16_t childCount;
   uint16_t flags;         // reserved (hidden, no culling, skin, ...); 0 today,
                           // fills the padding
-  const NodeTRS *trs;     // reserved for animation; may be nullptr
+  const NodeTRS *trs;     // what an animation starts from (gfx3d/rig.hpp);
+                          // may be nullptr
+  // The skeleton of the node's mesh (gfx3d/rig.hpp), or nullptr. As in glTF
+  // the node's own transform does not apply to a skinned mesh: its joints
+  // place it.
+  const Skin *skin = nullptr;
 };
 
 struct Scene {
@@ -591,6 +623,16 @@ class Graphics3D {
   void setMaterial(const Material &mat);     // set the current material
   void putPrimitive(const Primitive &prim);  // add a primitive to the scene
 
+  // Skinning (SHAPOGFX3D_SKIN): the joint matrices that putPrimitive() moves
+  // the vertices of a buffer with VertexBuffer::weights by, each from the
+  // bind pose of the mesh to the space of the current matrix (gfx3d/rig.hpp
+  // computes them from a pose). Read by putPrimitive() only, so the array
+  // needs to stay valid until the primitives are put, not until render().
+  // At most SHAPOGFX3D_SKIN_JOINTS (64) are used; a vertex's weight on a
+  // joint beyond `count` is dropped. nullptr or 0: none, and skinned buffers
+  // are drawn as stored. Not part of pushState(); beginScene() clears it.
+  void setSkin(const mat4f *joints, int count);
+
   // Size of POINTS in pixels (a square, default 1, at most 64)
   void setPointSize(int pixels) {
     pointSize_ = pixels < 1 ? 1 : (pixels > 64 ? 64 : pixels);
@@ -793,6 +835,13 @@ class Graphics3D {
 
   mat4f cur_ = mat4f::identity();
   const Material *curMat_ = nullptr;
+
+  // Skinning (setSkin()); the fixed-point stage converts the matrices into
+  // skinQ_ (in the arena) at the first skinned primitive after setSkin()
+  const mat4f *skin_ = nullptr;
+  int skinCount_ = 0;
+  bool skinQReady_ = false;
+  detail::MatQ *skinQ_ = nullptr;
 
   // Projection. The kind lets the vertex stage skip the zero elements of the
   // matrices built by the two setters.

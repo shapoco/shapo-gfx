@@ -17,6 +17,9 @@ are counter-clockwise in screen space. All angles are in radians.
   `inverse()` (the identity for a singular matrix)
 - `projectToScreen(viewProj, p, w, h, out)`: the pixel position of a 3D point, for
   placing 2D things on a scene; false behind the camera
+- `screenToRay(viewProj, x, y, w, h, origin, dir)`: its inverse, the ray through a
+  screen position (origin on the near plane, unit direction), for finding what a tap
+  points at; false when `viewProj` cannot be inverted
 - `envMapUV(d)` and its inverse `envMapDir(u, v)`: the projection of the environment
   maps (see [Environment mapping](09_scene_construction.md#environment-mapping))
 
@@ -57,7 +60,9 @@ struct VertexBuffer {
   vec3f scale = {1, 1, 1};               // packed position scale
   vec3f bias = {0, 0, 0};                // packed position offset
   const PackedTangent *tangents = nullptr;  // one per vertex or nullptr; for vertex shaders only
+  const SkinVertex *weights = nullptr;   // one per vertex or nullptr: skinned (see 3D skeletal animation)
 };
+struct SkinVertex { uint8_t joints[4]; uint8_t weights[4]; };  // weights out of 255, largest first
 
 namespace MaterialFlags {
 constexpr uint32_t TEXTURE = 1u << 0;       // enable texture mapping
@@ -157,12 +162,15 @@ constexpr uint32_t WRITE = 1u << 0, INCLUDE_ADD = 1u << 1, MAP_ONLY = 1u << 2,
 }
 
 // Static scene description (see Static scenes)
-constexpr uint16_t MODEL_FORMAT_VERSION = 3;  // members added so far (see "Room for later features" in Static scenes)
+constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // members added so far (see "Room for later features" in Static scenes)
 struct Mesh  { const Primitive *primitives; uint16_t primitiveCount; uint16_t flags; };
 struct NodeTRS { vec3f translation; float rotation[4]; vec3f scale; };  // T * R * S = transform
+struct Skin  { const uint16_t *joints; const mat4f *inverseBind;  // joints as indices into Scene::nodes
+               uint16_t jointCount; uint16_t flags; };
 struct Node  { const char *name; mat4f transform; const Mesh *mesh;
                const Node *const *children; uint16_t childCount;
-               uint16_t flags; const NodeTRS *trs; };
+               uint16_t flags; const NodeTRS *trs;
+               const Skin *skin = nullptr; };   // the skeleton of a skinned mesh
 struct Scene { const Node *const *roots; uint16_t rootCount;
                uint16_t nodeCount; const Node *const *nodes; };  // all nodes, glTF order
 class NodeVisitor { public: virtual ~NodeVisitor() = default;
@@ -182,11 +190,16 @@ once per vertex and primitive (the vertex cache absorbs the cost), so the saving
 is in flash: `bin/gltf2cpp --vertex-format packed` emits this form.
 
 `VertexBuffer` itself carries the packed pointer, the scale and bias and the
-tangent pointer whichever form it points at, which makes it 44 bytes on a 32-bit
+tangent and weight pointers whichever form it points at, which makes it 48 bytes on a 32-bit
 target instead of the 8 a pointer and a count would need. A buffer of plain
-`Vertex` therefore pays 36 bytes it did not before, while packing saves 20 bytes per vertex; packing wins
+`Vertex` therefore pays 40 bytes it did not before, while packing saves 20 bytes per vertex; packing wins
 from the second vertex of a primitive on, but a model split into many primitives
 of very few vertices each gains little.
+
+Skinning: a buffer with `weights` (`SHAPOGFX3D_SKIN`) is moved by the joint
+matrices of `setSkin()` as its vertices are fetched; `Node::skin` is the skeleton
+that `gfx3d/rig.hpp` computes those matrices from. See
+[3D skeletal animation](13_3d_skeletal_animation.md).
 
 Normal maps: `Material::normalMap` (glTF's `normalTexture`: x along the
 tangent, y along the bitangent, z out of the surface, each -1..1 stored as
@@ -226,6 +239,7 @@ class Graphics3D {
 
   void setMaterial(const Material &);
   void putPrimitive(const Primitive &);
+  void setSkin(const mat4f *joints, int count);  // joint matrices of skinned buffers (see 3D skeletal animation)
   void setPointSize(int pixels);        // size of POINTS (square), 1..64, default 1
   int pointSize() const;
   void setDepthBias(float bias);        // added to the NDC depth of later primitives (default 0)

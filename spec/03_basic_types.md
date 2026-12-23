@@ -104,7 +104,7 @@ bool decompress(const CompressedTexture &, void *pixels, size_t pixelCapacity, T
 ```
 
 An image kept compressed in flash and expanded once into memory of the caller
-(`img2cpp --compress`, see [Tools](13_tools.md#img2cpp)). The stream is the raw
+(`img2cpp --compress`, see [Tools](14_tools.md#img2cpp)). The stream is the raw
 DEFLATE of the pixel memory as the target lays it out (rows of `stride` bytes,
 16-bit pixels little-endian), without a zlib or gzip wrapper and without a
 checksum. `inflate()` decodes stored, fixed and dynamic blocks, writes at most

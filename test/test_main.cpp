@@ -16,6 +16,7 @@ int main() {
       {"depth", testDepthFeatures},
       {"tools", testTools},
       {"rig", testRig},
+      {"rig3d", testRig3D},
       {"vg", testVg},
       {"fixed", testFixed},
       {"lvfont", testLvFont},

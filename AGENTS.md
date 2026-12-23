@@ -68,10 +68,11 @@ the concepts and has examples.
 | How the 3D renderer works, its limits, arena sizing | `docsrc/gfx3d/concepts.rst` |
 | 3D drawing calls, camera, lights, materials | `include/shapoco/gfx3d/gfx3d.hpp`, `docsrc/gfx3d/graphics3d.rst`, `shapes.rst` |
 | Models from glTF, static scenes | `docsrc/tools/gltf2cpp.rst`, `docsrc/gfx3d/scene.rst` |
+| Animated 3D characters (skinned glTF models and their animations) | `include/shapoco/gfx3d/rig.hpp`, `docsrc/gfx3d/rig.rst` |
 | Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
-| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `grassland3d`) |
+| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `grassland3d`) |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
 pages as plain text, and `llms-full.txt` beside it is this file and the whole manual in
@@ -116,6 +117,8 @@ transparency from a key color.
 | Fading something in | `setOpacity(0..255)` |
 | Glow, light, fire | `setBlendMode(BlendMode::ADD)` |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
+| A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
+| What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |
 | 2D over 3D | In each strip: `render()` first, then the `Graphics2D` calls |
 | Moving weather, sparks, small effects over a picture | Draw them per frame over the background: lines and antialiased circles, `BlendMode::ADD` with a radial gradient for glows |
 | A picture that changes rarely | Draw it once into an off-screen `Surface` in RAM, then `drawImage()` it as a texture each frame |
@@ -129,7 +132,7 @@ Each writes a `.hpp` with `const` data that lives in flash; `--help` lists the o
 
 - `img2cpp`: an image to a `Texture`
 - `font2cpp`: a TrueType font to antialiased bitmap fonts (needs Node.js; runs `lv_font_conv` through `npx`)
-- `gltf2cpp`: a glTF 2.0 model to vertex buffers, materials and textures
+- `gltf2cpp`: a glTF 2.0 model to vertex buffers, materials and textures, with its skins and animations
 - `svg2cpp`: an SVG to a vector picture, or with SMIL animation to a rig
 - `dbones2cpp`: a DragonBones armature to a rig
 

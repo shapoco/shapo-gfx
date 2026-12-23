@@ -35,6 +35,18 @@
 #ifndef SHAPOGFX3D_DEPTH_MAP
 #define SHAPOGFX3D_DEPTH_MAP 0
 #endif
+#ifndef SHAPOGFX3D_SKIN
+#define SHAPOGFX3D_SKIN 0
+#endif
+#ifndef SHAPOGFX3D_SKIN_JOINTS
+#define SHAPOGFX3D_SKIN_JOINTS 64
+#endif
+#ifndef SHAPOGFX3D_RIG
+#define SHAPOGFX3D_RIG 1
+#endif
+#ifndef SHAPOGFX3D_FIXED_POINT
+#define SHAPOGFX3D_FIXED_POINT 0
+#endif
 
 // Optional features of the 2D renderer (see src/gfx2d/internal.hpp)
 #ifndef SHAPOGFX2D_TRANSFORM
@@ -95,6 +107,7 @@ void testShader();
 void testDepthFeatures();
 void testTools();
 void testRig();
+void testRig3D();
 void testVg();
 void testFixed();
 void testLvFont();

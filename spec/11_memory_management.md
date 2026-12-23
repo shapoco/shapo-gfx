@@ -7,7 +7,9 @@
 1. **Fixed part**: the render contexts (`Config::renderContexts`, each with line
    buckets of 2 x screen height x `uint16_t` and a pointer per 16 screen columns
    for the span search hints), layer table (`SHAPOGFX3D_LAYER_MAX`
-   entries of 8 bytes), matrix stack (16 entries), vertex cache (64 entries).
+   entries of 8 bytes), matrix stack (16 entries), vertex cache (64 entries), and in
+   a fixed-point build with `SHAPOGFX3D_SKIN` the converted joint matrices
+   (`SHAPOGFX3D_SKIN_JOINTS` x 48 bytes, 3 KB at the default).
 2. **Span pools**: one per render context, `Config::spanCapacity` spans of 16 bytes
    each, or when it is 0 a quarter of the remaining space shared among the
    contexts, clamped to 32..512 spans per context (so 512 spans, 8 KB, per context

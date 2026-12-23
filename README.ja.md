@@ -45,12 +45,13 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」
 - フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、光源から描くシャドウマップ用の深度マップ（オプション）
 - アニメーション用のビジターフックを持つ静的シーングラフ
+- glTF モデルから変換されたモデルとスケルタルアニメーション (ボーンアニメーション) の描画
 
 ### ツール群
 
 - `img2cpp`: 画像を C++ のヘッダに変換
 - `font2cpp`: TrueType フォントを C++ のヘッダに変換
-- `gltf2cpp`: glTF 2.0 モデルを C++ のヘッダに変換
+- `gltf2cpp`: glTF 2.0 モデル (スキンとアニメーションを含む) を C++ のヘッダに変換
 - `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
 - `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
 
@@ -63,6 +64,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 [![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
 [![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
+[![3D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-rig3d.png)](https://shapoco.github.io/sgfx-examples/rig3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## アプリケーション例

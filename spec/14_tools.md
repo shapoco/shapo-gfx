@@ -60,7 +60,8 @@ silences `-Wmissing-field-initializers`. `setFont(&fonts::<name>)` takes it.
 ## gltf2cpp
 
 ```
-bin/gltf2cpp [--namespace NS] [--vertex-format float|packed] [--texformat auto|...] [--dither D] [--key-color C] [--max-texture-size N] [--no-resize-pot] input.gltf|glb output.hpp
+bin/gltf2cpp [--namespace NS] [--vertex-format float|packed] [--texformat auto|...] [--dither D] [--key-color C] [--max-texture-size N] [--no-resize-pot]
+             [--max-influences N] [--rotation-tolerance DEG] [--translation-tolerance U] [--scale-tolerance S] [--anim-rate R] input.gltf|glb output.hpp
 ```
 
 Emits, inside a namespace named after the file, `tex<i>` textures, `mat<i>` (and
@@ -88,6 +89,35 @@ glTF point and line modes map to `POINTS` / `LINES` / `LINE_LOOP` / `LINE_STRIP`
 normals are generated for them). Oversized index ranges and out-of-range indices are
 reported and skipped, so the generated data always satisfies the renderer's invariants.
 All glTF primitive modes are supported.
+
+Skins and animations (see [3D skeletal animation](13_3d_skeletal_animation.md)):
+
+- A skinned primitive's `JOINTS_0` / `WEIGHTS_0` (and `_1`) become
+  `<prefix>Weights` (`SkinVertex`) on its vertex buffer: per vertex the heaviest
+  joints, at most `--max-influences` (1..4, default 4), with weights out of 255 that
+  add up to 255 (the remainder of the rounding goes to the largest fractions), the
+  largest first. A skin becomes `skin<i>` (`Skin`: its joints as indices into
+  `nodes`, `skin<i>InverseBind`) and the node of the mesh points to it
+  (`Node::skin`); the header then needs `MODEL_FORMAT_VERSION` >= 4. A model without
+  skins is generated as before.
+- Every node gets a constant `NODE_<NAME>`, its index in `nodes`.
+- An animation becomes `anim_<name>` (`rig::Animation`), listed in `animations[]`
+  with `ANIMATION_COUNT` and `ANIM_<NAME>` (its index); the header includes
+  `gfx3d/rig.hpp` and `static_assert`s on `rig::FORMAT_VERSION`. Its rate is the
+  smallest of 24, 25, 30, 48, 50, 60, 100, 120 and 1000 ticks per second that puts
+  every key within 1 ms of a tick (or `--anim-rate`), lowered with a warning when
+  the last key would not fit 16 bits; its `signature` is the scene's.
+- CUBICSPLINE channels are resampled at every tick into LINEAR keys. Keys are then
+  dropped where the linear interpolation of the ones kept (nlerp for rotations)
+  stays within the tolerance of every key dropped: `--rotation-tolerance` degrees
+  (0.25), `--translation-tolerance` units (1/1000 of the largest mesh) and
+  `--scale-tolerance` (0.001). A channel that holds the node's own value all along
+  is left out; one that holds a single value keeps one key. Rotations are stored as
+  `Quat16`, translations and scales as `vec3f`.
+- Morph targets and their `weights` channels are dropped with a warning, and so is
+  a channel of a node given as a matrix.
+- The tool prints how many keys it kept (the cat of the rig3d sample: 1750 of 4712,
+  about 92 KB in all with its texture).
 
 ## dbones2cpp
 

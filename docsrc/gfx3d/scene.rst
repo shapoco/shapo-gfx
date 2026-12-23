@@ -36,7 +36,16 @@ Structures
      const Node *const *children;   // may be nullptr if childCount == 0
      uint16_t childCount;
      uint16_t flags;                // reserved. 0 for now
-     const NodeTRS *trs;            // reserved (for animation). may be nullptr
+     const NodeTRS *trs;            // what an animation starts from (gfx3d/rig.hpp). may be nullptr
+     const Skin *skin = nullptr;    // the skeleton of the node's mesh (gfx3d/rig.hpp), or nullptr
+   };
+
+   // glTF's skin: the joints of SkinVertex::joints as indices into Scene::nodes
+   struct Skin {
+     const uint16_t *joints;
+     const mat4f *inverseBind;      // per joint; nullptr: identity
+     uint16_t jointCount;
+     uint16_t flags;                // reserved. 0 for now
    };
 
    struct Scene {
@@ -59,86 +68,21 @@ Structures
 Reserved for Future Extensions
 --------------------------------------------------------------------------------
 
-The model structures have reserved members so that skinning, keyframe animation, morph targets and additional material parameters
+The model structures have reserved members so that morph targets and additional material parameters
 can be added later. Generated headers use positional initialization, so since ``MODEL_FORMAT_VERSION`` 1
 members are **only ever appended at the end**. In headers generated before a member was added, that member is 0, and every added member
 means "0 = unused". gltf2cpp output does a ``static_assert`` on the required generation, so using a new generated header with an old library
 stops at compile time. The renderer does not read reserved members
 (``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`.
-``Material::normalMap`` and ``VertexBuffer::tangents``, added in generation 3, are read only by custom shaders).
+``Material::normalMap`` and ``VertexBuffer::tangents``, added in generation 3, are read only by custom shaders.
+``VertexBuffer::weights`` and ``Node::skin``, added in generation 4, are read by skinning and by :doc:`rig`).
 
 - In what used to be padding (no cost): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
   ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``, ``Scene::nodeCount``.
-- ``Node::trs``: T / R / S before the transform is composed. Animation moves one of these components. gltf2cpp outputs it for nodes
-  given as TRS; it is nullptr for nodes given as a matrix.
-- ``Scene::nodes``: table of all nodes (glTF index order). glTF animation channels and skins refer to nodes by index,
-  so this is the groundwork for them.
+- ``Node::trs``: T / R / S before the transform is composed. An animation of :doc:`rig` moves these components. gltf2cpp outputs it for nodes
+  given as TRS; it is nullptr for nodes given as a matrix, which are not animated.
+- ``Scene::nodes``: table of all nodes (glTF index order). glTF animation channels and skins refer to nodes by index through it.
 
-Skins, morph targets and the animations themselves are expected to be appended as arrays at the end when needed, with run-time state
-held by separate objects. The padding in ``VertexBuffer`` and ``FixedVertex`` is in the middle; inserting members there would
-break the hand-written ``{count, vertices}`` form, so it is left as is (``VertexBuffer::tangents`` is appended after ``bias``).
-
-``mat4f`` is an aggregate, so it can also be initialized with ``{{16 floats}}`` (column-major). gltf2cpp outputs this form.
-
-Drawing Functions
-================================================================================
-
-.. csv-table::
-   :header: "Member", "Description"
-
-   "``void putMesh(const Mesh &)``", "Draws all primitives, each with its own material"
-   "``void putNode(const Node &, NodeVisitor *visitor = nullptr)``", "``pushState()`` → (visitor) → ``transform(node.transform)`` → mesh → recurse into children → ``popState()``"
-   "``void putScene(const Scene &, NodeVisitor *visitor = nullptr)``", "``putNode()`` on all roots"
-
-When the state stack (16 levels) is full, the node and everything below it is skipped and counted in ``Stats::nodesDropped``.
-Trees that are too deep or broken data never corrupt the matrix stack.
-
-NodeVisitor
-================================================================================
-
-.. code-block:: cpp
-
-   class NodeVisitor {
-    public:
-     virtual ~NodeVisitor() = default;
-     // Called just before node is drawn. local is a copy of the node's local transform; modifying it
-     // affects drawing in this frame. Returning false skips the node and its descendants.
-     virtual bool onNode(const Node &node, mat4f &local);
-   };
-
-Example of finding parts by node name to rotate or hide them:
-
-.. code-block:: cpp
-
-   class Animator : public g3::NodeVisitor {
-    public:
-     float angle = 0;
-     bool showWheels = true;
-     bool onNode(const g3::Node &node, g3::mat4f &local) override {
-       if (!node.name) return true;
-       if (std::strcmp(node.name, "Blades") == 0) {
-         local = local * g3::mat4f::rotation(angle, {0, 0, 1});  // rotate about the local axis
-       } else if (!showWheels && std::strncmp(node.name, "Wheel", 5) == 0) {
-         return false;
-       }
-       return true;
-     }
-   };
-
-   Animator anim;
-   anim.angle = t * 2.0f;
-   g3d.putScene(windmill::scene, &anim);
-
-Generated headers also contain named node constants (such as ``windmill::node_Blades``),
-so a subtree alone can be drawn elsewhere (``g3d.putNode(windmill::node_Blades)``).
-
-Memory Safety
-================================================================================
-
-Static scene data does not use ownership management such as ``shared_ptr``. Safety is ensured by the following 3 points.
-
-1. Everything referenced is in static storage (never freed).
-2. Arrays are always paired with a count, and traversal never goes beyond that range.
-3. ``putPrimitive()`` checks indices against the vertex count and discards out-of-range triangles (``Stats::badIndices``).
-
-``gltf2cpp`` also validates index ranges, the vertex count limit (65535) and texture sizes at generation time.
+Morph targets are expected to be appended as arrays at the end when needed (``rig::Path::WEIGHTS`` is reserved for their channels).
+The padding in ``VertexBuffer`` and ``FixedVertex`` is in the middle; inserting members there would
+break the hand-written ``{count, vertices}`` form, so it is left as is (``VertexBuffer::tangents`` and ``weights`` are appended after ``bias``).

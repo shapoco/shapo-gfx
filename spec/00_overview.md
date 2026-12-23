@@ -29,6 +29,7 @@ src/gfx2d/font/*.cpp     the bundled LVGL fonts (generated, assets/2d/lvfont/mak
 src/gfx2d/vg.cpp         2D vector graphics (paths, brushes, strokes, pictures)
 src/gfx2d/rig.cpp        2D skeletal animation (rig::Instance, drawBind)
 src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; FPU square root, PIE dispatch, RP2 interpolator, ESP8266 word loads)
+src/gfx3d/rig.cpp        3D keyframe animation (rig::Instance)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic, split 64-bit multiply, RP2)
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
 bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp)
@@ -41,7 +42,8 @@ test/                    self-checking tests
 
 Users include `shapoco/gfx2d/gfx2d.hpp` and/or `shapoco/gfx3d/gfx3d.hpp` (and the
 optional `shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `lv_font_conv.h`, `surface_alloc.hpp`, `strip_queue.hpp`, `noise.hpp`
-and `rig.hpp`, and `shapoco/gfx3d/shader.hpp` for custom shaders) and compile
+and `rig.hpp`, and `shapoco/gfx3d/shader.hpp` for custom shaders and `rig.hpp` for
+keyframe animation) and compile
 `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.
 

@@ -133,6 +133,25 @@ default screen is 480x270; change it with ``?screen=WxH``.
   it into a buffer of their own, then blurs it in place with ``depthOfField()``: in focus at the center of the ring, an
   8-pixel box beyond.
 
+rig3d
+--------------------------------------------------------------------------------
+
+`Open the demo <https://shapoco.github.io/sgfx-examples/rig3d/>`__
+
+A low-poly cat on a square floor with four boxes (:doc:`gfx3d/rig`). Tap the floor or the top of a box to send the cat
+there, walking; double tap to make it run. From the floor it jumps onto a box, and from a box it jumps down. A box between
+the cat and a point of the floor is crossed by jumping onto it and down on the far side. Dragging turns the camera, and left alone for 10 seconds the cat
+wanders about by itself. It is built with ``SHAPOGFX3D_SKIN=1``. The default screen is 480x270; change it with
+``?screen=WxH``.
+
+- The cat is a skinned mesh (284 triangles, 21 bones, a 256 x 128 texture) made in Blender and converted by gltf2cpp with
+  its seven motions (idle, walk, run, jump, air, land, drop). Each frame ``rig::Instance`` mixes up to three of them by
+  weight, by how fast the cat goes and where it is in a leap.
+- The cat turns at a limited rate, so it goes round in a curve. Its spine, neck and head turn into the curve by
+  ``rotate()``, and its tail follows the other way.
+- A tap is turned into a ray by ``screenToRay()`` and tried against the boxes and the floor. The shadow is a translucent
+  ellipse cut to the surface under the cat.
+
 grassland3d
 --------------------------------------------------------------------------------
 
@@ -282,6 +301,7 @@ detail, how to build each target, the commands it takes and the frame rates meas
    "`demo3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/demo3d>`__", "Waveshare RP2350-Touch-LCD-2, Cheap Yellow Display (ESP32-2432S028R), Pimoroni PicoSystem (RP2040)"
    "`shader3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/shader3d>`__", "Waveshare RP2350-Touch-LCD-2, Cheap Yellow Display (ESP32-2432S028R)"
    "`depth3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/depth3d>`__", "M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display (ESP32-2432S028R), Waveshare RP2350-Touch-LCD-2"
+   "`rig3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/rig3d>`__", "M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display (ESP32-2432S028R), Waveshare RP2350-Touch-LCD-2"
    "`grassland3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/grassland3d>`__", "M5Stack CoreP4X, M5Stack CoreS3"
 
 .. code-block:: bash

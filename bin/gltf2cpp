@@ -16,10 +16,21 @@ tangents in VertexBuffer::tangents, generated when missing; for custom shaders,
 the renderer does not read them); alphaMode; doubleSided; node TRS or matrix
 transforms; scenes. Indices must fit in 16 bits.
 
+Skins and animations (for shapoco/gfx3d/rig.hpp): JOINTS_0 / WEIGHTS_0 (and
+_1) become VertexBuffer::weights (at most --max-influences joints per vertex,
+weights out of 255), each skin a g3::Skin on its node, and each animation a
+rig::Animation whose keys are reduced to those that linear interpolation
+cannot do without (--rotation-tolerance, --translation-tolerance,
+--scale-tolerance; CUBICSPLINE is resampled first). Node indices are emitted
+as NODE_<NAME> constants and the animations as anim_<name>, ANIM_<NAME> and
+the table `animations`. Morph targets are not supported (dropped with a
+warning).
+
 Example:
   gltf2cpp model.glb model.hpp
   gltf2cpp --texformat argb4444 --dither diffusion --namespace assets model.gltf model.hpp
   gltf2cpp --vertex-format packed model.glb model.hpp   # 16-byte vertices
+  gltf2cpp --vertex-format packed --max-influences 2 character.glb character.hpp
 """
 
 import argparse
@@ -27,6 +38,7 @@ import base64
 import io
 import math
 import os
+import re
 import struct
 import sys
 
@@ -201,6 +213,96 @@ def triangles(indices, mode):
 
 
 # ---------------------------------------------------------------------------
+# Skins and animations
+
+def quantize_weights(joints, weights, max_influences):
+    """The joints and weights of a vertex as SkinVertex: at most
+    max_influences joints (the heaviest), weights out of 255 that add up to
+    255, the largest first, zeros after them. A vertex without weight gets
+    all zeros (drawn as stored)."""
+    acc = {}
+    for j, w in zip(joints, weights):
+        if w > 0:
+            acc[int(j)] = acc.get(int(j), 0.0) + float(w)
+    pairs = sorted(((w, j) for j, w in acc.items()), key=lambda p: (-p[0], p[1]))[:max_influences]
+    total = sum(w for w, _ in pairs)
+    if total <= 0:
+        return [0, 0, 0, 0], [0, 0, 0, 0]
+    exact = [w / total * 255.0 for w, _ in pairs]
+    q = [int(math.floor(e)) for e in exact]
+    # The remainder to the largest fractions, so that they add up to 255
+    for k in sorted(range(len(q)), key=lambda k: -(exact[k] - q[k]))[: 255 - sum(q)]:
+        q[k] += 1
+    out = sorted(((qw, j) for qw, (_, j) in zip(q, pairs) if qw > 0), key=lambda p: (-p[0], p[1]))
+    js = [j for _, j in out] + [0] * (4 - len(out))
+    ws = [w for w, _ in out] + [0] * (4 - len(out))
+    return js, ws
+
+
+def quat_angle(a, b):
+    """The angle in radians between the rotations of two unit quaternions."""
+    d = abs(float(np.dot(a, b))) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-30)
+    return 2.0 * math.acos(min(1.0, d))
+
+
+def nlerp(a, b, t):
+    if np.dot(a, b) < 0:
+        b = -b
+    q = a * (1.0 - t) + b * t
+    n = np.linalg.norm(q)
+    return q / n if n > 0 else np.array([0.0, 0.0, 0.0, 1.0])
+
+
+def reduce_keys(times, values, rotation, tol):
+    """The indices of the keys to keep so that linear interpolation between
+    them (nlerp for rotations) stays within tol of every key dropped: from a
+    kept key, the next one is the farthest that still does."""
+    n = len(times)
+    if n <= 2:
+        return list(range(n))
+
+    def err(a, b, k):
+        t = (times[k] - times[a]) / (times[b] - times[a])
+        if rotation:
+            return quat_angle(nlerp(values[a], values[b], t), values[k])
+        return float(np.linalg.norm(values[a] + (values[b] - values[a]) * t - values[k]))
+
+    keep = [0]
+    a = 0
+    while a < n - 1:
+        b = a + 1
+        while b + 1 < n and all(err(a, b + 1, k) <= tol for k in range(a + 1, b + 1)):
+            b += 1
+        keep.append(b)
+        a = b
+    return keep
+
+
+def hermite(v0, b0, v1, a1, dt, s):
+    s2, s3 = s * s, s * s * s
+    return ((2 * s3 - 3 * s2 + 1) * v0 + (s3 - 2 * s2 + s) * dt * b0
+            + (-2 * s3 + 3 * s2) * v1 + (s3 - s2) * dt * a1)
+
+
+RATES = (24, 25, 30, 48, 50, 60, 100, 120, 1000)
+
+
+def pick_rate(times, forced):
+    """Ticks per second for an animation's key times: the smallest usual rate
+    whose ticks hold every time to within 1 ms (the one asked for if any),
+    lowered if the last time would not fit 16 bits."""
+    tmax = max(times) if len(times) else 0.0
+    if forced:
+        rate = forced
+    else:
+        rate = next((r for r in RATES if all(abs(t * r - round(t * r)) < 1e-3 * r for t in times)), 1000)
+    if tmax * rate > 65535:
+        rate = max(1, int(65535 / tmax))
+        warn(f"an animation of {tmax:.1f} s is stored at {rate} ticks per second")
+    return rate
+
+
+# ---------------------------------------------------------------------------
 # Code generation
 
 class Generator:
@@ -215,6 +317,9 @@ class Generator:
         self.node_vars = {}      # node index -> var name
         self.stats = {"textures": 0, "vertices": 0, "indices": 0, "bytes": 0}
         self.format_version = 1  # the MODEL_FORMAT_VERSION the output needs
+        self.skin_vars = {}      # skin index -> var name
+        self.extent = 0.0        # the largest extent of a mesh (tolerances)
+        self.anim_keys = [0, 0]  # keys read, keys kept
 
     def w(self, line=""):
         self.out.append(line)
@@ -371,6 +476,21 @@ class Generator:
                     warn(f"mesh {mesh_index} primitive {pi}: a normal map without TEXCOORD_0, no tangents")
                 else:
                     tangents = compute_tangents(pos, nrm, uv, indices, mode)
+            pmin, pmax = pos.min(axis=0), pos.max(axis=0)
+            self.extent = max(self.extent, float(np.linalg.norm(pmax - pmin)))
+            skin_weights = None
+            if attrs.JOINTS_0 is not None and attrs.WEIGHTS_0 is not None:
+                js, _ = read_accessor(self.gltf, attrs.JOINTS_0)
+                ws, _ = read_accessor(self.gltf, attrs.WEIGHTS_0)
+                if getattr(attrs, "JOINTS_1", None) is not None and getattr(attrs, "WEIGHTS_1", None) is not None:
+                    js = np.hstack([js, read_accessor(self.gltf, attrs.JOINTS_1)[0]])
+                    ws = np.hstack([ws, read_accessor(self.gltf, attrs.WEIGHTS_1)[0]])
+                if js.max(initial=0) > 255:
+                    warn(f"mesh {mesh_index} primitive {pi}: joints beyond 255 are dropped")
+                    ws = np.where(js > 255, 0.0, ws)
+                skin_weights = [quantize_weights(js[i], ws[i], self.args.max_influences) for i in range(count)]
+            if prim.targets:
+                warn(f"mesh {mesh_index} primitive {pi}: morph targets are not supported, dropped")
             colors = None
             if attrs.COLOR_0 is not None:
                 colors, acc = read_accessor(self.gltf, attrs.COLOR_0)
@@ -380,8 +500,15 @@ class Generator:
             self.w()
             self.w(f"// mesh {mesh_index} primitive {pi}: {count} vertices, {len(indices)} indices")
             packed = self.args.vertex_format == "packed"
-            vertex_bytes = (16 if packed else 36) + (4 if tangents is not None else 0)
+            vertex_bytes = ((16 if packed else 36) + (4 if tangents is not None else 0)
+                            + (8 if skin_weights is not None else 0))
             tangent_ref = ""
+            if skin_weights is not None:
+                self.w(f"static const g3::SkinVertex {pname}Weights[] = {{")
+                for js, ws in skin_weights:
+                    self.w(f"  {{{{{js[0]}, {js[1]}, {js[2]}, {js[3]}}}, {{{ws[0]}, {ws[1]}, {ws[2]}, {ws[3]}}}}},")
+                self.w("};")
+                self.format_version = max(self.format_version, 4)
             if tangents is not None:
                 self.w(f"static const g3::PackedTangent {pname}Tangents[] = {{")
                 for i in range(count):
@@ -391,6 +518,8 @@ class Generator:
                 self.w("};")
                 tangent_ref = f", {pname}Tangents"
                 self.format_version = max(self.format_version, 3)
+            if skin_weights is not None:
+                tangent_ref = (tangent_ref or ", nullptr") + f", {pname}Weights"
             if packed:
                 qpos, pscale, pbias = quantize_positions(pos)
                 uv_clamped = False
@@ -441,7 +570,7 @@ class Generator:
                         + f"{{{fmt_float(t[0])}, {fmt_float(t[1])}}}, {color}}},"
                     )
                 self.w("};")
-                if tangents is not None:
+                if tangent_ref:
                     self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, {pname}Vertices, nullptr, nullptr,")
                     self.w(f"    {{1.0f, 1.0f, 1.0f}}, {{0.0f, 0.0f, 0.0f}}{tangent_ref}}};")
                 else:
@@ -467,6 +596,31 @@ class Generator:
         else:
             self.w(f"static const g3::Mesh {name} = {{nullptr, 0, 0}};")
         self.mesh_vars[mesh_index] = name
+        return name
+
+    # --- skins -------------------------------------------------------------------
+
+    def skin(self, skin_index):
+        if skin_index in self.skin_vars:
+            return self.skin_vars[skin_index]
+        sk = self.gltf.skins[skin_index]
+        name = f"skin{skin_index}"
+        joints = [int(j) for j in sk.joints]
+        self.w()
+        self.w(f"// skin {skin_index}: {len(joints)} joints")
+        self.w(f"static const uint16_t {name}Joints[] = {{" + ", ".join(str(j) for j in joints) + "};")
+        ibm = "nullptr"
+        if sk.inverseBindMatrices is not None:
+            mats, _ = read_accessor(self.gltf, sk.inverseBindMatrices)
+            self.w(f"static const g3::mat4f {name}InverseBind[] = {{")
+            for m in mats:
+                self.w("  {{" + ", ".join(fmt_float(float(v)) for v in m) + "}},")
+            self.w("};")
+            ibm = f"{name}InverseBind"
+        self.w(f"static const g3::Skin {name} = {{{name}Joints, {ibm}, {len(joints)}, 0}};")
+        self.stats["bytes"] += len(joints) * (2 + (64 if ibm != "nullptr" else 0))
+        self.format_version = max(self.format_version, 4)
+        self.skin_vars[skin_index] = name
         return name
 
     # --- nodes --------------------------------------------------------------------
@@ -515,10 +669,133 @@ class Generator:
         self.w("    " + ", ".join(fmt_float(v) for v in m[12:16]) + "}},")
         self.w(f"  {('&' + mesh) if mesh else 'nullptr'},")
         self.w(f"  {(name + 'Children') if children else 'nullptr'}, {len(children)},")
-        self.w(f"  0, {trs},  // flags (reserved), TRS")
+        if node.skin is not None and node.skin < len(self.gltf.skins or []):
+            self.w(f"  0, {trs}, &{self.skin_vars[node.skin]},  // flags (reserved), TRS, skin")
+        else:
+            self.w(f"  0, {trs},  // flags (reserved), TRS")
         self.w("};")
         visiting.discard(index)
         return name
+
+    # --- animations ----------------------------------------------------------------
+
+    def animation(self, anim_index, var, signature):
+        """Emit animation anim_index as `var`; False when nothing of it is
+        left."""
+        g = self.gltf
+        anim = g.animations[anim_index]
+        a = self.args
+        tol_t = a.translation_tolerance if a.translation_tolerance is not None else max(self.extent, 1e-6) * 1e-3
+        tol_r = math.radians(a.rotation_tolerance)
+        tol_s = a.scale_tolerance
+        # Read the channels: (node, path, interpolation, times, values)
+        chans = []
+        seen = {}
+        for ci, ch in enumerate(anim.channels):
+            node, path = ch.target.node, ch.target.path
+            if node is None or node >= len(g.nodes or []):
+                continue
+            if path == "weights":
+                warn(f"animation {anim_index}: morph target weights are not supported, dropped")
+                continue
+            if path not in ("translation", "rotation", "scale"):
+                continue
+            nd = g.nodes[node]
+            if nd.matrix is not None and len(nd.matrix) == 16:
+                warn(f"animation {anim_index}: node {node} is given as a matrix, its channel is dropped")
+                continue
+            smp = anim.samplers[ch.sampler]
+            times = read_accessor(g, smp.input)[0][:, 0]
+            values = read_accessor(g, smp.output)[0]
+            interp = smp.interpolation or "LINEAR"
+            if interp == "CUBICSPLINE":
+                values = values.reshape(len(times), 3, -1)
+            if (node, path) in seen:
+                warn(f"animation {anim_index}: a second {path} channel of node {node} replaces the first")
+                chans.pop(seen[(node, path)])
+                seen = {k: (i if i < seen[(node, path)] else i - 1) for k, i in seen.items() if k != (node, path)}
+            seen[(node, path)] = len(chans)
+            chans.append([node, path, interp, times, values])
+        if not chans:
+            return False
+        all_times = np.concatenate([c[3] for c in chans])
+        rate = pick_rate(all_times, a.anim_rate)
+        duration = int(round(float(all_times.max()) * rate))
+        entries = []
+        for ci, (node, path, interp, times, values) in enumerate(sorted(chans, key=lambda c: (c[0], ["translation", "rotation", "scale"].index(c[1])))):
+            rot = path == "rotation"
+            if interp == "CUBICSPLINE":  # resampled at every tick
+                ts, vs = [], []
+                for k in range(len(times) - 1):
+                    t0, t1 = float(times[k]), float(times[k + 1])
+                    steps = max(1, int(round((t1 - t0) * rate)))
+                    for s in range(steps):
+                        u = s / steps
+                        ts.append(t0 + (t1 - t0) * u)
+                        vs.append(hermite(values[k][1], values[k][2], values[k + 1][1], values[k + 1][0], t1 - t0, u))
+                ts.append(float(times[-1]))
+                vs.append(values[-1][1])
+                times, values = np.array(ts), np.array(vs)
+                interp = "LINEAR"
+            values = np.array(values, dtype=np.float64)
+            if rot:
+                values = np.array([v / (np.linalg.norm(v) or 1.0) for v in values])
+                for k in range(1, len(values)):  # the shorter way from key to key
+                    if np.dot(values[k - 1], values[k]) < 0:
+                        values[k] = -values[k]
+            ticks = np.rint(np.clip(times, 0.0, None) * rate).astype(np.int64)
+            # Keys on the same tick: the last one stays
+            last = [k for k in range(len(ticks)) if k == len(ticks) - 1 or ticks[k + 1] != ticks[k]]
+            ticks, values = ticks[last], values[last]
+            self.anim_keys[0] += len(ticks)
+            tol = tol_r if rot else (tol_t if path == "translation" else tol_s)
+            if interp == "STEP":
+                keep = [k for k in range(len(ticks)) if k == 0 or not np.allclose(values[k], values[k - 1])]
+            else:
+                keep = reduce_keys(ticks.astype(np.float64), values, rot, tol)
+            ticks, values = ticks[keep], values[keep]
+            # A channel that holds the node's own value all along is left out
+            trs = g.nodes[node]
+            rest = {"translation": trs.translation or [0.0, 0.0, 0.0],
+                    "rotation": trs.rotation or [0.0, 0.0, 0.0, 1.0],
+                    "scale": trs.scale or [1.0, 1.0, 1.0]}[path]
+            rest = np.array([float(v) for v in rest])
+            if rot:
+                const = all(quat_angle(v, rest) <= tol for v in values)
+            else:
+                const = all(np.linalg.norm(v - rest) <= tol for v in values)
+            if const:
+                continue
+            if len(ticks) > 1 and all((quat_angle(v, values[0]) if rot else np.linalg.norm(v - values[0])) <= tol
+                                      for v in values):
+                ticks, values = ticks[:1], values[:1]
+            self.anim_keys[1] += len(ticks)
+            cname = f"{var}Ch{len(entries)}"
+            self.w(f"static const uint16_t {cname}Times[] = {{" + ", ".join(str(int(t)) for t in ticks) + "};")
+            if rot:
+                self.w(f"static const g3::rig::Quat16 {cname}Values[] = {{")
+                for v in values:
+                    q = [clamp_int(round(c * 32767), -32767, 32767) for c in v]
+                    self.w(f"  {{{q[0]}, {q[1]}, {q[2]}, {q[3]}}},")
+                self.w("};")
+                self.stats["bytes"] += len(ticks) * 10
+            else:
+                self.w(f"static const g3::vec3f {cname}Values[] = {{")
+                for v in values:
+                    self.w("  {" + ", ".join(fmt_float(float(c)) for c in v) + "},")
+                self.w("};")
+                self.stats["bytes"] += len(ticks) * 14
+            entries.append(f"  {{{cname}Times, {cname}Values, {len(ticks)}, {node}, "
+                           f"g3::rig::Path::{path.upper()}, g3::rig::Interpolation::{interp}, 0}},")
+        label = anim.name or f"animation{anim_index}"
+        self.w(f"static const g3::rig::Channel {var}Channels[] = {{")
+        for e in entries or ["  {nullptr, nullptr, 0, 0, g3::rig::Path::TRANSLATION, g3::rig::Interpolation::LINEAR, 0},"]:
+            self.w(e)
+        self.w("};")
+        self.w(f'static const g3::rig::Animation {var} = {{"{label}", {var}Channels, {len(entries)}, '
+               f"{rate}, {duration}, 0, 0x{signature:08X}u}};  // {duration / rate:.3f} s")
+        self.stats["bytes"] += len(entries) * 16 + 24
+        return True
 
     # --- whole file -------------------------------------------------------------------
 
@@ -531,6 +808,8 @@ class Generator:
         self.w("// Draw with Graphics3D::putScene(scene) or putNode(node_...).")
         self.w()
         self.w('#include "shapoco/gfx3d/gfx3d.hpp"')
+        if g.animations:
+            self.w('#include "shapoco/gfx3d/rig.hpp"')
         self.w()
         self.w(f"namespace {namespace} {{")
         self.w()
@@ -544,6 +823,8 @@ class Generator:
         self.w('              "this header needs a newer ShapoGFX (gfx3d.hpp MODEL_FORMAT_VERSION)");')
         for mi in range(len(g.meshes or [])):
             self.mesh(mi)
+        for si in range(len(g.skins or [])):
+            self.skin(si)
         visiting = set()
         for ni in range(len(g.nodes or [])):
             self.node(ni, visiting)
@@ -554,6 +835,46 @@ class Generator:
             self.w("// All nodes in the order of the file (glTF node indices)")
             self.w("static const g3::Node *const nodes[] = {" + ", ".join("&" + n for n in all_nodes) + "};")
         node_table = f"{len(all_nodes)}, nodes" if all_nodes else "0, nullptr"
+        if all_nodes and (g.skins or g.animations):
+            self.w()
+            self.w("// Node indices (Scene::nodes), for rig::Instance")
+            used = set()
+            for i in range(len(g.nodes)):
+                nm = g.nodes[i].name
+                if not nm:
+                    continue
+                c = "NODE_" + re.sub(r"_+", "_", conv.sanitize_identifier(nm)).strip("_").upper()
+                if c in used:
+                    c = f"{c}_{i}"
+                used.add(c)
+                self.w(f"static constexpr uint16_t {c} = {i};")
+        if g.animations:
+            sig = 0x811C9DC5
+            for i in range(len(g.nodes or [])):
+                for b in (g.nodes[i].name or "").encode("utf-8") + b"\0":
+                    sig = ((sig ^ b) * 0x01000193) & 0xFFFFFFFF
+            self.w()
+            self.w("static_assert(g3::rig::FORMAT_VERSION >= 1,")
+            self.w('              "this header needs a newer ShapoGFX (gfx3d/rig.hpp FORMAT_VERSION)");')
+            anim_vars = []
+            used = set()
+            for ai, anim in enumerate(g.animations):
+                base = re.sub(r"_+", "_", conv.sanitize_identifier(anim.name or f"animation{ai}")).strip("_") or f"animation{ai}"
+                var = f"anim_{base}"
+                if var in used:
+                    var = f"{var}_{ai}"
+                used.add(var)
+                self.w()
+                self.w(f"// animation {ai}: {anim.name or ''}")
+                if self.animation(ai, var, sig):
+                    anim_vars.append(var)
+            if anim_vars:
+                self.w()
+                self.w("// All animations; ANIM_<NAME> is the index of each")
+                self.w("static const g3::rig::Animation *const animations[] = {" + ", ".join("&" + v for v in anim_vars) + "};")
+                self.w(f"static constexpr int ANIMATION_COUNT = {len(anim_vars)};")
+                for k, v in enumerate(anim_vars):
+                    self.w(f"static constexpr int ANIM_{v[5:].upper()} = {k};")
         scene_vars = []
         for si, scene in enumerate(g.scenes or []):
             roots = [self.node_vars[r] for r in (scene.nodes or []) if r in self.node_vars]
@@ -599,6 +920,16 @@ def main():
     ap.add_argument("--max-texture-size", type=int, default=None, help="shrink textures larger than this")
     ap.add_argument("--no-resize-pot", action="store_true",
                     help="do not resize textures to a power-of-two size (only warn)")
+    ap.add_argument("--max-influences", type=int, choices=(1, 2, 3, 4), default=4,
+                    help="joints per vertex of a skinned mesh (the heaviest are kept)")
+    ap.add_argument("--rotation-tolerance", type=float, default=0.25,
+                    help="animation keys: degrees a rotation may be off where keys are dropped")
+    ap.add_argument("--translation-tolerance", type=float, default=None,
+                    help="animation keys: units a position may be off (default: 1/1000 of the largest mesh)")
+    ap.add_argument("--scale-tolerance", type=float, default=0.001,
+                    help="animation keys: how far a scale may be off")
+    ap.add_argument("--anim-rate", type=int, default=None,
+                    help="ticks per second of the animations (default: picked from the key times)")
     args = ap.parse_args()
 
     input_path = os.path.abspath(args.input)
@@ -618,6 +949,8 @@ def main():
     st = gen.stats
     print(f"Generated {args.output}: {len(gltf.meshes or [])} meshes, {len(gltf.nodes or [])} nodes, "
           f"{st['vertices']} vertices, {st['textures']} textures, ~{st['bytes']} bytes")
+    if gltf.animations:
+        print(f"  {len(gltf.animations)} animations: {gen.anim_keys[1]} of {gen.anim_keys[0]} keys kept")
 
 
 if __name__ == "__main__":

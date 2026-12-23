@@ -130,6 +130,7 @@ Projection and Environment Maps
    :header: "Function", "Description"
 
    "``bool projectToScreen(viewProj, p, w, h, out)``", "Screen position (in pixels) of point ``p``. Used to place 2D labels etc. over 3D. false if behind the camera"
+   "``bool screenToRay(viewProj, x, y, w, h, origin, dir)``", "The inverse: the ray from the near plane through screen position (x, y) in pixels, ``dir`` unit length. For finding what a tap points at. false if ``viewProj`` cannot be inverted"
    "``vec2f envMapUV(d)``", "Environment map texture coordinates corresponding to a unit direction vector"
    "``vec3f envMapDir(u, v)``", "The inverse. Gives the direction of each texel when building a map"
 

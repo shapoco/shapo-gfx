@@ -128,7 +128,9 @@ generated before a member leaves it zero, and zero means "not used" for every
 appended member; a generated header `static_assert`s on the version it needs. The
 renderer reads none of the reserved members. (Version 2 appended `Material::shader`,
 which it does read; version 3 `Material::normalMap` and `VertexBuffer::tangents`,
-which only custom shaders read.) Where padding was, it holds them for
+which only custom shaders read; version 4 `VertexBuffer::weights`, which the
+renderer reads with `SHAPOGFX3D_SKIN`, and `Node::skin`, which `gfx3d/rig.hpp`
+reads.) Where padding was, it holds them for
 free: `Material::alphaCutoff` / `wrap` / `shininess` (alpha test threshold, texture
 wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type` and
 `indexCount` moved next to it, so a `Primitive` is 16 bytes), `Mesh::flags`,
@@ -136,8 +138,10 @@ wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type
 rotation / scale the transform was composed from (what an animation changes one
 component of; gltf2cpp emits it for nodes given as TRS, nullptr for a matrix), and
 `Scene::nodes`, every node in the order of the source file, which is what glTF
-animation channels and skins refer to. Skins, morph targets and animations
-themselves would be appended arrays and a run-time state object of their own.
+animation channels and skins refer to. Skins and animations are now such
+appended data with a run-time state object of their own (`rig::Instance`, see
+[3D skeletal animation](13_3d_skeletal_animation.md)); morph targets would be the
+same.
 `VertexBuffer` and `FixedVertex` keep their padding: it lies after `vertexCount` /
 before `color`, where a member would break the hand-written `{count, vertices}`
 idiom. `VertexBuffer::tangents` is appended after `bias` instead.

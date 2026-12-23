@@ -231,6 +231,7 @@ so scene data written for the full feature set still compiles and renders as is.
    "``SHAPOGFX3D_POINTS``", "Point primitives are not drawn"
    "``SHAPOGFX3D_SHADER`` (0 by default)", "``Material::shader`` is ignored and the standard drawing is used (:doc:`shader`)"
    "``SHAPOGFX3D_FOG`` / ``SHAPOGFX3D_DEPTH_OUTPUT`` / ``SHAPOGFX3D_DEPTH_MAP`` (0 by default)", "No fog, no depth output, no depth map (:doc:`depth`)"
+   "``SHAPOGFX3D_SKIN`` (0 by default)", "Skinned meshes stay in their bind pose (:doc:`rig`)"
 
 However, since primitives are stored in record formats that hold only the attributes they need,
 records are small even without removing features.

@@ -20,6 +20,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 | `test/depth_test.cpp` | fog, depth output, depth maps, `depthOfField()` |
 | `test/tools_test.cpp` | the output of the tools (img2cpp, gltf2cpp, dbones2cpp, svg2cpp) |
 | `test/rig_test.cpp` | skeletal animation |
+| `test/rig3d_test.cpp` | 3D skinning and keyframe animation (`gfx3d::rig`), `screenToRay()` |
 | `test/vg_test.cpp` | vector graphics, antialiasing |
 | `test/fixed_test.cpp` | `SHAPOGFX2D_FIXED_POINT` |
 | `test/lvfont_test.cpp` | LVGL fonts, UTF-8 |
@@ -326,3 +327,26 @@ poses as the expected values. The tests check:
 - the restored `Graphics2D` state, drawn pixels within `bounds(placement)`;
 - the atlas pixels against the source images (the trimmed bar included), with every
   hull holding the opaque pixels and leaving out transparent ones.
+
+## 3D skeletal animation (`test/rig3d_test.cpp`)
+
+`test/tools/make_test_rig3d.py` generates a small glTF: a column of two joints
+(`base`, `tip`) skinned with vertices on one joint and on both, a node given as a
+matrix and another one to move; an animation "bend" (the tip turned by 90 degrees,
+the base scaled by a STEP key, the other node moved along a line of eleven keys) and
+an animation "lift" in CUBICSPLINE. gltf2cpp converts it into
+`test/data/test_rig3d.hpp`. The tests check:
+
+- the generated data: node and animation constants, the picked rates, the signature,
+  channels sorted by node, the eleven keys on a line reduced to their ends, weights
+  out of 255 with the largest first, the skin of the column;
+- `rig::Instance`: too little memory refused, node names, the bind pose and its
+  identity joint matrices, poses at a time, wrapped and clamped, the STEP key, the
+  resampled CUBICSPLINE, `blend()` at 0, 1 and one half (what an animation leaves
+  alone going back to its bind pose), an animation of another scene refused,
+  `rotate()`; with `SHAPOGFX3D_RIG=0` `init()` fails and the rest does nothing;
+- drawing: `put()` in the bind pose draws the scene as `putScene()` does; bent, the
+  same pixels as the vertices moved by hand (within 2 pixels, 12 in the fixed-point
+  build); a joint beyond the matrices given is dropped; `beginScene()` clears the
+  skin; without `SHAPOGFX3D_SKIN` a skinned mesh is drawn as stored;
+- `screenToRay()` against `projectToScreen()`.

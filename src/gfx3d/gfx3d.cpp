@@ -96,6 +96,18 @@
 #ifndef SHAPOGFX3D_DEPTH_MAP
 #define SHAPOGFX3D_DEPTH_MAP 0
 #endif
+//   SHAPOGFX3D_SKIN          1: skinning (Graphics3D::setSkin(),
+//                               VertexBuffer::weights). Off by default:
+//                               skinned buffers are then drawn as stored.
+//   SHAPOGFX3D_SKIN_JOINTS   joint matrices of setSkin() that are used (the
+//                            fixed-point stage keeps a copy of them in the
+//                            arena, 48 bytes each)
+#ifndef SHAPOGFX3D_SKIN
+#define SHAPOGFX3D_SKIN 0
+#endif
+#ifndef SHAPOGFX3D_SKIN_JOINTS
+#define SHAPOGFX3D_SKIN_JOINTS 64
+#endif
 // Spans that bring their attributes with them (AttrSpan): drawn by shaders
 // and by fog, which changes the colors of a span
 #if SHAPOGFX3D_SHADER || SHAPOGFX3D_FOG
@@ -799,6 +811,17 @@ struct PrimSetup {
   uint8_t shader;  // handle of the span shader (TriHead::shader)
   bool uv;         // untextured, but with texture coordinates
 #endif
+#if SHAPOGFX3D_SKIN
+  // The buffer's weights and the joint matrices (setSkin()), or nullptr:
+  // not skinned
+  const SkinVertex *weights;
+  int joints;
+#if SHAPOGFX3D_FIXED_POINT
+  const MatQ *skin;
+#else
+  const mat4f *skin;
+#endif
+#endif
 };
 
 static constexpr int STACK_DEPTH = SHAPOGFX3D_STACK_DEPTH;
@@ -807,6 +830,7 @@ static constexpr int SPAN_CAPACITY_MIN = 32;
 static constexpr int SPAN_CAPACITY_MAX = 512;
 static constexpr int RENDER_CONTEXTS_MAX = 4;
 static constexpr int VCACHE_SIZE = SHAPOGFX3D_VCACHE_SIZE;
+static constexpr int SKIN_JOINTS = SHAPOGFX3D_SKIN_JOINTS;
 static constexpr uint16_t NONE = 0xFFFF;
 // Columns per entry of RenderContext::hint (a power of two)
 static constexpr int HINT_SHIFT = 4;
@@ -817,6 +841,8 @@ static_assert(LAYER_MAX >= 1 && LAYER_MAX <= (int)LayerId::INDEX + 1,
               "SHAPOGFX3D_LAYER_MAX must be between 1 and 128");
 static_assert(VCACHE_SIZE >= 1 && (VCACHE_SIZE & (VCACHE_SIZE - 1)) == 0,
               "SHAPOGFX3D_VCACHE_SIZE must be a power of two");
+static_assert(SKIN_JOINTS >= 1 && SKIN_JOINTS <= 256,
+              "SHAPOGFX3D_SKIN_JOINTS must be between 1 and 256");
 
 }  // namespace detail
 
@@ -1128,9 +1154,13 @@ void Graphics3D::init(const Config &cfg) {
   const size_t stackBytes = alignUp8((size_t)STACK_DEPTH * sizeof(StackEntry));
   const size_t vcacheBytes =
       alignUp8((size_t)VCACHE_SIZE * sizeof(CachedVertex));
+  // The fixed-point copy of the joint matrices (setSkin())
+  const size_t skinBytes = (SHAPOGFX3D_SKIN && SHAPOGFX3D_FIXED_POINT)
+                               ? alignUp8((size_t)SKIN_JOINTS * sizeof(MatQ))
+                               : 0;
   if (avail() <
       ctxBytes + nctx * (bucketBytes + hintBytes) + layerBytes + stackBytes +
-          vcacheBytes) {
+          vcacheBytes + skinBytes) {
     *this = Graphics3D();
     return;
   }
@@ -1153,6 +1183,8 @@ void Graphics3D::init(const Config &cfg) {
   p += stackBytes;
   vcache_ = (CachedVertex *)p;
   p += vcacheBytes;
+  skinQ_ = skinBytes ? (MatQ *)p : nullptr;
+  p += skinBytes;
   arenaFixed_ = (size_t)(p - (uintptr_t)cfg.arena);
 
   // Span pools, one per context: as requested, or a quarter of the
@@ -1215,6 +1247,8 @@ void Graphics3D::beginScene() {
   layerOpen_ = false;
   cur_ = mat4f::identity();
   curQDirty_ = true;
+  skin_ = nullptr;
+  skinCount_ = 0;
 }
 
 void Graphics3D::endScene() {
@@ -1348,6 +1382,17 @@ void Graphics3D::popState() {
 }
 
 void Graphics3D::setMaterial(const Material &mat) { curMat_ = &mat; }
+
+void Graphics3D::setSkin(const mat4f *joints, int count) {
+  if (!joints || count <= 0) {
+    skin_ = nullptr;
+    skinCount_ = 0;
+    return;
+  }
+  skin_ = joints;
+  skinCount_ = count < SKIN_JOINTS ? count : SKIN_JOINTS;
+  skinQReady_ = false;
+}
 
 void Graphics3D::enableParallelLight(const vec3f &dir, const colorf &col) {
   lightEnabled_ = true;
@@ -3723,6 +3768,127 @@ static inline const StageVertex &stageVertexAt(const VertexBuffer &vb,
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// Skinning (SHAPOGFX3D_SKIN)
+//
+// A skinned vertex is moved by the weighted sum of its joints' matrices (3 x
+// 4), applied to its position and its normal, which is then made unit length
+// again; a vertex with one joint takes its matrix as it is. A weight on a
+// joint beyond the matrices given is dropped and the others are scaled up to
+// make up for it (a vertex with none is left as stored). This is done when the
+// vertex is fetched, before the vertex stage, so the vertex cache keeps the
+// result and everything downstream (lights, vertex shaders, depth maps) sees
+// the moved vertex.
+
+#if SHAPOGFX3D_SKIN
+#if SHAPOGFX3D_FIXED_POINT
+static void skinVertex(VertexQ &v, const SkinVertex &s, const MatQ *joints,
+                       int count) {
+  // The matrix: Q18 rotation and scale, 16.16 translation
+  MatQ blend;
+  const MatQ *m = &blend;
+  if (!s.weights[1]) {  // one joint
+    if (!s.weights[0] || s.joints[0] >= count) return;
+    m = &joints[s.joints[0]];
+  } else {
+    int total = 0;
+    for (int i = 0; i < 4 && s.weights[i]; i++) {
+      if (s.joints[i] < count) total += s.weights[i];
+    }
+    if (!total) return;
+    for (int k = 0; k < 9; k++) blend.r[k] = 0;
+    for (int k = 0; k < 3; k++) blend.t[k] = 0;
+    for (int i = 0; i < 4 && s.weights[i]; i++) {
+      if (s.joints[i] >= count) continue;
+      // The weight in Q16: x 257 / 256 turns 255 into 65535
+      const int32_t w = total == 255 ? (int32_t)s.weights[i] * 257
+                                     : (int32_t)s.weights[i] * 65535 / total;
+      const MatQ &j = joints[s.joints[i]];
+      for (int k = 0; k < 9; k++) {
+        blend.r[k] += (int32_t)(arch::mul64(j.r[k], w) >> 16);
+      }
+      for (int k = 0; k < 3; k++) {
+        blend.t[k] += (int32_t)(arch::mul64(j.t[k], w) >> 16);
+      }
+    }
+  }
+  const int32_t px = v.p[0], py = v.p[1], pz = v.p[2];
+  const int32_t nx = v.n[0], ny = v.n[1], nz = v.n[2];
+  for (int r = 0; r < 3; r++) {
+    v.p[r] = clampFix(((arch::mul64(m->r[r], px) + arch::mul64(m->r[3 + r], py) +
+                        arch::mul64(m->r[6 + r], pz)) >>
+                       MAT_SHIFT) +
+                          m->t[r],
+                      INT32_MAX);
+  }
+  int64_t n[3];
+  for (int r = 0; r < 3; r++) {
+    n[r] = (arch::mul64(m->r[r], nx) + arch::mul64(m->r[3 + r], ny) +
+            arch::mul64(m->r[6 + r], nz)) >>
+           MAT_SHIFT;
+  }
+  int32_t q[3];
+  normalizeQ15(n[0], n[1], n[2], q);
+  v.n[0] = q[0];
+  v.n[1] = q[1];
+  v.n[2] = q[2];
+}
+#else
+static void skinVertex(Vertex &v, const SkinVertex &s, const mat4f *joints,
+                       int count) {
+  float blend[16];
+  const float *m = blend;
+  if (!s.weights[1]) {  // one joint
+    if (!s.weights[0] || s.joints[0] >= count) return;
+    m = joints[s.joints[0]].m;
+  } else {
+    int total = 0;
+    for (int i = 0; i < 4 && s.weights[i]; i++) {
+      if (s.joints[i] < count) total += s.weights[i];
+    }
+    if (!total) return;
+    for (int k = 0; k < 16; k++) blend[k] = 0.0f;
+    const float unit = 1.0f / (float)total;
+    for (int i = 0; i < 4 && s.weights[i]; i++) {
+      if (s.joints[i] >= count) continue;
+      const float w = (float)s.weights[i] * unit;
+      const float *j = joints[s.joints[i]].m;
+      for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 3; r++) blend[c * 4 + r] += w * j[c * 4 + r];
+      }
+    }
+  }
+  const vec3f p = v.position, n = v.normal;
+  v.position = {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+                m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+                m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]};
+  v.normal = normalize(vec3f{m[0] * n.x + m[4] * n.y + m[8] * n.z,
+                             m[1] * n.x + m[5] * n.y + m[9] * n.z,
+                             m[2] * n.x + m[6] * n.y + m[10] * n.z});
+}
+#endif
+
+// The input of the vertex stage for vertex i: as stageVertexAt(), moved by
+// its joints when the primitive is skinned
+static inline const StageVertex &skinnedVertexAt(const VertexBuffer &vb,
+                                                 uint16_t i,
+                                                 const PrimSetup &ps,
+                                                 StageVertex &tmp) {
+  const StageVertex &in = stageVertexAt(vb, i, &ps, tmp);
+  if (!ps.weights) return in;
+  if (&in != &tmp) tmp = in;
+  skinVertex(tmp, ps.weights[i], ps.skin, ps.joints);
+  return tmp;
+}
+#else
+static inline const StageVertex &skinnedVertexAt(const VertexBuffer &vb,
+                                                 uint16_t i,
+                                                 const PrimSetup &ps,
+                                                 StageVertex &tmp) {
+  return stageVertexAt(vb, i, &ps, tmp);
+}
+#endif  // SHAPOGFX3D_SKIN
+
 const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
                                             const PrimSetup &ps) {
   static const CachedVertex INVALID = {};  // ok == false: drops the triangle
@@ -3735,13 +3901,13 @@ const CachedVertex &Graphics3D::fetchVertex(const VertexBuffer &vb, uint16_t vi,
 #if SHAPOGFX3D_SHADER
     if (ps.mat->shader && ps.mat->shader->vertex) {
       StageVertex in;
-      shadeVertexCustom(stageVertexAt(vb, vi, &ps, in), vi, vb, ps, cv);
+      shadeVertexCustom(skinnedVertexAt(vb, vi, ps, in), vi, vb, ps, cv);
       cv.tag = vi;
       return cv;
     }
 #endif
     StageVertex tmp;
-    shadeVertex(stageVertexAt(vb, vi, &ps, tmp), ps, cv);
+    shadeVertex(skinnedVertexAt(vb, vi, ps, tmp), ps, cv);
     cv.tag = vi;
   }
   return cv;
@@ -3755,7 +3921,15 @@ bool Graphics3D::fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
     return false;
   }
   StageVertex tmp;
-  unlitVertex(stageVertexAt(vb, vi, nullptr, tmp), ps, out);
+  const StageVertex *in = &stageVertexAt(vb, vi, nullptr, tmp);
+#if SHAPOGFX3D_SKIN
+  if (ps.weights) {
+    if (in != &tmp) tmp = *in;
+    skinVertex(tmp, ps.weights[vi], ps.skin, ps.joints);
+    in = &tmp;
+  }
+#endif
+  unlitVertex(*in, ps, out);
   return true;
 }
 #endif
@@ -3888,6 +4062,34 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   (void)vb;
 #if SHAPOGFX3D_FIXED_POINT
   refreshFixed();
+#endif
+#if SHAPOGFX3D_SKIN
+  ps.weights = nullptr;
+  ps.joints = 0;
+  ps.skin = nullptr;
+  if (vb.weights && skin_) {
+#if SHAPOGFX3D_FIXED_POINT
+    // Converted once per setSkin(), like the current matrix (refreshFixed())
+    if (!skinQReady_) {
+      for (int j = 0; j < skinCount_; j++) {
+        const float *m = skin_[j].m;
+        MatQ &q = skinQ_[j];
+        for (int c = 0; c < 3; c++) {
+          for (int r = 0; r < 3; r++) {
+            q.r[c * 3 + r] = fToFix(m[c * 4 + r], MAT_SHIFT, INT32_MAX);
+          }
+        }
+        for (int r = 0; r < 3; r++) q.t[r] = fToFix(m[12 + r], FP_SHIFT, INT32_MAX);
+      }
+      skinQReady_ = true;
+    }
+    ps.skin = skinQ_;
+#else
+    ps.skin = skin_;
+#endif
+    ps.weights = vb.weights;
+    ps.joints = skinCount_;
+  }
 #endif
   ps.mat = mat;
   ps.tex = materialTexture(mat);

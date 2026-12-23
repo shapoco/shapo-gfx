@@ -49,12 +49,13 @@ Unused formats can be compiled out.
 - Fog, the depth of each pixel for post-processes such as depth of field, and
   depth maps drawn from a light for shadow maps (optional)
 - Static scene graphs with a visitor hook for animation
+- Drawing models converted from glTF, with skeletal (bone) animation
 
 ### Tools
 
 - `img2cpp`: converts images to C++ headers
 - `font2cpp`: converts TrueType fonts to C++ headers
-- `gltf2cpp`: converts glTF 2.0 models to C++ headers
+- `gltf2cpp`: converts glTF 2.0 models, skins and animations to C++ headers
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers
 
@@ -67,6 +68,7 @@ Live demos that run in the browser.
 [![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
 [![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
+[![3D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-rig3d.png)](https://shapoco.github.io/sgfx-examples/rig3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## Applications

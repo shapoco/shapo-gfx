@@ -15,5 +15,6 @@ The specification is split into chapters under [spec/](spec/):
 - [Custom shaders](spec/10_custom_shaders.md): vertex and span shaders of the 3D renderer, fog over them, reading depth maps
 - [Memory management](spec/11_memory_management.md): the arena, render contexts, stack, the memory of the depth features
 - [Rendering pipeline](spec/12_rendering_pipeline.md): `beginRender()`, `render()`, fog, depth output, depth of field, streaming, fixed-point vertex stage, placing the rasterization side
-- [Tools](spec/13_tools.md): img2cpp, gltf2cpp, dbones2cpp, svg2cpp
-- [Tests](spec/14_tests.md): what the test suite checks
+- [3D skeletal animation](spec/13_3d_skeletal_animation.md): skinning in the vertex stage, keyframe animation of scenes (`gfx3d::rig`)
+- [Tools](spec/14_tools.md): img2cpp, gltf2cpp, dbones2cpp, svg2cpp
+- [Tests](spec/15_tests.md): what the test suite checks

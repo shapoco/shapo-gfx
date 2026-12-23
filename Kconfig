@@ -214,6 +214,29 @@ menu "ShapoGFX"
                 Triangles are drawn into a depth map from another point of
                 view while the scene is built: shadow maps for span shaders.
 
+        config SHAPOGFX3D_SKIN
+            bool "Skinning (Graphics3D::setSkin())"
+            default n
+            help
+                The vertices of a buffer with weights are moved by joint
+                matrices (gfx3d/rig.hpp computes them from a pose).
+                Disabled, skinned meshes are drawn as stored.
+
+        config SHAPOGFX3D_SKIN_JOINTS
+            int "Joint matrices of setSkin() that are used"
+            range 1 256
+            default 64
+            help
+                With the fixed-point stage, a copy of them takes 48 bytes
+                each of the arena.
+
+        config SHAPOGFX3D_RIG
+            bool "Keyframe animation of 3D scenes (gfx3d/rig.hpp)"
+            default y
+            help
+                rig::Instance: poses of glTF animations. Disabled, init()
+                fails and nothing is linked.
+
         config SHAPOGFX3D_FIXED_POINT
             bool "Fixed-point vertex stage and setup"
             default n

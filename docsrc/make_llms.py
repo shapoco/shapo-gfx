@@ -75,13 +75,15 @@ DESCRIPTIONS = {
     "gfx3d/graphics3d": "the 3D context: scene building, camera, lights, materials, rendering "
     "in bands, statistics",
     "gfx3d/shapes": "the built-in shapes (cube, sphere, torus, ...)",
-    "gfx3d/scene": "meshes, nodes and static scene graphs, animation through a visitor",
+    "gfx3d/scene": "meshes, nodes and static scene graphs, skins, animation through a visitor",
     "gfx3d/shader": "custom vertex and span shaders",
     "gfx3d/depth": "fog, the depth output of render(), shadow-map depth maps, depth of field",
+    "gfx3d/rig": "3D skeletal animation: skinning, glTF keyframe animations, posing and "
+    "blending a rig::Instance",
     "gfx3d/math": "vectors and matrices, hashing and noise, projection helpers",
     "tools/img2cpp": "images to `Texture` headers, optionally compressed",
     "tools/font2cpp": "TrueType fonts to antialiased bitmap font headers",
-    "tools/gltf2cpp": "glTF 2.0 models to scene headers",
+    "tools/gltf2cpp": "glTF 2.0 models, skins and animations to scene headers",
     "tools/dbones2cpp": "DragonBones armatures to rig headers",
     "tools/svg2cpp": "SVG to vector pictures or animated rigs",
     "performance_tuning": "what to try when a program is too slow or out of memory, by "

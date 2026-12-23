@@ -256,6 +256,25 @@ static inline bool projectToScreen(const mat4f &viewProj, const vec3f &p, int w,
   return true;
 }
 
+// The inverse of projectToScreen(): the ray through the screen position (x,
+// y) for viewProj and a screen of w x h pixels, its origin on the near plane
+// and its unit direction, in the space viewProj maps from (the world, for
+// projection x view). For finding what a tap points at. False when viewProj
+// cannot be inverted.
+static inline bool screenToRay(const mat4f &viewProj, float x, float y, int w,
+                               int h, vec3f &origin, vec3f &dir) {
+  if (w <= 0 || h <= 0) return false;
+  const mat4f inv = viewProj.inverse();
+  const float nx = x / (float)w * 2.0f - 1.0f, ny = 1.0f - y / (float)h * 2.0f;
+  float wn, wf;
+  const vec3f n = inv.transformPoint4({nx, ny, -1.0f}, wn);
+  const vec3f f = inv.transformPoint4({nx, ny, 1.0f}, wf);
+  if (!(std::fabs(wn) > 1e-20f) || !(std::fabs(wf) > 1e-20f)) return false;
+  origin = n * (1.0f / wn);
+  dir = normalize(f * (1.0f / wf) - origin);
+  return dir.x != 0.0f || dir.y != 0.0f || dir.z != 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // Environment maps (MaterialFlags::ENV_MAP)
 //

@@ -48,6 +48,9 @@ defaulted inside `src/` (`src/gfx2d/internal.hpp`, `src/gfx3d/gfx3d.cpp`, the
 | `SHAPOGFX3D_FOG` | 0 | Fog (see [Fog](09_scene_construction.md#fog-shapogfx3d_fog)). 0 ignores `enableFog()` and `enableFogExp()` |
 | `SHAPOGFX3D_DEPTH_OUTPUT` | 0 | The depth output of `render()` and of streaming (see [Depth output](12_rendering_pipeline.md#depth-output-shapogfx3d_depth_output)). 0 ignores `DepthOutput` and `StreamConfig::depth` |
 | `SHAPOGFX3D_DEPTH_MAP` | 0 | Depth maps drawn while the scene is built, for shadow maps (see [Depth maps](09_scene_construction.md#depth-maps-shapogfx3d_depth_map)). 0 makes `beginDepthMap()` do nothing |
+| `SHAPOGFX3D_SKIN` | 0 | Skinning: vertex buffers with `VertexBuffer::weights` moved by the joint matrices of `setSkin()` (see [3D skeletal animation](13_3d_skeletal_animation.md#skinning-shapogfx3d_skin)). 0 ignores both, and skinned meshes are drawn in their bind pose |
+| `SHAPOGFX3D_SKIN_JOINTS` | 64 | Joint matrices of `setSkin()` that are used (1..256); the fixed-point build keeps their conversion in the arena, 48 bytes each |
+| `SHAPOGFX3D_RIG` | 1 | Keyframe animation of 3D scenes (`gfx3d/rig.hpp`); 0 removes it (`rig::Instance::init()` returns false, the rest does nothing) |
 | `SHAPOGFX3D_STACK_DEPTH` | 16 | Levels of the matrix stack (`pushState()`) |
 | `SHAPOGFX3D_VCACHE_SIZE` | 64 | Entries of the vertex cache (power of two) |
 | `SHAPOGFX3D_LAYER_MAX` | 8 | Layers a scene can hold (1..128) |
@@ -108,6 +111,7 @@ scene data written for the full renderer still compiles and draws.
 | `SHAPOGFX3D_FOG` (off by default) | No fog |
 | `SHAPOGFX3D_DEPTH_OUTPUT` (off by default) | Nothing; `render()` writes no depth |
 | `SHAPOGFX3D_DEPTH_MAP` (off by default) | Nothing; a `DepthMap` stays as the application left it and `DepthMapWalker` reads it as such |
+| `SHAPOGFX3D_SKIN` (off by default) | Skinned meshes stay in their bind pose |
 
 ### Record sizes
 
