@@ -437,18 +437,21 @@ void testDepthOfField() {
   if (TARGET == Pf::RGB444) return;
   constexpr bool SWAPPED = TARGET == Pf::RGB565_SWAPPED;
   auto logical = [](uint16_t raw) { return SWAPPED ? g2::bswap16(raw) : raw; };
-  // An odd region at an odd column of rows of SW pixels; the margins in
+  // Regions at an odd column of rows of SW pixels; the margins in
   // another buffer than the region, as a renderer of strips gives them
-  constexpr int RW = 37, RH = 11, X0 = 3, SW = 45, MMAX = 8;
-  static uint16_t region[RH * SW], margins[2 * MMAX * SW], before[(RH + 2 * MMAX) * SW];
-  alignas(4) static uint16_t depth[RH * (RW + 1)];
+  constexpr int WMAX = 37, HMAX = 11, X0 = 3, SW = 45, MMAX = 8;
+  static uint16_t region[HMAX * SW], margins[2 * MMAX * SW], before[(HMAX + 2 * MMAX) * SW];
+  alignas(4) static uint16_t depth[HMAX * (WMAX + 1)];
   static uint32_t work[4096];
   uint32_t seed = 7;
   auto rnd = [&]() { return seed = seed * 1664525u + 1013904223u, seed >> 8; };
   bool exact = true, flatOk = true, unread = true;
-  // (an odd stride of the depth, and an even one)
-  for (int pass = 0; pass < 6; pass++) {
-    const int size = 1 + pass % 3, DS = pass < 3 ? RW : RW + 1;
+  // (a stride of the depth equal to the width and a larger one; then an even
+  // height, an even width, both)
+  for (int pass = 0; pass < 15; pass++) {
+    const int kind = pass / 3, size = 1 + pass % 3;
+    const int RW = kind >= 3 ? WMAX - 1 : WMAX, RH = kind == 2 || kind == 4 ? HMAX - 1 : HMAX;
+    const int DS = kind == 0 ? RW : RW + 1;
     g3::DepthOfField dof;
     dof.size = size;
     dof.focus = 10, dof.aperture = 2, dof.scale = 256;
@@ -466,7 +469,7 @@ void testDepthOfField() {
       CHECK_EQ(z.weights[(12 * 256) >> g3::DepthOfField::LUT_SHIFT], 0);
       CHECK(z.weights[(14 * 256) >> g3::DepthOfField::LUT_SHIFT] > 0);
     }
-    uint16_t *rows[RH + 2 * MMAX];
+    uint16_t *rows[HMAX + 2 * MMAX];
     for (int i = 0; i < RH + 2 * m; i++) {
       rows[i] = i < m ? margins + i * SW : (i < m + RH ? region + (i - m) * SW : margins + (i - RH) * SW);
     }
@@ -521,14 +524,14 @@ void testDepthOfField() {
       }
     // Rows it does not read: the margins' odd ones, those from readRows() on
     {
-      static uint16_t result[RH * SW];
+      static uint16_t result[HMAX * SW];
       std::memcpy(result, region, sizeof(region));
       for (int i = 0; i < RH + 2 * m; i++) std::memcpy(rows[i], before + i * SW, SW * 2);
       const int readRows = dof.readRows(RH);
       CHECK(readRows <= RH + 2 * m);
       for (int i = 0; i < RH + 2 * m; i++) {
         const bool margin = i < m || i >= m + RH;
-        if ((margin && (i & 1)) || i >= readRows) {
+        if (margin && ((i & 1) || i >= readRows)) {
           for (int x = 0; x < SW; x++) rows[i][x] = (uint16_t)rnd();
         }
       }

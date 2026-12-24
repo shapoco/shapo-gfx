@@ -297,6 +297,14 @@ and a 1-pixel line costs as much as a quad.
   grassland3d on the CoreS3: a terrain with a quarter of the triangles gained 4 fps in the slow scenes, and culling cells by the exact view planes removed 23% of the triangles.
 - **Share vertices through the vertex cache.** Indexed primitives reuse the shaded vertex for repeated indices within the cache (64 entries);
   strips and separate triangles shade shared vertices again (``SHAPOGFX3D_VCACHE_SIZE``, "Memory" in :doc:`gfx3d/concepts`).
+- **Put the triangles in the order of the vertex cache.** The cache is direct-mapped, so vertices whose numbers share the low bits evict each other.
+  ``gltf2cpp`` orders triangles and vertices for it since 1.30.0 ("Vertex Order" in :doc:`tools/gltf2cpp`): convert older headers again.
+  A skinned horse of 939 triangles needed 727 vertices computed instead of 1883; in a demo with several such horses on the CoreP4X,
+  putting them into the scene took 14.6 instead of 21.4 ms in a close-up and 10.1 instead of 13.5 ms in a wide view.
+  This does more than a larger cache: with 256 entries the horse in its old order still needed 1555.
+  demo3d's snowy mountain, whose models went from 1682 to 657 vertices computed, spends 21 to 23% less in ``update()`` on every board
+  (CYD 12.0 → 9.5 ms, RP2350 8.3 → 6.4 ms) and gained 1 to 2 fps; its other scenes, whose models were in a good order already, did not change.
+  Meshes that share no vertices (flat shading, a seam at every edge) gain nothing.
 - **Pipeline the update and the drawing.** With two ``Graphics3D`` instances (two arenas), one core builds frame N+1 while the other draws frame N and then joins in.
   grassland3d on the CoreP4X: 33-38 → 41-49 fps; touch input shows one frame later (:doc:`samples`).
 - **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
@@ -345,7 +353,13 @@ Textured pixels are slow
 - **Keep often read textures in RAM** on chips with a small flash cache (RP2040 / RP2350, see above). On the ESP32-P4 with the 256 KB L2, textures in PSRAM were as fast as in internal RAM.
 - **Accelerators:** ``SHAPOGFX3D_RP2_INTERP`` (RP2, default on) computes texel addresses with the interpolator; ``SHAPOGFX_PIE`` (ESP32-S3 / P4, default on)
   vectorizes 16-bit texture spans (demo3d render 5-7% faster).
-- Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction, skipping alpha-0 texels early.
+- **Lay a texture larger than the cache out along the screen's rows.** Spans run horizontally; where that is down a column of the texture, every pixel reads
+  another cache line. A close-up of a horse on the CoreP4X (256 KB L2, RGB565 texture in PSRAM, both cores' drawing time per frame at 480x480),
+  with the same picture drawn from the texture and from its transpose: 1024x1024 (2 MB) 68 and 101 ms, 512x512 62 and 67 ms,
+  256x256 (128 KB, fits the cache) 60.5 and 61 ms. Turn the UV layout so that the direction that is mostly horizontal on the screen runs along u.
+- **Use a texture no finer than the screen shows.** In the same close-up halving the 1024x1024 texture saved 6 ms even in the good direction.
+- Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction where they fit the L2 cache
+  (larger ones: see above), skipping alpha-0 texels early.
 
 Custom shaders are slow
 --------------------------------------------------------------------------------
@@ -412,6 +426,15 @@ depth of field 22.6, all three 13.8 fps; at 320 x 240: CoreS3 22.2 → 11.0, CYD
 - **Render only the margin rows the blur reads** (``DepthOfField::readRows()``): the even ones, 2 above a band and 1 below for ``size = 2``.
   With strips of 16 rows on the CoreS3 the margins (rendered twice, once for the band above or below) and the depth output were the larger part
   of the cost: 5.4 ms and 2.7 ms against 6.3 ms for the filter, before rendering every other margin row only.
+- **Take the margin rows from the frame before.** Keep the rows a neighboring strip will need (for ``size = 2`` rows 0, h - 4 and h - 2 of each strip,
+  copied before the blur) and read the neighbors' of the last frame instead of rendering them; render them as usual in the first frame after a cut.
+  They are one frame old, which touches only blurred pixels at the strips' edges. In a demo on the CoreP4X (480x480, strips of 24 rows)
+  the margins fell from 11.9 to 0.95 ms a frame (both cores together) and the frame rate rose from 14.4 to 15.6 fps; no seams were seen in it,
+  but fast motion was not tried. Most of the 11.9 ms is the drawing of the 57 rows, not the walk over the scene that each ``render()`` call begins with:
+  a margin row cost 1.2 to 1.3 times a row of a strip.
+- **Use** ``size = 2``. It has a path of its own since 1.30.0 that blends two rows at once and gives the same picture as before with less working memory
+  (3840 instead of 9136 bytes for 480x24): 28.6 → 23.7, 32.6 → 27.9 and 28.3 → 22.9 ms a frame (both cores) in three close-ups on the CoreP4X.
+  Weights of 32 instead of 64 steps would have saved 1 to 2 ms more and were left out for the picture.
 - **Point-sample the half resolution.** Taking the first pixel of each 2 x 2 instead of the mean of 2 brought the downsampling and the row blur from
   6 to 4.3 ms on the CoreP4X (where the strip it reads lies in PSRAM); the box blur after it hides the difference. On the CoreP4X the rest of the
   filter is the column blur 1.8 ms and the blend 5.9 ms; the blend is the pixels that are blended at all, so depth3d keeps a ``zone`` in focus.

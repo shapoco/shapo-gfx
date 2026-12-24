@@ -61,7 +61,7 @@ silences `-Wmissing-field-initializers`. `setFont(&fonts::<name>)` takes it.
 
 ```
 bin/gltf2cpp [--namespace NS] [--vertex-format float|packed] [--texformat auto|...] [--dither D] [--key-color C] [--max-texture-size N] [--no-resize-pot]
-             [--max-influences N] [--rotation-tolerance DEG] [--translation-tolerance U] [--scale-tolerance S] [--anim-rate R] input.gltf|glb output.hpp
+             [--max-influences N] [--rotation-tolerance DEG] [--translation-tolerance U] [--scale-tolerance S] [--anim-rate R] [--no-optimize] input.gltf|glb output.hpp
 ```
 
 Emits, inside a namespace named after the file, `tex<i>` textures, `mat<i>` (and
@@ -89,6 +89,14 @@ glTF point and line modes map to `POINTS` / `LINES` / `LINE_LOOP` / `LINE_STRIP`
 normals are generated for them). Oversized index ranges and out-of-range indices are
 reported and skipped, so the generated data always satisfies the renderer's invariants.
 All glTF primitive modes are supported.
+
+Unless `--no-optimize` is given, vertices whose generated data is equal (weights and
+tangents included) are merged, and the vertices are numbered in the order of use, so that the
+renderer's direct-mapped vertex cache (counted with 64 entries) computes fewer of them.
+The triangles of `TRIANGLES` primitives are also reordered (greedily, those sharing the
+most recent vertices first), except where their order shows: a material that blends or an ARGB4444
+texture. The file's order stays where neither saves a computed vertex. The tool prints
+the number of vertices computed before and after.
 
 Skins and animations (see [3D skeletal animation](13_3d_skeletal_animation.md)):
 

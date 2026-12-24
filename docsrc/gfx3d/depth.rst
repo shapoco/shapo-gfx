@@ -109,6 +109,7 @@ The blur reads ``margin()`` rows above and below the region, given as row pointe
 that they may lie apart from it: the region drawn straight into a strip, the margins
 rendered into a buffer of their own. Only the even rows of the margins below
 ``readRows(h)`` are read; render those alone. The depth is the region's alone.
+``work`` takes ``workBytes(w, h)`` bytes: 3840 for ``size = 2`` and a width of 480, whatever the height.
 
 .. code-block:: cpp
 

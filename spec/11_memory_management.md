@@ -87,7 +87,8 @@ application's.
 - Depth map: `width x height x 2` bytes, plus `tileBytes()` (4 bytes per 8 x 8
   texels) for its tiles. It is read at random by the span shaders, so it belongs in
   the fastest memory that holds it.
-- `depthOfField()`: its `work` (`workBytes(w, h)`: the half-resolution image of the
-  region and its margins, 2 bytes per 4 pixels, and a row of sums), the application's;
+- `depthOfField()`: its `work` (`workBytes(w, h)`: for `size` 2 four
+  half-resolution rows, 8 bytes per pixel of width; else the half-resolution image of
+  the region and its margins, 2 bytes per 4 pixels, and a row of sums), the application's;
   the margins' rows are the application's too. `DepthOfField` holds its table of
   weights (1 KB).

@@ -26,6 +26,12 @@ as NODE_<NAME> constants and the animations as anim_<name>, ANIM_<NAME> and
 the table `animations`. Morph targets are not supported (dropped with a
 warning).
 
+Vertices that come out the same are merged, and the triangles are put in an
+order in which the renderer's vertex cache computes few vertices twice, the
+vertices numbered in the order of use (--no-optimize keeps the file's order).
+Primitives that blend or have a texture with alpha keep the order of their
+triangles, which shows in the picture.
+
 Example:
   gltf2cpp model.glb model.hpp
   gltf2cpp --texformat argb4444 --dither diffusion --namespace assets model.gltf model.hpp
@@ -35,6 +41,7 @@ Example:
 
 import argparse
 import base64
+import heapq
 import io
 import math
 import os
@@ -303,6 +310,93 @@ def pick_rate(times, forced):
 
 
 # ---------------------------------------------------------------------------
+# Vertex order
+
+VCACHE_SIZE = 64  # the default of SHAPOGFX3D_VCACHE_SIZE (direct-mapped)
+
+
+def cache_misses(indices):
+    """The vertices the renderer computes for these indices."""
+    tags = [-1] * VCACHE_SIZE
+    misses = 0
+    for v in indices:
+        if tags[v % VCACHE_SIZE] != v:
+            tags[v % VCACHE_SIZE] = v
+            misses += 1
+    return misses
+
+
+def order_triangles(indices):
+    """The same triangles, those that share vertices with the last ones first."""
+    recent_max = 28  # vertices whose triangles are candidates
+    age_max = VCACHE_SIZE - 4  # vertices numbered longer ago count as lost
+    tris = [tuple(indices[i : i + 3]) for i in range(0, len(indices) - 2, 3)]
+    uses = {}
+    for i, t in enumerate(tris):
+        for v in t:
+            uses.setdefault(v, set()).add(i)
+    number = {}  # vertex -> its place in the order of use
+    used = []
+    done = [False] * len(tris)
+
+    def valence(i):
+        return sum(len(uses[v]) for v in tris[i])
+
+    # Where nothing is adjacent: the triangle with the fewest neighbors left.
+    # The keys only fall, and each fall pushes a new entry
+    starts = [(valence(i), i) for i in range(len(tris))]
+    heapq.heapify(starts)
+    out = []
+    for _ in tris:
+        pool = {i for v in used[-recent_max:] for i in uses[v]}
+        if pool:
+            def cost(i):
+                ages = [len(used) - number[v] if v in number else 0 for v in tris[i]]
+                lost = sum(v not in number or a > age_max for v, a in zip(tris[i], ages))
+                return (lost, -max(ages), valence(i), i)
+            best = min(pool, key=cost)
+        else:
+            while done[starts[0][1]]:
+                heapq.heappop(starts)
+            best = heapq.heappop(starts)[1]
+        done[best] = True
+        touched = set()
+        for v in tris[best]:
+            uses[v].discard(best)
+            touched |= uses[v]
+            if v not in number:
+                number[v] = len(used)
+                used.append(v)
+        for i in touched:
+            heapq.heappush(starts, (valence(i), i))
+        out += tris[best]
+    return out
+
+
+def optimize_vertices(keys, indices, reorder):
+    """Merges vertices of equal keys, orders the triangles (`reorder`) and numbers
+    the vertices in the order of use, where that lets the renderer compute fewer
+    of them. Returns the vertices to keep, in their new order, and the indices."""
+    first = {}
+    same = [first.setdefault(k, i) for i, k in enumerate(keys)]
+    merged = [same[v] for v in indices]
+
+    def numbered(order):
+        number = {}
+        for v in order:
+            number.setdefault(v, len(number))
+        return list(number), [number[v] for v in order]
+
+    # The first of the best: as the file has it, numbered anew, ordered
+    kept = sorted(set(merged))
+    place = {v: i for i, v in enumerate(kept)}
+    candidates = [(kept, [place[v] for v in merged]), numbered(merged)]
+    if reorder:
+        candidates.append(numbered(order_triangles(merged)))
+    return min(candidates, key=lambda c: cache_misses(c[1]))
+
+
+# ---------------------------------------------------------------------------
 # Code generation
 
 class Generator:
@@ -313,9 +407,11 @@ class Generator:
         self.out = []
         self.textures = {}       # image index -> (var name, has_alpha)
         self.materials = {}      # (material index or None, vertex_color) -> var name
+        self.ordered = set()     # materials whose triangles must keep their order
         self.mesh_vars = {}      # mesh index -> var name
         self.node_vars = {}      # node index -> var name
-        self.stats = {"textures": 0, "vertices": 0, "indices": 0, "bytes": 0}
+        self.stats = {"textures": 0, "vertices": 0, "indices": 0, "bytes": 0,
+                      "computed_before": 0, "computed": 0}
         self.format_version = 1  # the MODEL_FORMAT_VERSION the output needs
         self.skin_vars = {}      # skin index -> var name
         self.extent = 0.0        # the largest extent of a mesh (tolerances)
@@ -419,6 +515,8 @@ class Generator:
             self.format_version = max(self.format_version, 3)
         self.w("};")
         self.materials[key] = name
+        if blend != "NONE" or (tex and tex[1]):
+            self.ordered.add(name)
         return name
 
     # --- meshes ---------------------------------------------------------------
@@ -497,33 +595,26 @@ class Generator:
                 if acc.componentType != 5126 and not acc.normalized:
                     colors = colors / COMPONENT_MAX[acc.componentType]
             pname = f"{name}Prim{pi}"
-            self.w()
-            self.w(f"// mesh {mesh_index} primitive {pi}: {count} vertices, {len(indices)} indices")
+            mat = self.material(prim.material, colors is not None)
             packed = self.args.vertex_format == "packed"
             vertex_bytes = ((16 if packed else 36) + (4 if tangents is not None else 0)
                             + (8 if skin_weights is not None else 0))
-            tangent_ref = ""
+            # One line per vertex of each array
+            weight_lines = tangent_lines = None
             if skin_weights is not None:
-                self.w(f"static const g3::SkinVertex {pname}Weights[] = {{")
-                for js, ws in skin_weights:
-                    self.w(f"  {{{{{js[0]}, {js[1]}, {js[2]}, {js[3]}}}, {{{ws[0]}, {ws[1]}, {ws[2]}, {ws[3]}}}}},")
-                self.w("};")
+                weight_lines = [f"  {{{{{js[0]}, {js[1]}, {js[2]}, {js[3]}}}, {{{ws[0]}, {ws[1]}, {ws[2]}, {ws[3]}}}}},"
+                                for js, ws in skin_weights]
                 self.format_version = max(self.format_version, 4)
             if tangents is not None:
-                self.w(f"static const g3::PackedTangent {pname}Tangents[] = {{")
-                for i in range(count):
-                    t = tangents[i]
+                tangent_lines = []
+                for t in tangents:
                     q = [clamp_int(round(v * 127), -127, 127) for v in t[:3]]
-                    self.w(f"  {{{{{q[0]}, {q[1]}, {q[2]}}}, {-127 if t[3] < 0 else 127}}},")
-                self.w("};")
-                tangent_ref = f", {pname}Tangents"
+                    tangent_lines.append(f"  {{{{{q[0]}, {q[1]}, {q[2]}}}, {-127 if t[3] < 0 else 127}}},")
                 self.format_version = max(self.format_version, 3)
-            if skin_weights is not None:
-                tangent_ref = (tangent_ref or ", nullptr") + f", {pname}Weights"
+            vertex_lines = []
             if packed:
                 qpos, pscale, pbias = quantize_positions(pos)
                 uv_clamped = False
-                self.w(f"static const g3::PackedVertex {pname}Vertices[] = {{")
                 for i in range(count):
                     q = qpos[i]
                     n = [clamp_int(round(v * 127), -127, 127) for v in nrm[i]]
@@ -537,21 +628,14 @@ class Generator:
                         rgb = [int(round(max(0.0, min(1.0, v)) * 255)) for v in colors[i][:3]]
                     else:
                         rgb = [255, 255, 255]
-                    self.w(
+                    vertex_lines.append(
                         f"  {{{{{q[0]}, {q[1]}, {q[2]}}}, {{{tq[0]}, {tq[1]}}}, "
                         + f"{{{n[0]}, {n[1]}, {n[2]}}}, {{{rgb[0]}, {rgb[1]}, {rgb[2]}}}}},"
                     )
-                self.w("};")
                 if uv_clamped:
                     warn(f"mesh {mesh_index} primitive {pi}: texture coordinates outside the "
                          "packed range of -32..32 were clamped; use --vertex-format float")
-                self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, nullptr, {pname}Vertices, nullptr,")
-                self.w(
-                    f"    {{{fmt_float(pscale[0])}, {fmt_float(pscale[1])}, {fmt_float(pscale[2])}}},"
-                    + f" {{{fmt_float(pbias[0])}, {fmt_float(pbias[1])}, {fmt_float(pbias[2])}}}{tangent_ref}}};"
-                )
             else:
-                self.w(f"static const g3::Vertex {pname}Vertices[] = {{")
                 for i in range(count):
                     p = pos[i]
                     n = nrm[i]
@@ -563,13 +647,49 @@ class Generator:
                         color = f"0x{rgba[0]:02X}{rgba[1]:02X}{rgba[2]:02X}{rgba[3]:02X}u"
                     else:
                         color = "0xFFFFFFFFu"
-                    self.w(
+                    vertex_lines.append(
                         "  {{"
                         + f"{fmt_float(p[0])}, {fmt_float(p[1])}, {fmt_float(p[2])}}}, "
                         + f"{{{fmt_float(n[0])}, {fmt_float(n[1])}, {fmt_float(n[2])}}}, "
                         + f"{{{fmt_float(t[0])}, {fmt_float(t[1])}}}, {color}}},"
                     )
+            if mode in TRIANGLE_MODES:
+                self.stats["computed_before"] += cache_misses(indices)
+            if not self.args.no_optimize and indices:
+                keys = list(zip(*[a for a in (vertex_lines, weight_lines, tangent_lines) if a is not None]))
+                kept, indices = optimize_vertices(keys, indices, mode == 4 and mat not in self.ordered)
+                count = len(kept)
+                vertex_lines = [vertex_lines[i] for i in kept]
+                weight_lines = weight_lines and [weight_lines[i] for i in kept]
+                tangent_lines = tangent_lines and [tangent_lines[i] for i in kept]
+            if mode in TRIANGLE_MODES:
+                self.stats["computed"] += cache_misses(indices)
+
+            self.w()
+            self.w(f"// mesh {mesh_index} primitive {pi}: {count} vertices, {len(indices)} indices")
+
+            def array(type_name, suffix, lines):
+                self.w(f"static const g3::{type_name} {pname}{suffix}[] = {{")
+                self.out.extend(lines)
                 self.w("};")
+
+            tangent_ref = ""
+            if weight_lines is not None:
+                array("SkinVertex", "Weights", weight_lines)
+            if tangent_lines is not None:
+                array("PackedTangent", "Tangents", tangent_lines)
+                tangent_ref = f", {pname}Tangents"
+            if weight_lines is not None:
+                tangent_ref = (tangent_ref or ", nullptr") + f", {pname}Weights"
+            if packed:
+                array("PackedVertex", "Vertices", vertex_lines)
+                self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, nullptr, {pname}Vertices, nullptr,")
+                self.w(
+                    f"    {{{fmt_float(pscale[0])}, {fmt_float(pscale[1])}, {fmt_float(pscale[2])}}},"
+                    + f" {{{fmt_float(pbias[0])}, {fmt_float(pbias[1])}, {fmt_float(pbias[2])}}}{tangent_ref}}};"
+                )
+            else:
+                array("Vertex", "Vertices", vertex_lines)
                 if tangent_ref:
                     self.w(f"static const g3::VertexBuffer {pname}Vb = {{{count}, {pname}Vertices, nullptr, nullptr,")
                     self.w(f"    {{1.0f, 1.0f, 1.0f}}, {{0.0f, 0.0f, 0.0f}}{tangent_ref}}};")
@@ -579,7 +699,6 @@ class Generator:
             for i in range(0, len(indices), 16):
                 self.w("  " + ", ".join(str(v) for v in indices[i : i + 16]) + ",")
             self.w("};")
-            mat = self.material(prim.material, colors is not None)
             prim_entries.append(
                 f"  {{g3::PrimitiveType::{MODES[mode]}, 0, {len(indices)}, &{pname}Vb, {pname}Indices, &{mat}}},"
             )
@@ -930,6 +1049,8 @@ def main():
                     help="animation keys: how far a scale may be off")
     ap.add_argument("--anim-rate", type=int, default=None,
                     help="ticks per second of the animations (default: picked from the key times)")
+    ap.add_argument("--no-optimize", action="store_true",
+                    help="keep the vertices and the triangles as the file has them")
     args = ap.parse_args()
 
     input_path = os.path.abspath(args.input)
@@ -949,6 +1070,9 @@ def main():
     st = gen.stats
     print(f"Generated {args.output}: {len(gltf.meshes or [])} meshes, {len(gltf.nodes or [])} nodes, "
           f"{st['vertices']} vertices, {st['textures']} textures, ~{st['bytes']} bytes")
+    if st["computed"] < st["computed_before"]:
+        print(f"  vertices computed for the triangles (cache of {VCACHE_SIZE}): "
+              f"{st['computed']} instead of {st['computed_before']}")
     if gltf.animations:
         print(f"  {len(gltf.animations)} animations: {gen.anim_keys[1]} of {gen.anim_keys[0]} keys kept")
 

@@ -25,6 +25,8 @@
 #include "data/test_image_rgb565_swapped_keyed.hpp"
 #include "data/test_model.hpp"
 #include "data/test_model_packed.hpp"
+#include "data/test_order.hpp"
+#include "data/test_order_raw.hpp"
 #include "data/test_rig.hpp"
 #include "data/test_rig_keyed.hpp"
 #include "data/test_vg.hpp"
@@ -364,6 +366,53 @@ static void testGltf2cpp() {
   int spun = renderScene(r, b, &spin);
   CHECK(spun > 0);
   CHECK(std::memcmp(a.pixels(), b.pixels(), a.bytes()) != 0);
+}
+
+// The vertices a cache of 64 direct-mapped entries computes for an index array
+static int cacheMisses(const g3::Primitive &p) {
+  int tags[64], n = 0;
+  for (int &t : tags) t = -1;
+  for (int i = 0; i < p.indexCount; i++) {
+    int &t = tags[p.indices[i] & 63];
+    if (t != p.indices[i]) t = p.indices[i], n++;
+  }
+  return n;
+}
+
+// gltf2cpp merges equal vertices and orders the triangles of opaque
+// primitives by the vertex cache: the same picture from fewer vertices
+static void testVertexOrder() {
+  const g3::Primitive &opaque = test_order::node_Opaque.mesh->primitives[0];
+  const g3::Primitive &blend = test_order::node_Blend.mesh->primitives[0];
+  const g3::Primitive &opaqueRaw = test_order_raw::node_Opaque.mesh->primitives[0];
+  const g3::Primitive &blendRaw = test_order_raw::node_Blend.mesh->primitives[0];
+  constexpr int TRIS = 12 * 12 * 2, SHARED = 13 * 13;
+  CHECK_EQ(opaqueRaw.vertexBuffer->vertexCount, TRIS * 3);
+  CHECK_EQ(opaque.vertexBuffer->vertexCount, SHARED);
+  CHECK_EQ(blend.vertexBuffer->vertexCount, SHARED);
+  CHECK_EQ(opaque.indexCount, TRIS * 3);
+  CHECK_EQ(cacheMisses(opaqueRaw), TRIS * 3);
+  CHECK(cacheMisses(opaque) <= SHARED * 5 / 4);
+  // What blends keeps the order of its triangles, corner by corner
+  CHECK_EQ(blend.indexCount, blendRaw.indexCount);
+  bool same = true;
+  for (int i = 0; i < blend.indexCount; i++) {
+    const g3::Vertex &a = blend.vertexBuffer->vertices[blend.indices[i]];
+    const g3::Vertex &b = blendRaw.vertexBuffer->vertices[blendRaw.indices[i]];
+    if (std::memcmp(&a, &b, sizeof a) != 0) same = false;
+  }
+  CHECK(same);
+
+  g3::Graphics3D r;
+  r.init(96, 64, arena, sizeof(arena));
+  g2::OwnedSurface a = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, 96, 64);
+  g2::OwnedSurface b = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, 96, 64);
+  const int triA = renderSceneOf(r, a, test_order::scene, nullptr);
+  CHECK_EQ(r.getStats().badIndices, 0);
+  const int triB = renderSceneOf(r, b, test_order_raw::scene, nullptr);
+  CHECK(triA > TRIS);
+  CHECK_EQ(triA, triB);
+  CHECK(std::memcmp(a.pixels(), b.pixels(), a.bytes()) == 0);
 }
 
 // A chain deeper than the state stack is cut off and counted, without crashing
@@ -864,5 +913,6 @@ void testTools() {
 #endif
   testGltf2cpp();
   testPackedVertices();
+  testVertexOrder();
   testDeepTree();
 }

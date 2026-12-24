@@ -276,7 +276,8 @@ float and fixed-point builds).
   own, and with tiles it gives the levels without, pixel by pixel, over thousands of
   spans at random slopes and depths near those of the map, edges included.
 - `depthOfField()`: against a reference computed by the definition, for each `size`,
-  with the margins in another buffer than the region, an odd region at an odd column,
+  with the margins in another buffer than the region, regions of odd and even width and
+  height at an odd column,
   random colors and depths (some in focus, one without depth), a depth stride odd and
   even; the rows it does not read (the margins' odd ones, those
   from `readRows()` on) changed without changing the result; a plain color left as it
@@ -289,6 +290,11 @@ generated from them in both vertex forms. The tests verify the generated texture
 against the source pixels, that the packed model renders like the float one, and the
 generated scene graph (names, hierarchy, transforms, generated normals, traversal,
 visitor skipping and animation, deep-tree cut-off).
+Vertex order: `test/tools/make_test_order.py` makes two grids of shuffled triangles that
+share no vertex, one opaque and one that blends, converted as usual and with
+`--no-optimize`. The equal vertices are merged, the opaque grid needs at most a
+quarter more vertices computed (a cache of 64 entries) than it has, the blended one keeps its
+triangles corner by corner, and both headers draw the same pixels.
 Compressed images (`img2cpp --compress`): the headers of a small and a larger image
 in two formats expand to exactly the pixels of the uncompressed headers (fixed,
 dynamic and, at level 0, stored blocks) without touching guard bytes around the

@@ -199,7 +199,10 @@ rows of `w` pixels in place, by the depth of each pixel, in two layers. The regi
 resolution, each half-resolution pixel being the first pixel of its 2 x 2 (the even
 rows alone are read), and blurred there by a box of 2^`size` half-resolution pixels
 each way (columns and rows -2^(`size`-1) .. 2^(`size`-1) - 1; the region's edge columns
-repeated; rows from the margins), with running sums. Each pixel is then blended from
+repeated; rows from the margins). Sizes 1 and 3 use running sums over the whole
+half-resolution image; size 2 adds the four values up anew, holds only the four
+half-resolution rows under the box and blends two rows of the region at once, the four
+pixels of a blurred one sharing its color, for the picture the sums would give. Each pixel is then blended from
 its own color towards the blurred color of the half-resolution pixel it lies in, by
 the weight of its depth `d` (in view-space units: the depth divided by `scale`):
 `aperture` x (|`d` - `focus`| / `d` - `zone`), from 0 to 1, in 64ths; pixels of weight 0
@@ -212,7 +215,8 @@ region to `margin()` below it, which may lie in different buffers (the region in
 strip being drawn, the margins rendered elsewhere); the region's pixels are
 `rows[margin() + y][x .. x + w)`. Only the even `i` below `readRows(h)` are read
 (`2 x ((n + h - 1) / 2 + n / 2 - 1) + 1` with `n = 2^size`): the other rows need not be
-rendered. `format` is RGB565 or RGB565_SWAPPED; other formats are left as they are.
+rendered. Where the screen ends, a margin's row may point at the region's row next to it.
+`format` is RGB565 or RGB565_SWAPPED; other formats are left as they are.
 `depth[0]` is the depth of the region's first pixel, `stride` elements per row, the
 region's rows alone. `work` holds `workBytes(w, h)` bytes, 4-byte aligned.
 The function is in `src/gfx3d/depth_of_field.cpp` and needs no feature of the

@@ -15,6 +15,11 @@ namespace g3 = shapoco::gfx3d;
 static_assert(g3::MODEL_FORMAT_VERSION >= 4,
               "this header needs a newer ShapoGFX (gfx3d.hpp MODEL_FORMAT_VERSION)");
 
+static const g3::Material mat0 = {
+  {1.0f, 0.5f, 0.25f, 1.0f}, {1.0f, 0.5f, 0.25f, 1.0f}, nullptr,
+  g3::BlendMode::NONE, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED,
+};
+
 // mesh 0 primitive 0: 6 vertices, 12 indices
 static const g3::SkinVertex mesh0Prim0Weights[] = {
   {{0, 0, 0, 0}, {255, 0, 0, 0}},
@@ -36,11 +41,6 @@ static const g3::VertexBuffer mesh0Prim0Vb = {6, mesh0Prim0Vertices, nullptr, nu
     {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f}, nullptr, mesh0Prim0Weights};
 static const uint16_t mesh0Prim0Indices[] = {
   0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4,
-};
-
-static const g3::Material mat0 = {
-  {1.0f, 0.5f, 0.25f, 1.0f}, {1.0f, 0.5f, 0.25f, 1.0f}, nullptr,
-  g3::BlendMode::NONE, 0, 0, 0, g3::MaterialFlags::DOUBLE_SIDED,
 };
 
 static const g3::Primitive mesh0Prims[] = {

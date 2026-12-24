@@ -28,6 +28,7 @@ Options
    "``--translation-tolerance U``", "1/1000 of the largest mesh", "Animation keys: units a position may be off"
    "``--scale-tolerance S``", "0.001", "Animation keys: how far a scale may be off"
    "``--anim-rate R``", "Picked from the key times", "Ticks per second of the animations"
+   "``--no-optimize``", "Off", "Keeps the vertices and triangles as the file has them (`Vertex Order`_)"
 
 Supported glTF Features
 ================================================================================
@@ -90,6 +91,22 @@ as 0 ("Reserved for Future Extensions" in :doc:`../gfx3d/scene`).
 
 For animating parts by node name, see ``NodeVisitor`` in :doc:`../gfx3d/scene`; for playing the animations of the glTF, see
 :doc:`../gfx3d/rig`.
+
+Vertex Order
+================================================================================
+
+The renderer keeps the vertices it has computed in a small direct-mapped cache (64 entries by default), so the order of
+the triangles and the numbers of the vertices decide how often a shared vertex is computed again. The tool merges
+vertices that come out equal, puts triangles that share vertices next to each other and numbers the vertices in the
+order of use. It prints the number of vertices computed before and after; for the mountain of demo3d's snowy scene (all
+of its meshes) that is 1682 and 657.
+
+The triangles of a primitive that blends (``alphaMode`` BLEND) or has an ARGB4444 texture keep their order, because it
+shows in the picture; its vertices are still merged and numbered anew. Where opaque triangles of one mesh lie in exactly the
+same plane, which of them is seen may change.
+
+Use ``--no-optimize`` when the application refers to vertices or triangles by their place in the file, or when it
+draws an opaque model with a blending material of its own.
 
 Skins and Animations
 ================================================================================

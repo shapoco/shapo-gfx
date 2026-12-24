@@ -374,7 +374,8 @@ struct DepthOfField {
     const int n = margin();
     return 2 * ((n + h - 1) / 2 + n / 2 - 1) + 1;
   }
-  // Bytes of the working memory of a region of w x h pixels
+  // Bytes of the working memory of a region of w x h pixels (never more for
+  // a smaller one; size 2 needs the least, 8 bytes per pixel of width)
   size_t workBytes(int w, int h) const;
 };
 
@@ -383,7 +384,8 @@ struct DepthOfField {
 // from margin() above the region to margin() below it, which may lie apart
 // (the region in a strip, the margins rendered elsewhere), of which the
 // margins' odd rows and those from dof.readRows(h) on are not read; the
-// region's pixels are rows[margin() + y][x .. x + w). `format`: RGB565 or
+// region's pixels are rows[margin() + y][x .. x + w). Where the screen ends, a
+// margin's row may point at the region's row next to it. `format`: RGB565 or
 // RGB565_SWAPPED (others are left as they are). depth[0] is the depth of the
 // region's first pixel, `stride` elements per row, for the region's rows
 // alone. `work`: dof.workBytes(w, h) bytes, 4-byte aligned. Needs no feature
