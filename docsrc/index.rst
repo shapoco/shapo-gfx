@@ -8,6 +8,7 @@ nor a Z buffer, and a 2D drawing API with bitmap fonts.
 - GitHub: `github.com/shapoco/shapo-gfx <https://github.com/shapoco/shapo-gfx>`__
 - Demos running in the browser: `demo2d <https://shapoco.github.io/sgfx-examples/demo2d/>`__ / `demorig <https://shapoco.github.io/sgfx-examples/demorig/>`__ / `demo3d <https://shapoco.github.io/sgfx-examples/demo3d/>`__ / `shader3d <https://shapoco.github.io/sgfx-examples/shader3d/>`__ / `depth3d <https://shapoco.github.io/sgfx-examples/depth3d/>`__ / `rig3d <https://shapoco.github.io/sgfx-examples/rig3d/>`__ / `grassland3d <https://shapoco.github.io/sgfx-examples/grassland3d/>`__
 - Design specification (English): `SPEC.md <https://github.com/shapoco/shapo-gfx/blob/main/SPEC.md>`__ (index of the chapters in `spec/ <https://github.com/shapoco/shapo-gfx/tree/main/spec>`__)
+- Made something with ShapoGFX? Show it in `Show and tell <https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell>`__ on GitHub Discussions, or post it on X with the hashtag `#ShapoGFX <https://x.com/hashtag/ShapoGFX>`__
 
 .. toctree::
    :maxdepth: 2

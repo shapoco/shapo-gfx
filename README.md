@@ -77,6 +77,9 @@ Live demos that run in the browser.
 |:---|:---|:---|
 |[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D shooter|RP2350, RP2040, ESP32-S3, ESP32-P4|
 
+Made something with ShapoGFX? Please show it in [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) on GitHub Discussions,
+or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Small projects and works in progress are welcome.
+
 ## Installation and usage
 
 See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).

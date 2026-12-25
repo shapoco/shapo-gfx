@@ -1,0 +1,47 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show us what you made with ShapoGFX! Small projects and works in progress are welcome, in English or Japanese.
+        If you also post it on X, please use the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX).
+
+        ShapoGFX で作ったものをぜひ見せてください。小さな作品や作りかけのものも歓迎します。日本語でも英語でも構いません。
+        X にも投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。
+
+        Please put the name of your project in the title above. / 上のタイトル欄には作品名を入れてください。
+  - type: textarea
+    id: about
+    attributes:
+      label: About your project / 作品の紹介
+      description: |
+        What is it? Drop pictures or a video into this box to attach them.
+        どんなものですか？画像や動画は、この欄にドラッグ & ドロップすると添付できます。
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board or device / 使用したボード・デバイス
+      placeholder: "e.g. Waveshare RP2350-Touch-LCD-2, M5Stack CoreS3"
+    validations:
+      required: false
+  - type: input
+    id: links
+    attributes:
+      label: Links / リンク
+      description: Source code, article, post on X, etc. / ソースコード、記事、X の投稿など
+    validations:
+      required: false
+  - type: dropdown
+    id: feature
+    attributes:
+      label: May we feature it? / 紹介してもよいですか？
+      description: |
+        May the ShapoGFX README and website show your project, with a picture and a link to it?
+        ShapoGFX の README やウェブサイトで、画像とリンク付きで紹介してもよいですか？
+      options:
+        - "Yes / はい"
+        - "Ask me first / 事前に相談してほしい"
+        - "No / いいえ"
+    validations:
+      required: true

@@ -73,6 +73,9 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 |:---|:---|:---|
 |[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D シューティングゲーム|RP2350, RP2040, ESP32-S3, ESP32-P4|
 
+ShapoGFX で何か作ったら、GitHub Discussions の [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) でぜひ見せてください。
+X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。小さな作品や作りかけのものも歓迎します。
+
 ## インストール・使用方法
 
 [リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
