@@ -73,6 +73,7 @@ the concepts and has examples.
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
 | Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `grassland3d`) |
+| 3D speed to expect of a chip | [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) of sgfx-examples: triangle throughput, fill rate and more, measured on ESP32-P4, ESP32-S3, ESP32 and RP2350 |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
 pages as plain text, and `llms-full.txt` beside it is this file and the whole manual in

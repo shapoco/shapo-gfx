@@ -84,7 +84,7 @@ or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Sm
 
 See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).
 
-Per-board starter projects and the sources of the demos above (for the browser and for the boards) are in [sgfx-examples](https://github.com/shapoco/sgfx-examples).
+Per-board starter projects and the sources of the demos above (for the browser and for the boards) are in [sgfx-examples](https://github.com/shapoco/sgfx-examples). It also has [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench), a benchmark of the 3D renderer with results for four boards.
 Coding agents that build an application with ShapoGFX should start from [AGENTS.md](AGENTS.md).
 
 ## Repository layout

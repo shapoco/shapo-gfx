@@ -195,6 +195,18 @@ Notes
   (for a shader that applies the fog itself or wants none). Additive spans are left as drawn.
 - A shader can read a depth map, such as a shadow map, with ``DepthMapWalker``: see :doc:`depth`.
 
+Computing a Pattern Instead of Reading a Texture
+--------------------------------------------------------------------------------
+
+A span shader is not only for effects a texture cannot give: it can also be faster than one. A texture too large for RAM is read from flash
+through a small cache, and each miss stalls the core for longer than many instructions take. A regular pattern with random variation, such as bricks,
+tiles or planks, can be computed from ``u, v`` instead, and needs no flash for the picture.
+
+It pays only if the shader is well optimized: integer arithmetic, expensive values computed once per run of pixels, and a bare inner loop.
+The brick wall of SgfxBench ("Benchmark" in :doc:`../samples`) took more cycles per pixel than a 512x512 texture in flash on three of four boards
+when first written, and fewer on three of four once optimized. A small texture in RAM is faster still where the picture may repeat.
+Measure both on the target; the figures and the ways to optimize a shader are in "Textured pixels are slow" and "Custom shaders are slow" in :doc:`../performance_tuning`.
+
 Passing Values from Vertex Shaders to Span Shaders
 ================================================================================
 

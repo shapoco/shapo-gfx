@@ -14,6 +14,8 @@ Finding the Bottleneck
   and 19.7 ms at 62.5 MHz (RP2350-Touch-LCD-2: about 50 fps). Near that limit, faster drawing no longer shows in the frame rate.
 - **Measure on the device**, with the camera held on the scenes that matter and a few frames each.
   Instruction counts on a PC do not show flash cache misses, which often dominate on microcontrollers.
+- **3D: compare with SgfxBench**, which gives the triangle and pixel rates of four boards for a simple scene ("Benchmark" in :doc:`samples`).
+  A scene far below them is likely held back by something other than the renderer's basic speed.
 - **3D: check** ``getStats()`` **first.** Dropped triangles (``triDropped``) and spans (``spanDropped``) mean the arena is too small,
   not that the renderer is slow ("Checking Statistics" in :doc:`gfx3d/graphics3d`).
 
@@ -278,7 +280,8 @@ Model data does not fit in flash
 - **Packed vertices** (``gltf2cpp --vertex-format packed``): 16 bytes instead of 36 per vertex, decoded once per vertex ("Vertex / VertexBuffer" in :doc:`gfx3d/graphics3d`).
 - **Smaller textures:** ``--max-texture-size``, RGB565 instead of ARGB4444 where no alpha is needed (``--texformat auto`` does this) (:doc:`tools/gltf2cpp`).
 - **Compute instead of storing.** demo3d's lace curtain became a 4-bit array read by a span shader instead of a 64 KB ARGB4444 texture: 11 KB,
-  and faster on the CYD (15.0 → 12.0 ms of core time) because less is read from flash (:doc:`gfx3d/shader`).
+  and faster on the CYD (15.0 → 12.0 ms of core time) because less is read from flash (:doc:`gfx3d/shader`;
+  see also "Textured pixels are slow" below).
 - **Reduce mesh detail where the camera cannot see the difference.** demo3d's snowy mountain is a heightfield meshed finely only where outlines, light or snow change as seen from its camera positions.
 - **Drop what no camera sees.** The arowana tank's cameras never go behind the tank, so its asset script drops every face that faces away from all of them
   and the parts of the rocks under the sand; this also saves the triangles' cost in the update.
@@ -358,6 +361,11 @@ Textured pixels are slow
   with the same picture drawn from the texture and from its transpose: 1024x1024 (2 MB) 68 and 101 ms, 512x512 62 and 67 ms,
   256x256 (128 KB, fits the cache) 60.5 and 61 ms. Turn the UV layout so that the direction that is mostly horizontal on the screen runs along u.
 - **Use a texture no finer than the screen shows.** In the same close-up halving the 1024x1024 texture saved 6 ms even in the good direction.
+- **Compute the pattern in a span shader instead of reading a large texture from flash.** Every cache miss waits for the flash, while a well optimized
+  shader costs about the same everywhere. SgfxBench draws one brick wall both ways, from a 512x512 RGB565 texture (512 KB) in flash and by a shader, with the arena in SRAM:
+  27 and 22 cycles per pixel on the CoreP4X, 31 and 24 on the CYD, 43 and 21 on the RP2350, and 15%, 10% and 28% more triangles per second with the shader.
+  On the CoreS3 the texture was slightly ahead (21 and 23 cycles), unless the arena was in PSRAM and competed with it for the cache (the shader 17% faster).
+  A 64x64 texture in SRAM (12 to 14 cycles) beat both, so this pays for pictures that must not repeat ("Computing a Pattern Instead of Reading a Texture" in :doc:`gfx3d/shader`).
 - Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction where they fit the L2 cache
   (larger ones: see above), skipping alpha-0 texels early.
 
@@ -374,6 +382,10 @@ Per-pixel arithmetic is rarely the limit by itself; what costs is calls, cache m
 - **Reuse neighbors' results.** grassland3d's grass search starts near the hits of the left neighbor and the row above, and two pixels share one search (about 1.5 lookups per pixel).
 - **Cache results in pictures.** grassland3d's crowns cost about 500 cycles per traced texel but 21 cycles per pixel to show from a cached picture.
 - **Write per-pixel code directly to the row** (``(uint16_t *)args.row + args.x``) rather than through ``writePixel()``, which checks the format for every pixel.
+- **Cut a span into runs and keep the inner loop bare.** SgfxBench's brick wall first tested every pixel for the edge of its brick. GCC computed the
+  rarely needed next brick for every pixel, ahead of the branch, and spilled registers for it. Now the shader computes how many pixels remain to the
+  edge, by at most one division per axis, and the inner loop has no branch: with a slightly simpler grain as well, 55 → 23 cycles per pixel on the CoreS3,
+  63 → 24 on the CYD, 36 → 22 on the CoreP4X and 31 → 21 on the RP2350 ("Benchmark" in :doc:`samples`).
 - **Pass values through vertex colors** rather than UVs where 8 bits are enough: ``ShaderFlags::UV`` makes the record as large as a textured one.
 - **Place shaders and their tables in RAM** (``__not_in_flash_func`` on RP2, IRAM on the ESP32; see the cache notes above).
   Not every shader needs it: the arowana tank's shaders run from flash on the CYD (IRAM full) at 23 to 26 fps,

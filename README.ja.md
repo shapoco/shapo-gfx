@@ -80,7 +80,7 @@ X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashta
 
 [リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
 
-ボード別のスタータープロジェクトと、上のデモのソース (ブラウザ版・実機版) は [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。
+ボード別のスタータープロジェクトと、上のデモのソース (ブラウザ版・実機版) は [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。3D 描画のベンチマーク [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) と、4 機種での測定結果もあります。
 AI コーディングエージェントで ShapoGFX を使ったアプリケーションを作る場合は、[AGENTS.md](AGENTS.md) から読ませてください。
 
 ## リポジトリ構成
