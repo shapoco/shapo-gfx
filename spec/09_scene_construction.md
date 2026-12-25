@@ -40,6 +40,8 @@ called several times for different regions and targets.
 
 Vertices shared by several triangles of one primitive are transformed once thanks to
 a direct-mapped vertex cache (64 entries) invalidated at the start of each primitive.
+An entry also keeps the vertex's fixed-point position and the sides of the screen it
+lies beyond, computed when the first triangle that passes back-face culling needs them.
 
 Triangles are discarded at this stage when they cross or lie in front of the near
 plane (no clipping), when back-face culling applies, when they lie wholly beside,

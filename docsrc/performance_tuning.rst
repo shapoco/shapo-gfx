@@ -300,6 +300,13 @@ and a 1-pixel line costs as much as a quad.
   grassland3d on the CoreS3: a terrain with a quarter of the triangles gained 4 fps in the slow scenes, and culling cells by the exact view planes removed 23% of the triangles.
 - **Share vertices through the vertex cache.** Indexed primitives reuse the shaded vertex for repeated indices within the cache (64 entries);
   strips and separate triangles shade shared vertices again (``SHAPOGFX3D_VCACHE_SIZE``, "Memory" in :doc:`gfx3d/concepts`).
+  Since 1.31.1 a cached vertex also carries its fixed-point position and the sides of the screen it lies beyond, so each triangle around it costs less.
+  Together with working out what the triangles of a primitive share once per primitive, and leaving out the colors of flat triangles, this took 8-17% off the
+  setup of the 512 triangles of SgfxBench on the four boards (CoreS3, flat: 4.17 → 3.70 ms). No single step dominates there: the vertices took 19% of it,
+  the edges and the depth plane of each triangle 35%, sorting 3%.
+  Flat faces with normals of their own share vertices only within a face, so all vertices of a face turned away from the viewer are wasted. Computing the new values
+  for every vertex, instead of when the first triangle that faces the viewer needs them, made such a scene 3-4% slower to build (depth3d)
+  and saved at most 3% more in SgfxBench.
 - **Put the triangles in the order of the vertex cache.** The cache is direct-mapped, so vertices whose numbers share the low bits evict each other.
   ``gltf2cpp`` orders triangles and vertices for it since 1.30.0 ("Vertex Order" in :doc:`tools/gltf2cpp`): convert older headers again.
   A skinned horse of 939 triangles needed 727 vertices computed instead of 1883; in a demo with several such horses on the CoreP4X,
@@ -374,8 +381,8 @@ Textured pixels are slow
 - **Use a texture no finer than the screen shows.** In the same close-up halving the 1024x1024 texture saved 6 ms even in the good direction.
 - **Compute the pattern in a span shader instead of reading a large texture from flash.** Every cache miss waits for the flash, while a well optimized
   shader costs about the same everywhere. SgfxBench draws one brick wall both ways, from a 512x512 RGB565 texture (512 KB) in flash and by a shader, with the arena in SRAM:
-  27 and 22 cycles per pixel on the CoreP4X, 31 and 24 on the CYD, 43 and 21 on the RP2350, and 15%, 10% and 28% more triangles per second with the shader.
-  On the CoreS3 the texture was slightly ahead (21 and 23 cycles), unless the arena was in PSRAM and competed with it for the cache (the shader 17% faster).
+  27 and 22 cycles per pixel on the CoreP4X, 31 and 24 on the CYD, 43 and 21 on the RP2350, and 16%, 9% and 32% more triangles per second with the shader.
+  On the CoreS3 the texture was slightly ahead (21 and 23 cycles), unless the arena was in PSRAM and competed with it for the cache (the shader 23% faster).
   A 64x64 texture in SRAM (12 to 14 cycles) beat both, so this pays for pictures that must not repeat ("Computing a Pattern Instead of Reading a Texture" in :doc:`gfx3d/shader`).
 - Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction where they fit the L2 cache
   (larger ones: see above), skipping alpha-0 texels early.

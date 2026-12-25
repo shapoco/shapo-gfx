@@ -276,7 +276,7 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
    "Span search hints", "(Screen width / 16 + 1) x 4 bytes"
    "Layer table (``SHAPOGFX3D_LAYER_MAX`` entries, default 8)", "8 bytes each"
    "Matrix stack (``SHAPOGFX3D_STACK_DEPTH`` levels, default 16)", "About 1.1 KB"
-   "Vertex cache (``SHAPOGFX3D_VCACHE_SIZE`` entries, default 64)", "About 2.8 KB"
+   "Vertex cache (``SHAPOGFX3D_VCACHE_SIZE`` entries, default 64)", "About 3.5 KB (2.8 KB with ``SHAPOGFX3D_FIXED_POINT``)"
    "Span pool", "``Config::spanCapacity`` x 16 bytes (if 0, the default is 1/4 of the remainder clamped to 32-512 spans; usually 512 = 8 KB)"
    "Triangle buffer", "All the rest"
 

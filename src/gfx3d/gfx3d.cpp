@@ -323,6 +323,19 @@ struct ShadedVertex {
   vcolor_t r, g, b;  // (pre-multiplied by opacity for additive blending)
 };
 
+// Where a vertex lies, for culling triangles (CachedVertex::outside)
+namespace Outside {
+enum : uint8_t {
+  LEFT = 1 << 0,
+  RIGHT = 1 << 1,
+  ABOVE = 1 << 2,
+  BELOW = 1 << 3,
+  SCREEN = LEFT | RIGHT | ABOVE | BELOW,
+  GUARD_BAND = 1 << 4,  // too far for the setup: the triangle is clipped
+  UNKNOWN = 1 << 7,     // finishVertex() has not been called yet
+};
+}  // namespace Outside
+
 // Linear function of the pixel position, held as its value at the center of
 // the record's reference pixel (TriHead::xa, yMin) and its per-pixel
 // gradients, all in the attribute's own format. at() takes the offset of a
@@ -751,8 +764,15 @@ struct StackEntry {
 struct CachedVertex {
   ShadedVertex sv;
   view_t viewZ;
+  // Added by finishVertex() when the first triangle around the vertex that
+  // faces the viewer needs them
+#if !SHAPOGFX3D_FIXED_POINT
+  mutable int32_t x, y;  // sv.sx and sv.sy in 16.16
+  mutable float attrZ;   // depth attribute of the setup (biased, x Z_ONE)
+#endif
   uint16_t tag;  // vertex index (NONE = empty)
   bool ok;  // false: in front of the near plane (the whole triangle is dropped)
+  mutable uint8_t outside;  // Outside
 #if SHAPOGFX3D_DEPTH_MAP
   bool mapOk;    // map[] is valid (the vertex is in front of the map's viewer)
   float map[3];  // position in the depth map: x, y in texels, depth 0..65535
@@ -785,6 +805,12 @@ struct PrimSetup {
   const Material *mat;
   const Texture *tex;  // nullptr when untextured
   float texW, texH;
+  // What the headers of its triangles have in common (setupHeaders()), the
+  // first two for flat [0] and smooth [1] triangles
+  uint8_t flags[2], rasterFn[2];
+  uint8_t alpha64;
+  bool textured;                // the records have texture coordinates
+  uint8_t log2w, log2h, log2s;  // see PartTex
   bool envMap;
   bool lit;          // some light is enabled
   bool viewNormal;   // the view-space normal is needed (environment map, or a
@@ -797,6 +823,7 @@ struct PrimSetup {
   int32_t amb[3], dif[3];  // material colors, 8.8
   int32_t alpha256;        // opacity, 0..256
   int32_t texWq, texHq;    // texture size in texels (integers)
+  int32_t depthBias;       // in the format of the depth attribute
   // VertexBuffer::scale as a normalized fixed-point value (scale x 2^(16 +
   // scaleSh) in [2^29, 2^30), or plain 16.16 for a scale of 2^13 and more)
   // and bias in 16.16, for decoding packed vertices in integers
@@ -2363,6 +2390,7 @@ void Graphics3D::shadeVertex(const StageVertex &in, const PrimSetup &ps,
   stage.litColor(in, d, ps, sv);
 
   out.viewZ = view.z;
+  out.outside = Outside::UNKNOWN;
   out.ok = true;
 }
 
@@ -2411,6 +2439,7 @@ void Graphics3D::shadeVertexCustom(const StageVertex &in, uint16_t index,
   VertexStage::shaderTexel(vo.uv, ps, sv);
 #endif
   out.viewZ = view.z;
+  out.outside = Outside::UNKNOWN;
   out.ok = true;
 }
 
@@ -2798,24 +2827,23 @@ static inline void textureSizes(const Texture *tex, uint8_t &log2w,
   }
 }
 
-// The texture of a primitive into its plane set: the pointer and the
-// logarithms of its sizes, computed once per primitive
-static inline void setTexture(PlaneSet &ps, const Texture *tex) {
-  ps.tex = tex;
-  ps.log2w = ps.log2h = 0;
-  ps.log2s = TEX_NO_INTERP;
-  if (tex) textureSizes(tex, ps.log2w, ps.log2h, ps.log2s);
+// Whether the triangles of a primitive with textures of format tf carry
+// texture coordinates
+static inline bool hasTexCoords(const PrimSetup &prim, TexFmt tf) {
+#if SHAPOGFX3D_SHADER && SHAPOGFX3D_TEXTURE
+  return tf != TexFmt::NONE || prim.uv;
+#else
+  (void)prim;
+  return tf != TexFmt::NONE;
+#endif
 }
 
-// Header fields of a triangle other than its geometry. `smooth`: the vertex
-// colors differ; `textured`: the record has texture coordinates; `tf`: the
-// texture format actually used.
-static inline void triangleHeader(TriHead &h, const PrimSetup &prim, TexFmt tf,
-                                  bool smooth, bool textured) {
+// The part of PrimSetup that goes into the headers of its triangles
+static void setupHeaders(PrimSetup &prim) {
   const Material *mat = prim.mat;
-  uint8_t flags = 0;
-  if (!smooth) flags |= TriFlags::FLAT;
-  if (textured) flags |= TriFlags::TEX;
+  const TexFmt tf = texFmtOf(prim.tex);
+  prim.textured = hasTexCoords(prim, tf);
+  uint8_t flags = prim.textured ? TriFlags::TEX : 0;
 #if SHAPOGFX3D_BLEND
   // A texture with alpha makes the triangle translucent even in BlendMode::NONE
   const bool texAlpha = texFmtHasAlpha(tf);
@@ -2827,24 +2855,31 @@ static inline void triangleHeader(TriHead &h, const PrimSetup &prim, TexFmt tf,
   const int blend = (int)BlendMode::NONE;
   flags |= TriFlags::OPAQUE;  // translucency compiled out
 #endif
-  h.flags = flags;
-  h.alpha64 = materialAlpha64(mat);
-  h.rasterFn =
-      (uint8_t)((int)tf * RASTER_PER_TEX + blend * 2 + (smooth ? 0 : 1));
+  const int fn = (int)tf * RASTER_PER_TEX + blend * 2;
+  prim.flags[0] = flags | TriFlags::FLAT;
+  prim.flags[1] = flags;
+  prim.rasterFn[0] = (uint8_t)(fn + 1);
+  prim.rasterFn[1] = (uint8_t)fn;
+  prim.alpha64 = materialAlpha64(mat);
+  prim.log2w = prim.log2h = 0;
+  prim.log2s = TEX_NO_INTERP;
+  if (prim.tex) textureSizes(prim.tex, prim.log2w, prim.log2h, prim.log2s);
+}
+
+// Header fields of a triangle other than its geometry, sort key and layer,
+// and the texture of its planes. `smooth`: the vertex colors differ.
+static inline void triangleHeader(TriHead &h, PlaneSet &ps,
+                                  const PrimSetup &prim, bool smooth) {
+  h.flags = prim.flags[smooth];
+  h.rasterFn = prim.rasterFn[smooth];
+  h.alpha64 = prim.alpha64;
 #if SHAPOGFX3D_SHADER
   h.shader = prim.shader;
 #endif
-}
-
-// Whether the triangles of a primitive with textures of format tf carry
-// texture coordinates
-static inline bool hasTexCoords(const PrimSetup &prim, TexFmt tf) {
-#if SHAPOGFX3D_SHADER && SHAPOGFX3D_TEXTURE
-  return tf != TexFmt::NONE || prim.uv;
-#else
-  (void)prim;
-  return tf != TexFmt::NONE;
-#endif
+  ps.tex = prim.tex;
+  ps.log2w = prim.log2w;
+  ps.log2h = prim.log2h;
+  ps.log2s = prim.log2s;
 }
 
 #if SHAPOGFX3D_UNLIT
@@ -2943,13 +2978,62 @@ __attribute__((noinline)) static bool triangleGeometry(const int32_t *x,
   return true;
 }
 
+// What the setup of every triangle around a projected vertex needs, computed
+// once per vertex. Not in the vertex stage: a mesh of flat faces, which share
+// vertices only within a face, would pay for those facing away as well.
+#if SHAPOGFX3D_FIXED_POINT
+static inline void finishVertex(const CachedVertex &v, int screenW, int screenH,
+                                float) {
+  const int32_t x = v.sv.sx.raw, y = v.sv.sy.raw;
+  // (project() has clamped the position to the guard band)
+  v.outside = (uint8_t)((x < 0 ? Outside::LEFT : 0) |
+                        (x > screenW << FP_SHIFT ? Outside::RIGHT : 0) |
+                        (y < 0 ? Outside::ABOVE : 0) |
+                        (y > screenH << FP_SHIFT ? Outside::BELOW : 0));
+}
+#else
+// Guard band of the float setup in pixels, a little inside the record limit
+static constexpr float GUARD = (float)(SCREEN_MAX >> FP_SHIFT) - 2.0f;
+
+static inline void finishVertex(const CachedVertex &v, int screenW, int screenH,
+                                float depthBias) {
+  const float x = v.sv.sx, y = v.sv.sy;
+  const bool inside = std::fabs(x) <= GUARD && std::fabs(y) <= GUARD;
+  v.outside = (uint8_t)((x < 0.0f ? Outside::LEFT : 0) |
+                        (x > (float)screenW ? Outside::RIGHT : 0) |
+                        (y < 0.0f ? Outside::ABOVE : 0) |
+                        (y > (float)screenH ? Outside::BELOW : 0) |
+                        (inside ? 0 : Outside::GUARD_BAND));
+  v.x = fixF(x, FIX_ONE, SCREEN_MAX);
+  v.y = fixF(y, FIX_ONE, SCREEN_MAX);
+  v.attrZ = clampf(v.sv.z + depthBias, -120.0f, 120.0f) * Z_ONE;
+}
+#endif
+
+// The three vertices finished, and the sides of the screen they all lie beyond
+// (in the low bits) with whether any is outside the guard band
+static inline uint8_t outsideOf(const CachedVertex &a, const CachedVertex &b,
+                                const CachedVertex &c, int screenW,
+                                int screenH, float depthBias) {
+  if ((a.outside | b.outside | c.outside) & Outside::UNKNOWN) {
+    for (const CachedVertex *v : {&a, &b, &c}) {
+      if (v->outside & Outside::UNKNOWN)
+        finishVertex(*v, screenW, screenH, depthBias);
+    }
+  }
+  return (uint8_t)((a.outside & b.outside & c.outside & Outside::SCREEN) |
+                   ((a.outside | b.outside | c.outside) & Outside::GUARD_BAND));
+}
+
 #if !SHAPOGFX3D_FIXED_POINT
 
 namespace detail {
-// A vertex of the float setup: screen position in pixels and the attributes
-// that are linear in screen space, in the record formats (A_*)
+// A vertex of the float setup: screen position in pixels and in 16.16, and
+// the attributes that are linear in screen space, in the record formats (A_*).
+// Only those the triangle needs are set, except for clipping.
 struct SetupVertex {
   float x, y;
+  int32_t fx, fy;
   float a[A_COUNT];
 };
 }  // namespace detail
@@ -2986,12 +3070,8 @@ __attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
   const float x20 = p2->x - p0->x, y20 = p2->y - p0->y;
   const float det = x10 * y20 - x20 * y10;
   if (!(det != 0.0f)) return false;  // a sliver left by clipping
-  const int32_t x[3] = {fixF(p0->x, FIX_ONE, SCREEN_MAX),
-                        fixF(p1->x, FIX_ONE, SCREEN_MAX),
-                        fixF(p2->x, FIX_ONE, SCREEN_MAX)};
-  const int32_t y[3] = {fixF(p0->y, FIX_ONE, SCREEN_MAX),
-                        fixF(p1->y, FIX_ONE, SCREEN_MAX),
-                        fixF(p2->y, FIX_ONE, SCREEN_MAX)};
+  const int32_t x[3] = {p0->fx, p1->fx, p2->fx};
+  const int32_t y[3] = {p0->fy, p1->fy, p2->fy};
   auto slope = [](const SetupVertex *a, const SetupVertex *b) {
     return b->y > a->y ? fixF((b->x - a->x) / (b->y - a->y), FIX_ONE, SLOPE_MAX)
                        : 0;
@@ -3040,9 +3120,6 @@ static int clipPolygon(const ClipVertex *in, int n, ClipVertex *out, int axis,
   return m;
 }
 
-// Guard band of the float setup in pixels, a little inside the record limit
-static constexpr float GUARD = (float)(SCREEN_MAX >> FP_SHIFT) - 2.0f;
-
 void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
                               const CachedVertex &c, const PrimSetup &prim) {
   if (!a.ok || !b.ok || !c.ok) return;
@@ -3056,19 +3133,11 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   // Wholly beside, above or below the screen: no record. triangleGeometry()
   // drops what covers no row of it, but a triangle beside it would be stored
   // and walked for spans that are all empty
-  const float W = (float)screenW_, H = (float)screenH_;
-  if (std::max({a.sv.sx, b.sv.sx, c.sv.sx}) < 0.0f ||
-      std::min({a.sv.sx, b.sv.sx, c.sv.sx}) > W ||
-      std::max({a.sv.sy, b.sv.sy, c.sv.sy}) < 0.0f ||
-      std::min({a.sv.sy, b.sv.sy, c.sv.sy}) > H) {
-    return;
-  }
+  const uint8_t outside = outsideOf(a, b, c, screenW_, screenH_, depthBias_);
+  if (outside & Outside::SCREEN) return;
 
   // A vertex beyond the guard band takes the clipping variant
-  auto inside = [](const CachedVertex &v) {
-    return std::fabs(v.sv.sx) <= GUARD && std::fabs(v.sv.sy) <= GUARD;
-  };
-  if (inside(a) && inside(b) && inside(c)) {
+  if (!(outside & Outside::GUARD_BAND)) {
     emitTriangleSetup<false>(a, b, c, prim);
   } else {
     emitTriangleSetup<true>(a, b, c, prim);
@@ -3091,18 +3160,16 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
 #else
   const bool smooth = false;  // flat shading: the first vertex as passed in
 #endif
-  const Texture *const tex = prim.tex;
-  const TexFmt tf = texFmtOf(tex);
-  const bool textured = hasTexCoords(prim, tf);
+  [[maybe_unused]] const Texture *const tex = prim.tex;
+  const bool textured = prim.textured;
 
   TriHead h;
-  triangleHeader(h, prim, tf, smooth, textured);
+  PlaneSet ps;
+  triangleHeader(h, ps, prim, smooth);
   h.sortKey = sortKeyOf((a.viewZ + b.viewZ + c.viewZ) * (1.0f / 3.0f));
   h.layer = layerByte();
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
 
-  PlaneSet ps;
-  setTexture(ps, tex);
   // Flat: the color of the first vertex as passed in
   ps.fr = color8(a.sv.r);
   ps.fg = color8(a.sv.g);
@@ -3114,11 +3181,17 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     const ShadedVertex &v = cv[i]->sv;
     sv[i].x = v.sx;
     sv[i].y = v.sy;
-    sv[i].a[A_Z] = clampf(v.z + depthBias_, -120.0f, 120.0f) * Z_ONE;
-    sv[i].a[A_R] = v.r * FIX_ONE;
-    sv[i].a[A_G] = v.g * FIX_ONE;
-    sv[i].a[A_B] = v.b * FIX_ONE;
-    for (int k = A_T0; k < A_COUNT; k++) sv[i].a[k] = 0.0f;
+    sv[i].fx = cv[i]->x;
+    sv[i].fy = cv[i]->y;
+    sv[i].a[A_Z] = cv[i]->attrZ;
+    if (CLIP || smooth) {
+      sv[i].a[A_R] = v.r * FIX_ONE;
+      sv[i].a[A_G] = v.g * FIX_ONE;
+      sv[i].a[A_B] = v.b * FIX_ONE;
+    }
+    if (CLIP) {  // (which interpolates all of them)
+      for (int k = A_T0; k < A_COUNT; k++) sv[i].a[k] = 0.0f;
+    }
   }
 #if SHAPOGFX3D_TEXTURE
   if (textured) {
@@ -3177,7 +3250,6 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
       ClipVertex bufB[7];
       SetupVertex p[3];
     } u;
-    static_assert(sizeof(u.p) <= sizeof(u.bufB), "fan vertices must fit");
     ClipVertex *const bufB = u.bufB;
     bufA[0] = {sv[0].x, sv[0].y, 0.0f, 0.0f};
     bufA[1] = {sv[1].x, sv[1].y, 1.0f, 0.0f};
@@ -3191,6 +3263,8 @@ __attribute__((noinline)) void Graphics3D::emitTriangleSetup(
     auto vertexAt = [&](const ClipVertex &cv, SetupVertex &out) {
       out.x = cv.x;
       out.y = cv.y;
+      out.fx = fixF(cv.x, FIX_ONE, SCREEN_MAX);
+      out.fy = fixF(cv.y, FIX_ONE, SCREEN_MAX);
       for (int k = 0; k < A_COUNT; k++) {
         out.a[k] = sv[0].a[k] + (sv[1].a[k] - sv[0].a[k]) * cv.w1 +
                    (sv[2].a[k] - sv[0].a[k]) * cv.w2;
@@ -3319,13 +3393,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   if (area2 > 0 && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
   // Wholly beside, above or below the screen: no record (see the float build)
-  const int32_t W = (int32_t)screenW_ << FP_SHIFT, H = (int32_t)screenH_ << FP_SHIFT;
-  if (std::max({a.sv.sx.raw, b.sv.sx.raw, c.sv.sx.raw}) < 0 ||
-      std::min({a.sv.sx.raw, b.sv.sx.raw, c.sv.sx.raw}) > W ||
-      std::max({a.sv.sy.raw, b.sv.sy.raw, c.sv.sy.raw}) < 0 ||
-      std::min({a.sv.sy.raw, b.sv.sy.raw, c.sv.sy.raw}) > H) {
-    return;
-  }
+  if (outsideOf(a, b, c, screenW_, screenH_, depthBias_)) return;
 
     // Interpolated color only where the three vertex colors differ; the record
     // of a flat triangle holds one color instead of three planes
@@ -3336,12 +3404,12 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 #else
   const bool smooth = false;  // flat shading: the first vertex as passed in
 #endif
-  const Texture *const tex = prim.tex;
-  const TexFmt tf = texFmtOf(tex);
-  const bool textured = hasTexCoords(prim, tf);
+  [[maybe_unused]] const Texture *const tex = prim.tex;
+  const bool textured = prim.textured;
 
   TriHead h;
-  triangleHeader(h, prim, tf, smooth, textured);
+  PlaneSet ps;
+  triangleHeader(h, ps, prim, smooth);
   // The average in 32 bits (a 64-bit division is a slow library call on a
   // core without an FPU): a quarter of the sum, divided by 3, times 4
   h.sortKey =
@@ -3350,8 +3418,6 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   h.layer = layerByte();
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
 
-  PlaneSet ps;
-  setTexture(ps, tex);
   // Flat: the color of the first vertex as passed in
   ps.fr = color8(a.sv.r);
   ps.fg = color8(a.sv.g);
@@ -3359,13 +3425,12 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 
   // The vertices in the formats of the record, as plain integers from here
   const CachedVertex *cv[3] = {&a, &b, &c};
-  const int32_t biasQ = fToFix(depthBias_, Z_SHIFT, 1 << 30);
   SetupVertex sv[3];
   for (int i = 0; i < 3; i++) {
     const ShadedVertex &v = cv[i]->sv;
     sv[i].x = v.sx.raw;
     sv[i].y = v.sy.raw;
-    sv[i].a[A_Z] = clampFix((int64_t)v.z.raw + biasQ, Z_MAX_FP);
+    sv[i].a[A_Z] = clampFix((int64_t)v.z.raw + prim.depthBias, Z_MAX_FP);
     sv[i].a[A_R] = v.r.raw << 8;  // 8.8 -> 8.16
     sv[i].a[A_G] = v.g.raw << 8;
     sv[i].a[A_B] = v.b.raw << 8;
@@ -4101,6 +4166,7 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   if (ps.uv) ps.texW = ps.texH = 1.0f;
 #endif
   ps.envMap = ps.tex && (mat->flags & MaterialFlags::ENV_MAP);
+  setupHeaders(ps);
   ps.lit = envEnabled_ || lightEnabled_;
   ps.viewNormal = ps.envMap;
   ps.lightModel = {0, 0, 0};
@@ -4137,6 +4203,7 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
   ps.alpha256 = fToFix(clamp01(mat->diffuse.a), 8, 256);
   ps.texWq = (int32_t)ps.texW;
   ps.texHq = (int32_t)ps.texH;
+  ps.depthBias = fToFix(depthBias_, Z_SHIFT, 1 << 30);
   ps.vertexColor = (mat->flags & MaterialFlags::VERTEX_COLOR) != 0;
   ps.add = mat->blendMode == BlendMode::ADD;
   if (!vb.vertices && !vb.fixed) {  // packed: decoded in integers
@@ -4171,6 +4238,10 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
   // (strips, fans, indexed meshes). Invalidated per primitive.
   for (int i = 0; i < VCACHE_SIZE; i++) vcache_[i].tag = NONE;
   auto fetch = [&](uint16_t vi) -> const CachedVertex & {
+    // The common case, a vertex in the cache, without a call (a valid entry
+    // has passed the check of the index; NONE marks an empty one)
+    const CachedVertex &cv = vcache_[vi & (VCACHE_SIZE - 1)];
+    if (cv.tag == vi && vi != NONE) return cv;
     return fetchVertex(vb, vi, ps);
   };
   // Two vertices of one triangle that share a cache entry would overwrite

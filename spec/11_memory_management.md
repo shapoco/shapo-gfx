@@ -41,7 +41,8 @@ primitive takes (its record and its entry) in the build and configuration at han
 for applications that size their arena from a scene budget.
 
 `SHAPOGFX3D_STACK_DEPTH` and `SHAPOGFX3D_VCACHE_SIZE` size the fixed part (about
-1.1 KB and 2.8 KB at their defaults). A smaller vertex cache costs re-transformed
+1.1 KB and 3.5 KB at their defaults, the latter 2.8 KB with `SHAPOGFX3D_FIXED_POINT`).
+A smaller vertex cache costs re-transformed
 vertices, not correctness.
 
 `init()` leaves the renderer uninitialized if the screen size is 0 or less or above
