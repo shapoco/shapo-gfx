@@ -10,7 +10,7 @@ Rendering Flow
    For fine tuning, modify the ``Config`` obtained from ``defaultConfig()`` and pass it instead.
 2. Every frame, submit the camera, lights and primitives between ``beginScene()`` and ``endScene()``.
    Vertex transformation, lighting and projection are done at this stage, and the results are kept in the internal triangle buffer.
-3. ``beginRender()`` sorts the triangles from back to front.
+3. ``beginRender()`` sorts the triangles by depth.
 4. ``render(x, y, w, h, dst, dstX, dstY)`` rasterizes a rectangular area of the screen and writes it to a ``Surface``.
    You may call it as many times as you like for different areas.
 5. Call ``endRender()``.
@@ -261,7 +261,7 @@ Interpolated colors are held as 8.8 gradients, so steep color changes exceeding 
 are drawn in the solid color of the first vertex.
 
 Removing a feature removes the corresponding record format and its code from the build.
-A span is 16 bytes on 32-bit targets (x range, layer, position of its primitive, pointers to the record and the next span), whatever the configuration.
+A span is 16 bytes on 32-bit targets (x range, layer, pointers to the record and the next span), whatever the configuration.
 Colors and texture coordinates are computed from the record's planes when the span is drawn.
 
 Memory
@@ -273,7 +273,7 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
    :header: "Region", "Size"
 
    "Line buckets", "Screen height x 4 bytes"
-   "Span search hints", "Screen width / 16 x 4 bytes"
+   "Span search hints", "(Screen width / 16 + 1) x 4 bytes"
    "Layer table (``SHAPOGFX3D_LAYER_MAX`` entries, default 8)", "8 bytes each"
    "Matrix stack (``SHAPOGFX3D_STACK_DEPTH`` levels, default 16)", "About 1.1 KB"
    "Vertex cache (``SHAPOGFX3D_VCACHE_SIZE`` entries, default 64)", "About 2.8 KB"

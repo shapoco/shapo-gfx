@@ -13,7 +13,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 
 | File | Covers |
 |---|---|
-| `test/pixel_test.cpp` | pixel formats, colors, cursors |
+| `test/pixel_test.cpp` | pixel formats, colors, cursors, rows of one color |
 | `test/graphics2d_test.cpp` | `Graphics2D` |
 | `test/gfx3d_test.cpp` | `Graphics3D` |
 | `test/shader_test.cpp` | custom shaders of the 3D renderer |
@@ -234,6 +234,10 @@ The test includes the internal header for the helpers.
 - Vertex colors that stay within the vertex values: a fan fading to black at its
   rim, and a triangle whose reference pixel lies 7680 pixels beside the screen, whose
   colors on the screen must match the exact interpolation within a step of RGB565.
+- Rows of many opaque spans, from narrow to wide, against the same triangles drawn one
+  by one, farthest first, and against the region cut into columns, byte for byte.
+- Coplanar primitives: of opaque ones the first added is seen, a translucent one only
+  over an opaque one added before it; in a layer without depth the last added is seen.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
 

@@ -99,6 +99,7 @@ All are ``inline`` and intended for use inside per-pixel loops.
    "``packRgb565Swapped(...)``", "Same as above, but returned in RGB565_SWAPPED memory order (byte-swapped)"
    "``blendAlphaRgb565(dst, src, alpha64)``", "Alpha blending (alpha is 0..64)"
    "``addSaturateRgb565(dst, r5, g6, b5)`` / ``addSaturateRgb565(dst, src)``", "Saturating addition"
+   "``blendRowRgb565<SWAP>(dst, n, src, alpha64)``, ``addRowRgb565<SWAP>(dst, n, src)``", "The same two over a row of ``n`` pixels with one color, two pixels per 32-bit word where possible (``SWAP``: the pixels are RGB565_SWAPPED; ``src`` is native)"
    "``makeRgb444``, ``colorToRgb444``, ``rgb444ToColor``, ``rgb565ToRgb444``, ``rgb444ToRgb565``, ``blendAlphaRgb444``, ``addSaturateRgb444``", "RGB444"
    "``makeArgb4444``, ``colorToArgb4444``, ``argb4444ToColor``, ``blendAlphaArgb4444``, ``addSaturateArgb4444``", "ARGB4444. The alpha of a blend result is the union of both"
    "``colorToGray1``, ``rgb565ToGray1``, ``gray1ToColor``", "GRAY1 (thresholded by luminance)"

@@ -161,6 +161,39 @@ static void testBlend() {
   CHECK_EQ(makeColor(300, -5, 128), 0xFFFF0080u);
 }
 
+// The rows of one color, blended or added two pixels at a time, against the
+// pixel functions; the pixels beside the row stay as they are
+template <bool SWAP>
+static void testColorRows() {
+  uint32_t seed = 1;
+  auto rnd = [&] { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+  alignas(4) uint16_t a[64], b[64], before[64];
+  int wrong = 0;
+  for (int k = 0; k < 40000; k++) {
+    // (extreme fields as well: carries and saturation)
+    const uint16_t src = (k & 3) ? (uint16_t)rnd() : ((k & 4) ? 0xFFFF : 0x0000);
+    for (int i = 0; i < 64; i++) {
+      const uint32_t v = rnd();
+      before[i] = (v & 0x70000) ? (uint16_t)v : ((v & 0x80000) ? 0xFFFF : 0x0000);
+    }
+    const int x = (int)(rnd() % 4), n = (int)(rnd() % 60);
+    const uint32_t a64 = rnd() % 65;
+    std::memcpy(a, before, sizeof(a));
+    std::memcpy(b, before, sizeof(b));
+    blendRowRgb565<SWAP>(a + x, n, src, a64);
+    addRowRgb565<SWAP>(b + x, n, src);
+    for (int i = 0; i < 64; i++) {
+      const uint16_t d = SWAP ? bswap16(before[i]) : before[i];
+      const bool in = i >= x && i < x + n;
+      const uint16_t va = in ? blendAlphaRgb565(d, src, a64) : d;
+      const uint16_t vb = in ? addSaturateRgb565(d, src) : d;
+      wrong += a[i] != (SWAP ? bswap16(va) : va);
+      wrong += b[i] != (SWAP ? bswap16(vb) : vb);
+    }
+  }
+  CHECK_EQ(wrong, 0);
+}
+
 // The version macros, the constants and the string must agree with each other,
 // and library.json (PlatformIO) must carry the same number as version.hpp.
 static_assert(shapoco::gfx::VERSION_MAJOR == SHAPOGFX_VERSION_MAJOR);
@@ -212,4 +245,6 @@ void testPixel() {
   testCursor<PixelFormat::RGB565>(37);
 #endif
   testBlend();
+  testColorRows<false>();
+  testColorRows<true>();
 }

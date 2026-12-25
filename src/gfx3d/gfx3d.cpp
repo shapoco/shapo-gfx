@@ -697,9 +697,6 @@ struct LayerDesc {
 struct Span {
   coord_t x0, x1;  // pixel range [x0, x1)
   uint8_t lay;     // LayerId of the primitive (see fragNearer())
-#if SHAPOGFX3D_BLEND
-  uint16_t order;  // position of the primitive's entry (see behindOpaque())
-#endif
   const TriHead *tri;
   Span *next;
 };
@@ -739,7 +736,7 @@ struct RenderContext {
   Span *transHead, *transTail;        // insertion order (farthest first)
   // Per HINT_COLUMNS columns of the screen: an opaque span of the current
   // scanline that ends at or before the first of those columns (or null),
-  // where the search for an insertion point may start
+  // where the search for an insertion point may start; one more at the end
   Span **hint;
   uint16_t *bucketHead, *bucketTail;  // per scanline: entries starting there
   uint16_t *link;  // per entry: the next of its list (placed by beginRender())
@@ -835,6 +832,8 @@ static constexpr uint16_t NONE = 0xFFFF;
 // Columns per entry of RenderContext::hint (a power of two)
 static constexpr int HINT_SHIFT = 4;
 static constexpr int HINT_COLUMNS = 1 << HINT_SHIFT;
+// Groups to the left that insertOpaque() tries when a group has no hint
+static constexpr int HINT_REACH = 4;
 
 static_assert(STACK_DEPTH >= 1, "SHAPOGFX3D_STACK_DEPTH must be at least 1");
 static_assert(LAYER_MAX >= 1 && LAYER_MAX <= (int)LayerId::INDEX + 1,
@@ -1147,8 +1146,9 @@ void Graphics3D::init(const Config &cfg) {
       std::max(1, std::min(RENDER_CONTEXTS_MAX, (int)cfg.renderContexts));
   const size_t ctxBytes = alignUp8((size_t)nctx * sizeof(RenderContext));
   const size_t bucketBytes = alignUp8((size_t)h * 2 * sizeof(uint16_t));
-  const size_t hintBytes =
-      alignUp8((size_t)((w + HINT_COLUMNS - 1) >> HINT_SHIFT) * sizeof(Span *));
+  // (one more than the groups: that of a span that ends at the right edge)
+  const size_t hintBytes = alignUp8(
+      (size_t)(((w + HINT_COLUMNS - 1) >> HINT_SHIFT) + 1) * sizeof(Span *));
   // Fixed allocations: layer table, matrix stack, vertex cache
   const size_t layerBytes = alignUp8((size_t)LAYER_MAX * sizeof(LayerDesc));
   const size_t stackBytes = alignUp8((size_t)STACK_DEPTH * sizeof(StackEntry));
@@ -4333,26 +4333,36 @@ static inline const TriHead *recOf(const uint8_t *base, unsigned shift,
   return (const TriHead *)(base + ((size_t)e << shift));
 }
 
-// Sort n entries by the sort keys of their records, ascending, keeping the
-// order of equal keys: a radix sort of the 16-bit key in two passes of 8
-// bits through `tmp` (n entries), with `count` for the histogram. The second
-// pass is skipped when the high bytes of all keys are equal (a shallow scene),
-// which leaves a copy back instead. Two to four sequential passes over the
-// entries, against the n log n key fetches of a comparison sort.
+// Sort n entries by the sort keys of their records, keeping the order of equal
+// keys: translucent primitives ascending (farthest first, the order they are
+// composited in), opaque ones descending (nearest first). The spans of opaque
+// ones find their place by depth in any order, but one behind those already
+// there is dropped at once, while one in front has to cut them. How the two
+// kinds mix does not matter: render() places the translucent spans of a row
+// after its opaque ones.
+//
+// This is a radix sort of the 16-bit key in two passes of 8 bits through
+// `tmp` (n entries), with `count` for the histogram. The second pass is
+// skipped when the high bytes of all sort keys are equal (a shallow scene; it
+// would only separate the two kinds), which leaves a copy back instead. Two
+// to four sequential passes over the entries, against the n log n key fetches
+// of a comparison sort.
 static void sortEntries(TriEntry *e, int n, TriEntry *tmp, uint16_t *count,
                         const uint8_t *base, unsigned shift) {
   if (n < 2) return;
   auto key = [base, shift](TriEntry a) -> uint32_t {
-    return (uint16_t)((uint16_t)recOf(base, shift, a)->sortKey ^ 0x8000u);
+    const TriHead &t = *recOf(base, shift, a);
+    return (uint16_t)((uint16_t)t.sortKey ^
+                      ((t.flags & TriFlags::OPAQUE) ? 0x7FFFu : 0x8000u));
   };
   // Pass 1: the low byte, and the range of the high byte
   std::memset(count, 0, 256 * sizeof(uint16_t));
   uint32_t hiMin = 255, hiMax = 0;
   for (int i = 0; i < n; i++) {
-    const uint32_t k = key(e[i]);
-    count[k & 255u]++;
-    hiMin = std::min(hiMin, k >> 8);
-    hiMax = std::max(hiMax, k >> 8);
+    count[key(e[i]) & 255u]++;
+    const uint32_t hi = (uint16_t)recOf(base, shift, e[i])->sortKey >> 8;
+    hiMin = std::min(hiMin, hi);
+    hiMax = std::max(hiMax, hi);
   }
   uint16_t sum = 0;
   for (int b = 0; b < 256; b++) {
@@ -4378,12 +4388,12 @@ static void sortEntries(TriEntry *e, int n, TriEntry *tmp, uint16_t *count,
 }
 
 void Graphics3D::beginRender() {
-  // Sort each layer farthest first (ascending view-space z: more negative
-  // comes first). Depth order between opaque spans of the same layer is
-  // resolved by the depth test at span insertion, so this sort mainly
-  // determines the compositing order of translucent primitives; between
-  // layers the order the layers were opened in decides. Only the entries are
-  // permuted, never the records.
+  // Sort each layer: its translucent primitives farthest first, the opaque
+  // ones nearest first (see sortEntries()). Depth order between opaque spans
+  // of the same layer is resolved by the depth test at span insertion, so
+  // this sort determines the compositing order of translucent primitives and
+  // saves work on the opaque ones; between layers the order the layers were
+  // opened in decides. Only the entries are permuted, never the records.
   if (!recBase_) return;
   deriveDepthConstants();
   // The links of each context go between the entries and the records
@@ -4451,6 +4461,15 @@ static inline int32_t depthAt(const TriHead &h, int x, int yi) {
 #endif
 }
 
+// Does primitive a come before b where their depths are equal? Of two opaque
+// ones the first is seen, and a translucent one is seen in front of an opaque
+// one unless it is the first. That is the one whose vertices are farther on
+// average, else the one added earlier: records are allocated downwards. (Not
+// the order of the entries, which differs for opaque primitives.)
+static inline bool precedes(const TriHead &a, const TriHead &b) {
+  return a.sortKey != b.sortKey ? a.sortKey < b.sortKey : &a > &b;
+}
+
 // Is frag nearer than e at the pixel at the center of the overlap [ox0, ox1)
 // on row yi?
 //
@@ -4464,7 +4483,8 @@ static inline bool fragNearer(const Span &frag, const Span &e, int ox0, int ox1,
   if (frag.lay != e.lay) return true;
   if (frag.lay & LayerId::NO_DEPTH) return true;
   const int xc = (ox0 + ox1 - 1) >> 1;
-  return depthAt(*frag.tri, xc, yi) < depthAt(*e.tri, xc, yi);
+  const int32_t df = depthAt(*frag.tri, xc, yi), de = depthAt(*e.tri, xc, yi);
+  return df != de ? df < de : precedes(*frag.tri, *e.tri);
 }
 
 // Remove the range [ox0, ox1) from list element e = *pp.
@@ -4536,18 +4556,25 @@ static SHAPOGFX3D_HOT_ATTR void appendTranslucent(RenderContext &rc,
 // hint of frag.x0's group of columns, a span that ends before the group, if
 // that span is still in the list (a removed span is marked by x0 == x1;
 // spans in the list are never empty and only ever shrink, so a hint stays
-// valid as long as its span is listed). The search leaves the last span it
-// passed that ends before the group as the new hint.
+// valid as long as its span is listed). A group without one borrows the hint
+// of the nearest of the HINT_REACH groups to its left, which ends before this
+// group too. The search leaves the last span it passed that ends before the
+// group as the new hint, and an inserted span becomes the hint of the first
+// group that starts at or after its end, so that the next span to the right
+// need not walk the row from its left end.
 static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
                                              Span &frag, int yi) {
   const int g = frag.x0 >> HINT_SHIFT;
   const int gx = g << HINT_SHIFT;
-  Span *h = rc.hint[g];
+  Span *h = nullptr;
   Span **pp = &rc.opaque;
-  if (h && h->x0 < h->x1) {
-    pp = &h->next;
-  } else {
-    h = nullptr;
+  for (int k = g, last = std::max(g - HINT_REACH, 0); k >= last; k--) {
+    Span *c = rc.hint[k];
+    if (c && c->x0 < c->x1) {
+      h = c;
+      pp = &h->next;
+      break;
+    }
   }
   while (*pp && (*pp)->x1 <= frag.x0) {
     Span *e = *pp;
@@ -4588,6 +4615,7 @@ static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
       *n = frag;
       n->next = *pp;
       *pp = n;
+      rc.hint[(n->x1 + HINT_COLUMNS - 1) >> HINT_SHIFT] = n;
     }
   }
 }
@@ -4595,20 +4623,18 @@ static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
 #if SHAPOGFX3D_BLEND
 
 // Is the translucent span t behind the opaque span o where they overlap
-// ([ox0, ox1) on row yi)? The same decision as when the spans were inserted
-// one by one in entry order (t was kept if it came later and was nearer, and
-// cut by a later opaque span that was nearer): the later layer wins, and so
-// does the later span in a layer without depth; else the depths decide,
-// equal depths in favour of the later span.
+// ([ox0, ox1) on row yi)? The later layer wins, and so does the primitive
+// added later in a layer without depth; else the depths decide, and
+// precedes() where they are equal.
 static inline bool behindOpaque(const Span &t, const Span &o, int ox0, int ox1,
                                 int yi) {
   if (t.lay != o.lay) {
     return (t.lay & LayerId::INDEX) < (o.lay & LayerId::INDEX);
   }
-  if (t.lay & LayerId::NO_DEPTH) return t.order < o.order;
+  if (t.lay & LayerId::NO_DEPTH) return t.tri > o.tri;  // (added earlier)
   const int xc = (ox0 + ox1 - 1) >> 1;
   const int32_t dt = depthAt(*t.tri, xc, yi), dop = depthAt(*o.tri, xc, yi);
-  return dt != dop ? dop < dt : t.order < o.order;
+  return dt != dop ? dop < dt : precedes(*t.tri, *o.tri);
 }
 
 // Add a translucent span to the translucent list, excluding the parts hidden
@@ -5335,6 +5361,35 @@ static inline void rasterLoop(typename OutTraits<OUT>::Cursor &cur, int n,
   }
 }
 
+// A flat span of FLAT_ROW_MIN pixels or more blended over a row of RGB565 or
+// added to it; shorter ones are as fast in the loop of rasterAttrsT(). Out of
+// line, and with PIE not in the RAM of SHAPOGFX3D_HOT_ATTR: such spans are
+// few, and inlined the kernels took 1 KB of it.
+#if SHAPOGFX_PIE
+#define SHAPOGFX3D_FLAT_ROW_ATTR
+constexpr int FLAT_ROW_MIN = pie::LANES;
+#else
+#define SHAPOGFX3D_FLAT_ROW_ATTR SHAPOGFX3D_HOT_ATTR
+constexpr int FLAT_ROW_MIN = 16;
+#endif
+template <BlendMode B, bool SWAP>
+__attribute__((noinline)) SHAPOGFX3D_FLAT_ROW_ATTR static void paintFlatRow(
+    uint16_t *d, int n, uint16_t color, uint32_t a64) {
+#if SHAPOGFX_PIE
+  if constexpr (B == BlendMode::ALPHA) {
+    pie::blendConstRow<SWAP>(d, n, color, a64);
+  } else {
+    pie::addConstRow<SWAP>(d, n, color);
+  }
+#else
+  if constexpr (B == BlendMode::ALPHA) {
+    gfx2d::blendRowRgb565<SWAP>(d, n, color, a64);
+  } else {
+    gfx2d::addRowRgb565<SWAP>(d, n, color);
+  }
+#endif
+}
+
 // Rasterize n pixels starting at pixel x of `line`, with the opacity a64 and
 // the color and texture coordinates of the first pixel.
 // (The body of rasterSpanT() below.)
@@ -5365,6 +5420,18 @@ __attribute__((always_inline)) static inline void rasterAttrsT(
 #endif
     cur.fill(n, O::pack(col.r5(), col.g6(), col.b5()));
     return;
+  }
+
+  // ... and so is what is blended over it or added to it
+  if constexpr (B != BlendMode::NONE && FLAT && !TEX &&
+                (OUT == PixelFormat::RGB565_SWAPPED ||
+                 OUT == PixelFormat::RGB565)) {
+    if (n >= FLAT_ROW_MIN) {
+      paintFlatRow<B, OUT == PixelFormat::RGB565_SWAPPED>(
+          (uint16_t *)line + x, n,
+          (uint16_t)O::pack(col.r5(), col.g6(), col.b5()), a64);
+      return;
+    }
   }
 
   if constexpr (TEX) {
@@ -6175,7 +6242,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   archState.begin();
 
   // For each scanline of the region, build the list of triangles that start
-  // intersecting at that line (linked by entry position, i.e. by depth)
+  // intersecting at that line (linked by entry position)
   for (int i = y0; i < y1; i++) bucketHead[i] = bucketTail[i] = NONE;
   const int16_t *const yr = yRange_;
   for (int p = 0; p < triCount_; p++) {
@@ -6283,7 +6350,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     table[sp.tri->rasterFn](line, px, sp.x1 - sp.x0, sp, yi);
   };
 
-  uint16_t active = NONE;  // triangles intersecting the current line (by depth)
+  uint16_t active = NONE;  // triangles intersecting the current line (by entry)
   for (int yi = y0; yi < y1; yi++) {
     active = mergeLists(link, active, bucketHead[yi]);
     const bool rowColor = yi >= cy0 && yi < cy1;
@@ -6292,7 +6359,8 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     rc.count = 0;
     rc.opaque = nullptr;
     rc.transHead = rc.transTail = nullptr;
-    for (int g = rx0 >> HINT_SHIFT; (g << HINT_SHIFT) < rx1; g++) {
+    for (int g = std::max((rx0 >> HINT_SHIFT) - HINT_REACH, 0);
+         (g << HINT_SHIFT) < rx1; g++) {
       rc.hint[g] = nullptr;
     }
 #if SHAPOGFX3D_BLEND
@@ -6309,9 +6377,6 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
       }
       Span sp;
       if (makeSpan(t, yi, rx0, rx1, sp)) {
-#if SHAPOGFX3D_BLEND
-        sp.order = p;
-#endif
 #if SHAPOGFX3D_BLEND
         if (t.flags & TriFlags::OPAQUE) {
           insertOpaque(rc, cap, sp, yi);

@@ -2,8 +2,9 @@
 
 ## `beginRender()`
 
-Sorts the entries of each layer (never the records) farthest first by the average
-view-space z of the primitive's vertices, as a 16-bit key with the ordering of z (the
+Sorts the entries of each layer (never the records) by the average view-space z of the
+primitive's vertices, translucent primitives farthest first and opaque ones nearest
+first, as a 16-bit key with the ordering of z (the
 float build keeps the sign, the exponent and 7 bits of mantissa, the fixed-point
 build a 5-bit exponent and 10 bits of mantissa of the 16.16 value, so depths within
 1/128 or 1/1024 of each other tie); equal keys keep the order the primitives were
@@ -13,8 +14,9 @@ context 0, unused until `render()`, as its scratch space: two to four sequential
 passes over the entries instead of the n log n record lookups of a comparison sort.
 Layers with `LayerFlags::NO_DEPTH` are left in the order they were added. Depth
 order between opaque spans of one layer is resolved by depth comparison in
-`render()`, so this sort primarily determines the compositing order of translucent
-primitives.
+`render()`, so this sort determines the compositing order of translucent primitives;
+for the opaque ones it only saves work, since a span behind those already in the list
+is dropped at once while one in front has to cut them.
 
 `beginRender()` also places the scanline links of every render context, so
 `render()` requires it: called without it for the scene at hand (or after more
@@ -34,7 +36,7 @@ every record. For each scanline this list is
 merged into the active list, triangles that have been passed are removed, and then:
 
 1. The span lists are cleared.
-2. For each active triangle, farthest first:
+2. For each active triangle, in the order of the entries:
     1. The kind of the primitive (triangle, line, point) selects the span builder,
        which reads only the record's header; the rest of the layout (layer, flat and
        textured flags) is recovered when the span is drawn, so a primitive costs
@@ -52,22 +54,26 @@ merged into the active list, triangles that have been passed are removed, and th
        reach the list in layer order, so one from another layer is the one added
        later and therefore in front; inside a layer without depth the later span
        wins for the same reason; otherwise the NDC depths of the two records' depth
-       planes are compared at the pixel at the center of the overlapping interval.
+       planes are compared at the pixel at the center of the overlapping interval;
+       where they are equal, the primitive with the farther sort key is seen, or of
+       equal keys the one added earlier.
        The overlapping part of the farther span is removed; cutting a span only
        moves its ends. Within a layer this does not rely on the per-primitive sort
        order alone, so large and small polygons are ordered correctly. The search
        for the place of a span starts from a hint per 16 columns of the screen (an
        opaque span of the row that ends before those columns, kept while it is in
        the list) instead of the head of the list, so a row of many spans is not
-       walked from its left end for every span.
+       walked from its left end for every span. An inserted span becomes the hint of
+       the first group of columns at or after its end, and a group without a hint
+       borrows that of the nearest of the four groups to its left.
        A translucent span is set aside, in this order, until the row's opaque spans
        are final.
 3. The translucent spans set aside are tested against the final opaque spans only:
    the parts behind an opaque span are dropped, the rest go to the translucent list
-   in insertion order. The decision is the one the insertion order would give: the
-   later layer is in front, and the later primitive in a layer without depth;
-   otherwise the depths at the center of the overlap, equal depths in favor of the
-   primitive that comes later. The search for the first overlapping opaque span
+   in insertion order. The later layer is in front, and the later primitive in a layer
+   without depth; otherwise the depths at the center of the overlap decide. Where they
+   are equal, the primitive with the nearer sort key is in front, or of equal keys the
+   one added later, so a translucent decal added after the surface it lies on is seen. The search for the first overlapping opaque span
    starts from an index per 16 columns. No opaque span has to clip the translucent
    spans before it, which made a row of many opaque and translucent spans cost
    their product.
@@ -105,7 +111,11 @@ Per-pixel processing is integer only. The inner loop is specialized for each
 combination of blend mode (3) x texture format (none + 5) x flat (all three vertex
 colors equal) x output format (3), selected through a table indexed by the
 triangle's precomputed rasterizer index; a flat, opaque, untextured span degenerates
-to a plain fill. Texture coordinates wrap with a bit mask, hence the power-of-two
+to a plain fill. A flat, untextured span blended over an RGB565 target or added to it
+goes through a row function from 16 pixels on (`blendRowRgb565()`, `addRowRgb565()`,
+two pixels per word) or, with `SHAPOGFX_PIE`, through the kernels from 8 pixels on.
+Both are kept out of line, and the kernels are not placed with
+`SHAPOGFX3D_HOT_ATTR`: inlined they took 1 KB of the ESP32-S3's internal RAM. Texture coordinates wrap with a bit mask, hence the power-of-two
 requirement. Output pixels are written through the format's cursor, so RGB444
 targets may start at odd x positions.
 

@@ -326,6 +326,17 @@ render() is slow: many small or hidden spans
   Textured spans cost more per span: in the bust below an opaque, tinted RGB565 span took about 250 cycles plus 38 per pixel, an ARGB4444 span with alpha
   (PIE path) about 600 plus 35 per pixel, and inserting an opaque span into its row about 300 (1.26; 1.27.0 starts the search from a hint
   per 16 columns instead of the left end of the row, 2-3% more frames there); its spans averaged 8 pixels.
+  1.31.0 also gives a hint to the columns right of every inserted span, and lets columns without one borrow from their left. In a grid of 32 flat spans
+  per row (SgfxBench) an insertion had walked about 10 spans of the row and taken 198 cycles on the CoreS3, 47% of ``render()``; the throughput rose by 19% there,
+  17% on the CoreP4X, 28% on the CYD and 16% on the RP2350. The scenes of demo3d, with longer textured or shaded spans, render 1-2% faster (CoreS3, RP2350).
+  Opaque triangles are also sorted nearest first since 1.31.0, so a hidden span is dropped when it arrives instead of being inserted and then cut by the
+  nearer ones: another 0.5-2.5%. Sorting them by their left edge instead gained 0.2-1.2%: with the hints there is little left to walk.
+- **Make translucent and added areas flat and untextured where possible.** Since 1.31.0 their long spans on RGB565 targets are written two pixels per 32-bit word
+  (:doc:`gfx2d/pixel`), or by the PIE. At 300 pixels a blend takes 11.8 cycles per pixel instead of 20.1 on the RP2350, 14.9 instead of 23.3 on the CYD and
+  about 6 instead of 22 with PIE (CoreS3); an addition 17.2 instead of 24.1, 18.9 instead of 24.3, and about 6 instead of 23. Spans below 8 to 16 pixels gain nothing.
+  Two moves did not help: Gouraud spans in pairs of pixels (at 300 pixels 5% faster on the CoreP4X and 5-14% slower on the other three; slower at the 2 to 7 pixels per span of the demos), and
+  the same row functions in ``Graphics2D``, whose fills mostly are short or opaque: on the RP2350, with the code in flash, demo2d and demorig became 1-5% slower,
+  partly from the added code alone, which shifts what shares the XIP cache.
 - **Give opaque textures a format without alpha.** A texture with alpha (ARGB4444) makes its triangles translucent even with ``BlendMode::NONE``:
   their spans are composited and hide nothing behind them. Before 1.27.0 every opaque span was also cut out of all translucent spans before it in its row,
   so in a bust with two fur shells over its body on the CoreP4X the opaque body alone made the frame about 18% slower; 1.27.0 tests translucent spans

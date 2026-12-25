@@ -52,6 +52,8 @@ Per-format helpers (all `inline`): pack/unpack (`makeRgb565`, `packRgb565`,
 `colorToGray1`), alpha blending with an opacity of 0..2^SHIFT
 (`SHIFT` a template parameter, 6 by default: 0..64) (`blendAlphaRgb565`,
 `blendAlphaRgb444`, `blendAlphaArgb4444`), saturating addition (`addSaturate...`),
+rows of RGB565 pixels blended with or added to one color, two pixels per word
+(`blendRowRgb565`, `addRowRgb565`, the results of the pixel functions),
 `fill16`, `bswap16`, `log2Floor`.
 
 ## Pixel cursors

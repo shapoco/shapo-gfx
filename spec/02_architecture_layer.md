@@ -74,7 +74,8 @@ block at either end of a span go through a small aligned buffer so that no byte
 outside the span is written, and a source (sprite, texels, Colors) is loaded
 unaligned, never from a 16-byte block that holds none of its bytes. The kernels:
 `fillSpanT()` (fill, blend and additive blend of one color: every opaque or
-translucent shape), `writeColorsT()` with alpha (`paintAlphaRow()` of the LVGL
+translucent shape; also the flat, untextured, blended or added spans of the 3D
+renderer), `writeColorsT()` with alpha (`paintAlphaRow()` of the LVGL
 fonts, gradients, antialiased edges), the ARGB4444 sprite blend of
 `drawImage()` (untransformed through `blendRowT()`; scaled and transformed by
 gathering the stored pixels of a chunk of 64 and blending them in one go), the

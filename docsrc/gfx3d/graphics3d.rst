@@ -271,7 +271,7 @@ Rendering
 .. csv-table::
    :header: "Member", "Description"
 
-   "``void beginRender()``", "Sorts the triangles from back to front"
+   "``void beginRender()``", "Sorts the triangles by depth"
    "``void render(int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws the screen area (x, y, w, h) at (dstX, dstY) of ``dst``. Clipped to both the screen and ``dst``. ``dst`` must be RGB565_SWAPPED, RGB565 or RGB444"
    "``void render(int ctx, int16_t x, int16_t y, int16_t w, int16_t h, const Surface &dst, int16_t dstX = 0, int16_t dstY = 0)``", "Draws with rendering context ``ctx`` (0 to ``Config::renderContexts`` - 1). Calls with different contexts can run concurrently (e.g. each core draws a different band). Calls with the same context must not overlap"
    "``void render(int ctx, ..., int16_t dstX, int16_t dstY, const DepthOutput *depth)``", "The same, also writing the depth of each pixel into ``depth`` (``SHAPOGFX3D_DEPTH_OUTPUT``, see :doc:`depth`). ``dst`` may have no pixels"

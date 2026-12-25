@@ -944,6 +944,139 @@ static void testFarVertex() {
 
 // Two render contexts: the halves of the frame rendered at the same time on
 // two threads match a render in one call byte for byte
+// Opaque triangles parallel to the screen, each at its own depth, so that the
+// nearest one at a pixel is certain: a row of many spans must equal the
+// triangles drawn one by one, farthest first, also when the region is cut
+// into columns (the hints of a span search belong to one call)
+static void testManySpans() {
+  constexpr int SW = 240, SH = 24, N = 90;
+  g3::Graphics3D r;
+  r.init(SW, SH, arena, sizeof(arena));
+  CHECK(r.isInitialized());
+  r.disableParallelLight();
+  r.disableEnvironmentLight();
+  g2::OwnedSurface whole = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, SW, SH);
+  g2::OwnedSurface painted = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, SW, SH);
+  g2::OwnedSurface columns = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, SW, SH);
+  std::vector<g3::Vertex> v(N * 3);
+  std::vector<g3::Material> m(N);
+  const uint16_t tri[3] = {0, 1, 2};
+  uint32_t seed = 1;
+  auto rnd = [&](int n) { return (int)((seed = seed * 1664525u + 1013904223u) >> 16) % n; };
+  auto begin = [&] {
+    r.beginScene();
+    r.loadIdentity();
+    r.setPerspectiveProjection(1.0f, (float)SW / SH, 0.5f, 100.0f);
+  };
+  auto put = [&](int i) {
+    const g3::VertexBuffer vb = {3, &v[i * 3]};
+    r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, tri, &m[i]});
+  };
+  for (int round = 0; round < 24; round++) {
+    // From many narrow triangles to few wide ones
+    const int width = 6 << (round % 6);
+    for (int i = 0; i < N; i++) {  // the higher i, the farther
+      const float z = 2.0f + 0.25f * (float)i;
+      const float s = z * std::tan(0.5f) * 2 / SH;  // units per pixel
+      const int cx = rnd(SW + 20) - 10, cy = rnd(SH);
+      for (int k = 0; k < 3; k++) {
+        g3::Vertex &p = v[i * 3 + k];
+        p = {};
+        p.position = {((float)(cx + rnd(width) - width / 2) - SW / 2) * s, ((float)(cy + rnd(SH * 2) - SH) - SH / 2) * s, -z};
+        p.normal = {0, 0, 1};
+      }
+      m[i] = {};
+      m[i].blendMode = g3::BlendMode::NONE;
+      m[i].diffuse = {(float)(i % 5) / 4, (float)(i / 5 % 5) / 4, (float)(i / 25) / 4, 1};
+      m[i].ambient = m[i].diffuse;
+      m[i].flags = g3::MaterialFlags::DOUBLE_SIDED;
+    }
+    r.setClearColor({0.5f, 0.5f, 0.5f, 1});
+    begin();
+    for (int i = 0; i < N; i++) put((i * 37 + round) % N);
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, SW, SH, whole);
+    static const int CUTS[] = {240, 170, 101, 90, 37, 0};  // right to left
+    for (int c = 1; c < 6; c++) {
+      r.render((int16_t)CUTS[c], 0, (int16_t)(CUTS[c - 1] - CUTS[c]), SH, columns, (int16_t)CUTS[c], 0);
+    }
+    r.endRender();
+    const g3::Stats st = r.getStats();
+    CHECK(st.triDropped == 0 && st.spanDropped == 0);
+    CHECK(std::memcmp(whole.pixels(), columns.pixels(), whole.bytes()) == 0);
+    for (int i = N - 1; i >= 0; i--) {
+      if (i == N - 2) r.disableClear();
+      begin();
+      put(i);
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, SW, SH, painted);
+      r.endRender();
+    }
+    CHECK(std::memcmp(whole.pixels(), painted.pixels(), whole.bytes()) == 0);
+  }
+}
+
+// Rectangles in one plane, where only the order they were added in decides
+static void testEqualDepths() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.disableParallelLight();
+  r.disableEnvironmentLight();
+  r.setClearColor({0, 0, 0, 1});
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g3::Material m[3] = {};
+  for (int i = 0; i < 3; i++) {
+    m[i].blendMode = g3::BlendMode::NONE;
+    m[i].flags = g3::MaterialFlags::DOUBLE_SIDED;
+  }
+  m[0].diffuse = m[0].ambient = {1, 0, 0, 1};
+  m[1].diffuse = m[1].ambient = {0, 1, 0, 1};
+  m[2].diffuse = m[2].ambient = {0, 0, 1, 0.5f};
+  m[2].blendMode = g3::BlendMode::ALPHA;
+  // The color at the center with the rectangles of these materials
+  auto draw = [&](std::vector<int> order, uint32_t flags) {
+    r.beginScene();
+    r.loadIdentity();
+    r.setPerspectiveProjection(1.0f, (float)W / H, 0.5f, 100.0f);
+    r.beginLayer(flags);
+    for (int k : order) {
+      g3::Vertex v[4] = {};
+      for (int i = 0; i < 4; i++) {
+        v[i].position = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, -3};
+        v[i].normal = {0, 0, 1};
+      }
+      const g3::VertexBuffer vb = {4, v};
+      const uint16_t idx[6] = {0, 1, 2, 2, 1, 3};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, &m[k]});
+    }
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    return pixelAt(s, W / 2 + 3, H / 2 - 5);
+  };
+  const g2::Color red = draw({0}, 0), green = draw({1}, 0);
+  CHECK(red != green);
+  CHECK_EQ(draw({0, 1}, 0), red);
+  CHECK_EQ(draw({1, 0}, 0), green);
+  CHECK_EQ(draw({0, 1}, g3::LayerFlags::NO_DEPTH), green);
+#if SHAPOGFX3D_BLEND
+  const g2::Color decal = draw({0, 2}, 0);
+  CHECK(decal != red);
+  int uneven = 0;  // the same all over the spans, whichever way they are drawn
+  for (int y = H / 2 - 12; y < H / 2 + 12; y++) {
+    for (int x = W / 2 - 14; x < W / 2 + 14; x++) uneven += pixelAt(s, x, y) != decal;
+  }
+  CHECK_EQ(uneven, 0);
+  CHECK_EQ(draw({2, 0}, 0), red);
+  CHECK_EQ(draw({0, 2, 1}, 0), decal);
+  CHECK_EQ(draw({0, 2}, g3::LayerFlags::NO_DEPTH), decal);
+  CHECK_EQ(draw({2, 0}, g3::LayerFlags::NO_DEPTH), red);
+#endif
+}
+
 static void testRenderContexts() {
   g3::Config cfg = g3::defaultConfig(W, H, arena, sizeof(arena));
   cfg.renderContexts = 2;
@@ -1528,6 +1661,8 @@ void testGfx3D() {
   testLayersAndConfig();
   testWatertight();
   testFarVertex();
+  testManySpans();
+  testEqualDepths();
   testRenderContexts();
   testStream();
 #if SHAPOGFX3D_GOURAUD
