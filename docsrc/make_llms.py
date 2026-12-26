@@ -74,7 +74,7 @@ DESCRIPTIONS = {
     "environment maps, translucency, layers, optional features, memory and arena sizing",
     "gfx3d/graphics3d": "the 3D context: scene building, camera, lights, materials, rendering "
     "in bands, statistics",
-    "gfx3d/shapes": "the built-in shapes (cube, sphere, torus, ...)",
+    "gfx3d/shapes": "the built-in shapes (cube, sphere, torus, ...) and metaballs",
     "gfx3d/scene": "meshes, nodes and static scene graphs, skins, animation through a visitor",
     "gfx3d/shader": "custom vertex and span shaders",
     "gfx3d/depth": "fog, the depth output of render(), shadow-map depth maps, depth of field",

@@ -1727,6 +1727,175 @@ static void testEnvironmentMapAccuracy() {
 }
 #endif
 
+// Metaballs: the surface, what is skipped, and the memory it borrows
+static void testMetaballs() {
+  static uint8_t small[24 * 1024];
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g3::Graphics3D r;
+  auto start = [&](void *mem, size_t bytes) {
+    r.init(W, H, mem, bytes);
+    r.setPerspectiveProjection(0.8f, (float)W / H, 0.1f, 50);
+    r.setClearColor({0, 0, 0, 1});
+  };
+  auto begin = [&]() {
+    r.beginScene();
+    r.lookAt({0, 0, 4}, {0, 0, 0});
+    r.setMaterial(M_RED);
+  };
+  std::vector<uint8_t> image;  // red, by pixel
+  auto shoot = [&]() {
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s.surface());
+    r.endRender();
+    image.assign(W * H, 0);
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) image[y * W + x] = (uint8_t)g2::colorR(pixelAt(s.surface(), x, y));
+    }
+    return image;
+  };
+  auto covered = [](const std::vector<uint8_t> &v) {
+    int n = 0;
+    for (uint8_t c : v) n += c != 0;
+    return n;
+  };
+  auto different = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, int more) {
+    int n = 0;
+    for (size_t i = 0; i < a.size(); i++) n += std::abs(a[i] - b[i]) > more;
+    return n;
+  };
+
+  // A ball alone is the sphere of its radius, whatever the reach and the
+  // lattice, with the sphere's normals (its light) and nothing turned inside out
+  start(arena, sizeof(arena));
+  r.enableEnvironmentLight({0.2f, 0.2f, 0.2f, 1});
+  begin();
+  r.enableParallelLight({-1, -1, -1}, {0.8f, 0.8f, 0.8f, 1});
+  r.putIcosphere({0.1f, 0.05f, 0}, 1, 4);
+  const auto sphere = shoot();
+  for (float reach : {1.3f, 2.0f, 3.5f}) {
+    const g3::Metaball ball = {{0.1f, 0.05f, 0}, 1};
+    g3::MetaballParams p;
+    p.cellSize = 0.13f;
+    p.reach = reach;
+    begin();
+    CHECK(r.putMetaballs(&ball, 1, p) == 0.13f);
+    const auto v = shoot();
+#if SHAPOGFX3D_GOURAUD  // (facets differ in where they lie)
+    CHECK(different(v, sphere, 255 / 8) <= covered(sphere) / 40);
+#endif
+    CHECK(std::abs(covered(v) - covered(sphere)) <= covered(sphere) / 40);
+  }
+
+  // Facets: the same outline, other light, smaller records
+  const g3::Metaball two[] = {{{-0.55f, 0, 0}, 0.6f}, {{0.55f, 0, 0}, 0.6f}};
+  g3::MetaballParams p;
+  p.cellSize = 0.2f;
+  begin();
+  CHECK(r.putMetaballs(two, 2, p) > 0);
+  const auto smooth = shoot();
+  const g3::Stats smoothStats = r.getStats();
+  p.flat = true;
+  begin();
+  CHECK(r.putMetaballs(two, 2, p) > 0);
+  const auto flat = shoot();
+  CHECK_EQ(covered(flat), covered(smooth));
+#if SHAPOGFX3D_GOURAUD
+  CHECK(different(flat, smooth, 0) > 0);
+  CHECK(r.getStats().triBytes < smoothStats.triBytes);
+#endif
+  CHECK_EQ(r.getStats().triCount, smoothStats.triCount);
+  p.flat = false;
+  // They have flowed together; a negative one between them parts them again
+  CHECK(smooth[H / 2 * W + W / 2] != 0);
+  const g3::Metaball dented[] = {two[0], two[1], {{0, 0, 0}, 0.6f, -1}};
+  begin();
+  CHECK(r.putMetaballs(dented, 3, p) > 0);
+  CHECK_EQ(shoot()[H / 2 * W + W / 2], 0);
+
+  // Gaps in the array are skipped, whatever else is in them
+  const float nan = std::nanf("");
+  const g3::Metaball gaps[] = {{{0, 9, 0}, 0},    two[0], {{nan, 0, 0}, -1},
+                               {{0, 0, 0}, nan}, {{nan, 0, 0}, 1}, two[1],
+                               {{0, 0, 0}, 1, 0}};
+  begin();
+  CHECK(r.putMetaballs(gaps, 7, p) > 0);
+  CHECK(shoot() == smooth);
+  // Nothing to draw is no failure
+  begin();
+  CHECK(r.putMetaballs(gaps, 1, p) == 0);
+  CHECK(r.putMetaballs(&dented[2], 1, p) == 0);
+  CHECK(r.putMetaballs(nullptr, 3, p) == 0);
+  CHECK(r.putMetaballs(two, 0, p) == 0);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 0);
+  CHECK_EQ(r.getStats().triDropped, 0);
+
+  // Too small an arena, or one that is nearly full: larger cells, but no
+  // holes, and what was there before is as it was. Every fill level is tried,
+  // so the estimate is wrong now and then and the surface is put again.
+  start(small, sizeof(small));
+  int coarser = 0, none = 0;
+  float last = 0;
+  for (int before = 0; before < 400; before += 7) {
+    auto scene = [&](bool balls) {
+      begin();
+      g3::vec3f at = {-1.4f, 0.9f, 0};
+      for (int i = 0; i < before; i++) {
+        const g3::Vertex v[3] = {{at, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+                                 {at + g3::vec3f{0.1f, 0, 0}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+                                 {at + g3::vec3f{0, 0.1f, 0}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE}};
+        const g3::VertexBuffer vb = {3, v};
+        static const uint16_t IDX[3] = {0, 1, 2};
+        r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, IDX, nullptr});
+        at.x += 0.11f;
+        if (at.x > 1.3f) at = {-1.4f, at.y - 0.02f, 0};
+      }
+      const g3::Stats st = r.getStats();
+      if (st.triDropped) return -1.0f;  // full without them
+      return balls ? r.putMetaballs(two, 2, {0.05f, 2, false}) : 0.0f;
+    };
+    if (scene(false) < 0) break;
+    const auto without = shoot();
+    const int count = r.getStats().triCount;
+    const float cell = scene(true);
+    const auto with = shoot();
+    const g3::Stats st = r.getStats();
+    if (cell > 0) {
+      coarser += cell > 0.051f;
+      CHECK_EQ(st.triDropped, 0);
+      CHECK(st.triCount > count);
+      // (within the outline of the fine one, as far as large cells go)
+      if (cell < 0.3f) CHECK(with[H / 2 * W + W / 2] != 0);
+      last = cell;
+    } else {
+      none++;
+      CHECK_EQ(st.triDropped, 1);
+      CHECK_EQ(st.triCount, count);
+      CHECK(with == without);
+    }
+    CHECK(st.triBytes <= st.triBytesTotal);
+    // The triangles before them are untouched (at the left edge no ball)
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < 12; x++) CHECK_EQ(with[y * W + x], without[y * W + x]);
+    }
+  }
+  CHECK(coarser > 5);
+  CHECK(none > 0);
+  CHECK(last > 0.1f);
+
+  // Absurd sizes come to an end
+  begin();
+  CHECK(r.putMetaballs(two, 2, {1e-9f, 2, false}) > 0);
+  begin();
+  CHECK(r.putMetaballs(two, 2, {nan, nan, false}) >= 0);
+  begin();
+  CHECK(r.putMetaballs(two, 2, {100, 2, false}) == 0);
+  const g3::Metaball apart[] = {{{-1e6f, 0, 0}, 0.5f}, {{1e6f, 0, 0}, 0.5f}};
+  begin();
+  CHECK(r.putMetaballs(apart, 2) == 0);
+}
+
 void testGfx3D() {
   genTextures();
   testEnvMapProjection();
@@ -1739,6 +1908,7 @@ void testGfx3D() {
   testPointsAndLines();
 #endif
   testShapeWinding();
+  testMetaballs();
   testVertexColorAndIndices();
   testOffscreenTriangles();
   testVertexCacheConflicts();

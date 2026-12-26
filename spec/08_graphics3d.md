@@ -257,6 +257,8 @@ class Graphics3D {
                int segments = 16, int heightDivs = 1, bool caps = true);
   void putTorus(const vec3f &center, float majorRadius, float minorRadius,
                 int majorSegments = 24, int minorSegments = 12);
+  float putMetaballs(const Metaball *balls, int count,   // the cell size used, 0: nothing put
+                     const MetaballParams &params = MetaballParams());
   void putLine(const vec3f &a, const vec3f &b);           // unlit segment
   void putWireCube(const vec3f &center, const vec3f &size); // 12 edges
 

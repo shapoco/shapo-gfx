@@ -40,10 +40,11 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - 大きなバッファを使わず、ラスタライズと DMA 転送のパイプライン実行を可能にする「ストリーム描画」
 - フラットシェーディングとグーローシェーディング
 - パースペクティブコレクトなテクスチャマッピング
+- メタボール
 - 環境マッピング (正距円筒図法。[1.31 以前のマップとは互換性がありません](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
 - アルファブレンディング、加算ブレンディング、キーカラー透過
 - アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」
-- フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、光源から描くシャドウマップ用の深度マップ（オプション）
+- フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、シャドウマップ用の深度マップ
 - アニメーション用のビジターフックを持つ静的シーングラフ
 - glTF モデルから変換されたモデルとスケルタルアニメーション (ボーンアニメーション) の描画
 
@@ -67,6 +68,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
 [![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
 [![3D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-rig3d.png)](https://shapoco.github.io/sgfx-examples/rig3d/)
+[![Metaballs](https://shapoco.github.io/sgfx-examples/image/demo-thumb-metaball3d.png)](https://shapoco.github.io/sgfx-examples/metaball3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## アプリケーション例

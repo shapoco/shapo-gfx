@@ -443,6 +443,32 @@ constexpr uint32_t DEFAULT = WRITE;
 }  // namespace DepthMapFlags
 
 // ---------------------------------------------------------------------------
+// Metaballs (Graphics3D::putMetaballs())
+
+// A ball of a liquid that flows together with others near it. Each has a
+// field that falls from its center to 0 at `radius` x MetaballParams::reach;
+// where the sum of the fields is 1 the surface runs.
+struct Metaball {
+  vec3f center;        // in the space of the current matrix
+  float radius;        // of the ball when no other is near; 0 or less: this
+                       // element is not in use and is skipped
+  float strength = 1;  // factor of its field: larger, and it bulges and
+                       // draws others in from further away; negative, and it
+                       // dents them (alone it cannot be seen)
+};
+
+struct MetaballParams {
+  // The edge length of the cells the surface is sampled in, in the units of
+  // the current matrix's space; 0: a third of the largest radius. The number
+  // of triangles goes with 1 / cellSize^2, the samples with 1 / cellSize^3.
+  // Cells are made larger where the free part of the triangle buffer is too
+  // small.
+  float cellSize = 0;
+  float reach = 2;    // how far a ball's field goes, in radii (1.1 .. 4)
+  bool flat = false;  // one normal per facet instead of a smooth surface
+};
+
+// ---------------------------------------------------------------------------
 // Initialization parameters
 //
 // Obtain the defaults from defaultConfig(), adjust what needs adjusting and
@@ -680,6 +706,15 @@ class Graphics3D {
   // Torus around +Y; u = around the ring, v = around the tube
   void putTorus(const vec3f &center, float majorRadius, float minorRadius,
                 int majorSegments = 24, int minorSegments = 12);
+  // Metaballs: the common surface of `count` balls, as triangles of the
+  // current material. No texture coordinates (they are 0); environment maps
+  // work. The memory it computes in, and that of its triangles, is the part of
+  // the triangle buffer still free: call it early in the scene, before the
+  // buffer fills up. Where that is not enough the cells are made larger, in
+  // steps of 19%. Returns the cell size used; 0 when nothing was put (no
+  // ball in use, or no room at all: counted in Stats::triDropped).
+  float putMetaballs(const Metaball *balls, int count,
+                     const MetaballParams &params = MetaballParams());
   // Line segment (unlit, 1 pixel wide) and box outline (12 edges)
   void putLine(const vec3f &a, const vec3f &b);
   void putWireCube(const vec3f &center, const vec3f &size);
@@ -809,6 +844,8 @@ class Graphics3D {
   uint8_t *recBase_ = nullptr;   // start of the region (entry array)
   uint8_t *recTop_ = nullptr;    // lowest record stored so far
   uint8_t *recEnd_ = nullptr;    // end of the region
+  uint8_t *recFloor_ = nullptr;  // records stay above it while the memory
+                                 // below is lent out (beginScratch())
   uint16_t *entries_ = nullptr;  // == recBase_, sorted by beginRender()
   int16_t *yRange_ = nullptr;    // 2 x triCount_: yMin, yMax of each entry in its
                                  // sorted order, placed by beginRender() after the
@@ -978,6 +1015,11 @@ class Graphics3D {
   // nullptr when the triangle buffer is full. openLayer() is called first, so
   // the record belongs to the current layer.
   uint8_t *allocRecord(size_t size);
+  // The free part of the triangle buffer, as working memory while the scene
+  // is built: its start (8-byte aligned) in `mem` and its size. It lies above
+  // where the entries can grow to; the borrower sets recFloor_ to the end of
+  // what it uses, and back to nullptr when it is done.
+  size_t beginScratch(uint8_t *&mem) const;
   // Store a primitive whose header and planes are complete (see PlaneSet)
   void storePrimitive(const detail::TriHead &h, const detail::PlaneSet &ps,
                       bool smooth, bool textured);

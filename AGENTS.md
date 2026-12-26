@@ -72,7 +72,7 @@ the concepts and has examples.
 | Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
-| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `grassland3d`) |
+| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `metaball3d`, `grassland3d`) |
 | 3D speed to expect of a chip | [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) of sgfx-examples: triangle throughput, fill rate and more, measured on ESP32-P4, ESP32-S3, ESP32 and RP2350 |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
@@ -118,6 +118,7 @@ transparency from a key color.
 | Fading something in | `setOpacity(0..255)` |
 | Glow, light, fire | `setBlendMode(BlendMode::ADD)` |
 | A person, an animal or another organic shape in 3D | Model it in Blender or a similar tool, export glTF, convert with `bin/gltf2cpp`; do not assemble it from `putSphereUV()`, `putCylinder()` and the like ("3D characters" below) |
+| Drops, slime or liquid metal that flows together (metaballs) | Fill an array of `Metaball` (radius 0: element not in use) and call `putMetaballs()` in every frame, early in the scene: it works in the free part of the triangle buffer and makes its mesh coarser where that is small |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
 | A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
 | What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |

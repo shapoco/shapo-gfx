@@ -30,6 +30,7 @@ src/gfx2d/vg.cpp         2D vector graphics (paths, brushes, strokes, pictures)
 src/gfx2d/rig.cpp        2D skeletal animation (rig::Instance, drawBind)
 src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; FPU square root, PIE dispatch, RP2 interpolator, ESP8266 word loads)
 src/gfx3d/rig.cpp        3D keyframe animation (rig::Instance)
+src/gfx3d/metaballs.cpp  3D metaballs (putMetaballs)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic, split 64-bit multiply, RP2)
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
 bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect)

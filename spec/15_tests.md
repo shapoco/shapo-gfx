@@ -243,6 +243,10 @@ The test includes the internal header for the helpers.
   sphere, and spheres seen from all around, the poles and the seam of the map included,
   against the reflection computed per pixel. The suite is run with
   `SHAPOGFX3D_ENV_MAP_DISC` both ways while that option exists.
+- Metaballs: a ball alone against the sphere of its radius for several reaches and cell
+  sizes, facets, balls that join and are parted by a negative one, gaps in the array,
+  nothing to draw, extreme sizes; an arena filled to every level before them, which must
+  give larger cells but no holes and leave the triangles before them untouched.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
 
@@ -262,6 +266,8 @@ The test includes the internal header for the helpers.
   build (`scalar`): the suite is run with `SHAPOGFX3D_FIXED_POINT` both ways.
 - Coordinates of an untextured material, depth, another texture, a row buffer in
   another format, the table of seven.
+- Metaballs of a shader that takes coordinates are as coarse as textured ones in small
+  arenas.
 - Without the option `Material::shader` changes nothing.
 
 ## Fog and depth (`test/depth_test.cpp`)

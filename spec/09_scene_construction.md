@@ -70,6 +70,46 @@ poles handled per face; cylinder/cone side u = around the axis, v = 0 at the top
 u along +X, v along +Z; disk u/v = bounding square; torus u = around the ring, v =
 around the tube. All shape vertices are white (`VERTEX_WHITE`).
 
+## Metaballs
+
+```c++
+struct Metaball {
+  vec3f center;         // in the space of the current matrix
+  float radius;         // <= 0: not in use, skipped
+  float strength = 1;   // negative: dents the others
+};
+struct MetaballParams {
+  float cellSize = 0;   // 0: a third of the largest radius
+  float reach = 2;      // of the field, in radii (1.1 .. 4)
+  bool flat = false;    // a normal per facet
+};
+```
+
+`putMetaballs()` puts the common surface of the balls of an array as triangles of the
+current material. The array may have gaps: elements with a radius of 0 or less, a
+strength of 0 or numbers that are not finite are skipped. With R = `radius` x `reach`, the field of a ball at the
+distance d is `strength` x ((1 - d²/R²) / (1 - 1/`reach`²))², 0 beyond R; the surface runs
+where the sum is 1, so a ball alone with the strength 1 is the sphere of its radius.
+
+The field is sampled at the corners of cubic cells, on a lattice that is fixed in the
+space of the current matrix, and meshed by surface nets: a vertex in each cell that the surface
+passes through, and a quad across each lattice edge whose ends lie on different sides.
+Each vertex is moved onto the surface by one step of Newton's method (half a cell at
+most) and gets the slope of the field as its normal; with `flat` every quad gets
+the normal of its own diagonals. Texture coordinates are 0 and colors white. Triangles
+go through `putPrimitive()`, so shaders, lights, depth maps and culling apply. The
+calculation is in `float` in every build.
+
+Two slices of samples and the vertices of two layers of cells are held at a time, in
+the free part of the triangle buffer (see [Triangle buffer](11_memory_management.md#triangle-buffer)).
+The function estimates what the working memory and the triangles take and
+enlarges the cells by 2^(1/4) (19%) at a time until that fits. If the estimate turns out too small,
+everything put so far is taken back and larger cells are tried, so the surface may be
+coarse but has no holes. It should be called early in the scene, while most of the buffer is
+free. The return value is the cell size used, or 0 when nothing was put: without a
+usable ball of positive strength, or without room for the largest cells, which counts one
+`Stats::triDropped`.
+
 ## Points and lines
 
 `POINTS`, `LINES`, `LINE_STRIP` and `LINE_LOOP` are processed without lighting,

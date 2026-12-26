@@ -1327,12 +1327,30 @@ uint8_t *Graphics3D::allocRecord(size_t size) {
   const size_t unit = (size_t)1 << recShift_;
   size = (size + unit - 1) & ~(unit - 1);
   uint8_t *rec = recTop_ - size;
-  if (rec < recBase_ + (size_t)(triCount_ + 1) * (size_t)entryBytes_) {
+  if (rec < recBase_ + (size_t)(triCount_ + 1) * (size_t)entryBytes_ ||
+      rec < recFloor_) {
     return nullptr;
   }
   recTop_ = rec;
   entries_[triCount_] = (TriEntry)((size_t)(rec - recBase_) >> recShift_);
   return rec;
+}
+
+size_t Graphics3D::beginScratch(uint8_t *&mem) const {
+  mem = nullptr;
+  if (!recBase_) return 0;
+  // An entry is entryBytes_ of the budget, but until beginRender() only its
+  // first part, the offset, is written. So the entries of all the primitives
+  // that could still be added take little room, and the rest is free.
+  const size_t taken = (size_t)triCount_ * (size_t)entryBytes_;
+  const size_t top = (size_t)(recTop_ - recBase_);
+  if (top <= taken) return 0;
+  const size_t most = (size_t)triCount_ +
+                      (top - taken) / ((size_t)entryBytes_ + TRI_REC_SIZE[0]) + 1;
+  const uintptr_t start = alignUp8((uintptr_t)recBase_ + most * sizeof(TriEntry));
+  if (start >= (uintptr_t)recTop_) return 0;
+  mem = (uint8_t *)start;
+  return (size_t)((uintptr_t)recTop_ - start);
 }
 
 void Graphics3D::loadIdentity() {

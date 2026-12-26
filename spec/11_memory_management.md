@@ -40,6 +40,11 @@ the excess unused. `primitiveBytes(depth, smooth, textured)` returns what one
 primitive takes (its record and its entry) in the build and configuration at hand,
 for applications that size their arena from a scene budget.
 
+The free part between the entries and the records serves as working memory of
+[`putMetaballs()`](09_scene_construction.md#metaballs) for the duration of the call. The
+borrowed piece starts above where the entries of the triangles still to come can reach,
+and records are not placed below its end meanwhile. Nothing is reserved for it in the arena.
+
 `SHAPOGFX3D_STACK_DEPTH` and `SHAPOGFX3D_VCACHE_SIZE` size the fixed part (about
 1.1 KB and 3.5 KB at their defaults, the latter 2.8 KB with `SHAPOGFX3D_FIXED_POINT`).
 A smaller vertex cache costs re-transformed

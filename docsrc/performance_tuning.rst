@@ -265,6 +265,8 @@ The arena holds fixed parts, the span pools and the triangle buffer; the triangl
 - **Let records stay small.** A primitive's record holds only what it needs: 44 bytes for a solid color, 116 with depth, interpolated colors and texture coordinates.
   Uniform vertex colors drop the color planes, and a layer with ``LayerFlags::NO_DEPTH`` (for backgrounds submitted back to front) drops the depth plane
   ("Optional Features" and "Layers" in :doc:`gfx3d/concepts`). ``ShaderFlags::UV`` makes a record as large as a textured one (:doc:`gfx3d/shader`).
+- **Put metaballs early in the scene.** ``putMetaballs()`` works in the free part of the triangle buffer and makes its cells larger where that is small;
+  it returns the cell size it used ("Metaballs" in :doc:`gfx3d/shapes`). In the metaball3d demo cells of 0.06 became 0.120, 0.085 and 0.071 with arenas of 128, 192 and 256 KB.
 - **Compact the records** with ``SHAPOGFX3D_COMPACT_RECORDS``: level 1 shrinks the triangle buffer of the demo scenes by 7-13%, level 2 by 17-19%, for 1-4% lower frame rates.
   It buys arena margin, not speed.
 - ``SHAPOGFX3D_DEPTH_BITS=16`` saves 4 bytes per record with depth; the boundary of surfaces intersecting far away may shift slightly.
@@ -323,7 +325,11 @@ and a 1-pixel line costs as much as a quad.
   replaced a normalization per vertex by polynomials for ``atan2()`` / ``acos()`` and the test of every triangle for the zenith by a comparison of its three ``u``:
   what ``ENV_MAP`` adds to a plain texture went down by 16 to 28% in instructions on an ESP32-P4 and a Cortex-M33 (half the divisions) and by 31 to 41% on a
   Cortex-M0+ (a sphere of 24 x 16 and a torus, counted in an emulator). :doc:`gfx3d/concepts` ("Environment Mapping").
-- **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above).
+- **Metaballs: enlarge the cells.** The samples of the field go with 1 / ``cellSize``\ ³ and the triangles with 1 / ``cellSize``\ ² ("Metaballs" in :doc:`gfx3d/shapes`).
+  With 8 balls like those of the metaball3d demo, counted for a Cortex-M33 with a prototype: 3.9 M instructions at 0.1, 1.6 M at 0.15, 0.9 M at 0.2.
+  Smooth normals hide the coarser mesh; its outline shows it. ``flat`` costs a third more, its facets sharing no vertices.
+  Putting the code of ``putMetaballs()`` into RAM on the RP2350 gained only 2% of the update (8.2 → 8.0 ms).
+- **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above). ``putMetaballs()`` calculates in ``float`` even then.
 - **Know the cost per triangle on the ESP32-P4** (float): in a character bust (an application, 480 x 480) the setup of a visible triangle into its record
   took about 2,900 cycles, a culled one about 270, and a float vertex shader of some 40 lines about 590 per vertex. Each fur shell (see below) repeats all three.
 

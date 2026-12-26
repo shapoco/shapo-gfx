@@ -152,6 +152,22 @@ wanders about by itself. It is built with ``SHAPOGFX3D_SKIN=1``. The default scr
 - A tap is turned into a ray by ``screenToRay()`` and tried against the boxes and the floor. The shadow is a translucent
   ellipse cut to the surface under the cat.
 
+metaball3d
+--------------------------------------------------------------------------------
+
+`Open the demo <https://shapoco.github.io/sgfx-examples/metaball3d/>`__
+
+Eight metaballs gather loosely in front of a checkerboard, meshed anew in every frame by ``putMetaballs()`` ("Metaballs" in
+:doc:`gfx3d/shapes`). Each has a speed of its own; they attract each other from afar, repel each other from close up and are
+drawn weakly to the middle. A ball can be grabbed and dragged, and the others follow it. Sliders on the left change the
+factors of the radii and strengths, the size of the cells and the reach of the fields; where the triangle buffer is too small for the cells
+asked for, the size that was used is shown in yellow. The discs on the right choose the material and smooth or flat shading.
+
+The materials are clay, mercury, water that refracts the checkerboard, a soap bubble, lava, wood, brick and cow. Clay is lit by the renderer, the others are
+custom shaders (:doc:`gfx3d/shader`). The mesh has no texture coordinates and changes with every frame, so the vertex
+shader of the last four works out where a vertex lies within the balls around it, weighed by their fields: the pattern moves with
+the balls and flows together with them.
+
 grassland3d
 --------------------------------------------------------------------------------
 
@@ -301,6 +317,7 @@ detail, how to build each target, the commands it takes and the frame rates meas
    "`shader3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/shader3d>`__", "Waveshare RP2350-Touch-LCD-2, Cheap Yellow Display (ESP32-2432S028R)"
    "`depth3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/depth3d>`__", "M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display (ESP32-2432S028R), Waveshare RP2350-Touch-LCD-2"
    "`rig3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/rig3d>`__", "M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display (ESP32-2432S028R), Waveshare RP2350-Touch-LCD-2"
+   "`metaball3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/metaball3d>`__", "M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display (ESP32-2432S028R), Waveshare RP2350-Touch-LCD-2"
    "`grassland3d <https://github.com/shapoco/sgfx-examples/tree/main/demo/grassland3d>`__", "M5Stack CoreP4X, M5Stack CoreS3"
 
 .. code-block:: bash
