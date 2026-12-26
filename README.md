@@ -56,6 +56,7 @@ Unused formats can be compiled out.
 - `img2cpp`: converts images to C++ headers
 - `font2cpp`: converts TrueType fonts to C++ headers
 - `gltf2cpp`: converts glTF 2.0 models, skins and animations to C++ headers
+  ([recommended for people and animals](https://shapoco.github.io/shapo-gfx/ref/tools/gltf2cpp.html): model them in Blender or a similar tool rather than assembling them in code)
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
 - `envmap2equirect`: converts pictures of environment maps of version 1.31 and older to the current projection
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers

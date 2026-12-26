@@ -10,6 +10,43 @@ that can be drawn with ``Graphics3D::putScene()``. There is no memory allocation
    bin/gltf2cpp robot.glb robot.hpp                     # namespace robot
    bin/gltf2cpp --namespace assets --texformat argb4444 --dither diffusion model.gltf model.hpp
 
+Characters: Model Them in a 3D Tool
+================================================================================
+
+For people, animals and other organic shapes, make the model in a 3D modeling tool such as `Blender <https://www.blender.org/>`__,
+export it to glTF and convert it with ``gltf2cpp``. This is recommended over assembling the figure at run time from
+:doc:`basic shapes <../gfx3d/shapes>` or from vertices computed in the application's code, and it usually gives a
+better-looking result:
+
+- The figure can be one smooth surface with a painted texture. One put together from spheres and cylinders shows its
+  joints, and its parts run into each other: the renderer does not split triangles that intersect.
+- The shape, the skeleton and the motions can be looked at and corrected in the tool, without building the application.
+- Motions made with a skeleton play back through :doc:`../gfx3d/rig`.
+- The vertices are ``const`` data in flash. ``putSphereUV()`` and the like compute theirs again on every call.
+
+Drawing calls remain a good fit for simple geometric objects, placeholders, and shapes that are computed or change at
+run time, such as terrain and effects.
+
+A coding agent can follow the same workflow by driving Blender with a Python script
+(``blender -b --python make_model.py``), rendering still pictures of the model to check it from several sides. Keep the source (the
+``.blend`` file or the script), the exported ``.glb`` and the conversion command in the project, so that the model can be
+edited and converted again.
+
+Tips for the Model
+--------------------------------------------------------------------------------
+
+- Make the body one welded mesh, with the limbs growing out of it, instead of parts pushed into each other.
+- Keep the triangle count low and let the texture carry the detail. The cat of the rig3d sample has 284 triangles, 21 bones and a
+  256 x 128 texture.
+- Use textures whose sides are powers of 2.
+- Two bones per vertex are often enough (``--max-influences 2``).
+- Make each motion an animation of its own, in place, and let the application move the character.
+- Animate with bones. Morph targets (shape keys) are not supported.
+
+The `source of that cat <https://github.com/shapoco/sgfx-examples/tree/main/demo/rig3d/assets/cat>`__ is an example to
+start from: the ``.blend`` file, the export script and notes on the mesh, the rig and the motions. For the
+export settings, see `Example Workflow`_.
+
 Options
 ================================================================================
 

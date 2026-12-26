@@ -4,6 +4,9 @@ Basic Shapes
 ``Graphics3D`` has functions that draw basic shapes directly. All are drawn with the current material,
 generating vertices on the spot each time and passing them to ``putPrimitive()``.
 
+They suit simple geometric objects. For people, animals and other organic shapes, a model made in a tool such as Blender and
+converted from glTF is recommended instead ("Characters: Model Them in a 3D Tool" in :doc:`../tools/gltf2cpp`).
+
 Common Conventions
 ================================================================================
 

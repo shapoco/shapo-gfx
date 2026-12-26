@@ -117,6 +117,7 @@ transparency from a key color.
 | Gradients, smooth curves, rounded shapes | Vector paths with a gradient brush and `setAntialias(true)` (`vg.hpp`) |
 | Fading something in | `setOpacity(0..255)` |
 | Glow, light, fire | `setBlendMode(BlendMode::ADD)` |
+| A person, an animal or another organic shape in 3D | Model it in Blender or a similar tool, export glTF, convert with `bin/gltf2cpp`; do not assemble it from `putSphereUV()`, `putCylinder()` and the like ("3D characters" below) |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
 | A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
 | What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |
@@ -159,6 +160,30 @@ made again.
   digits only has no room for descenders) and is taller than the letters, so text
   sits lower than its `y` suggests; place by the ink box when it matters
   (`docsrc/tools/font2cpp.rst`).
+
+### 3D characters: model them in Blender, not in code
+
+For people, animals and other organic shapes, prefer a model made in a 3D tool
+(Blender or whichever the user knows) and converted with `gltf2cpp` over a figure
+assembled at run time from basic shapes or computed vertices. It usually looks better:
+the body can be one smooth, textured surface, and the shape and the motions can be
+checked and corrected before they reach the application. Basic shapes are fine for
+simple geometric objects and placeholders.
+
+1. Ask whether the user has a model or wants to make one. Otherwise, if Blender is
+   installed, write a Python script that builds the mesh, the skeleton and the motions
+   and exports a `.glb`: `blender -b --python make_model.py`. If it is not installed,
+   say so and suggest it before falling back to basic shapes.
+2. Render the model to PNG files from several sides, and at several moments of each
+   motion, and look at them before converting.
+3. Convert: `bin/gltf2cpp --vertex-format packed --max-influences 2 model.glb model.hpp`.
+4. Keep the source, the `.glb` and the command in the project. Once the user has edited
+   the `.blend` file, that file is the source: do not overwrite it with the script.
+
+Make the body one welded mesh (the renderer does not split triangles that intersect),
+keep it to a few hundred triangles with the detail in the texture, and use bones, not
+shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D Tool");
+`demo/rig3d/assets/cat/` of sgfx-examples is a complete example, with its scripts.
 
 ## Memory
 

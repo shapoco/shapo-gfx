@@ -16,6 +16,9 @@ The data (skins, weights, animations) is static, in flash, and generated from gl
 (:doc:`../tools/gltf2cpp`). Neither part allocates memory: the pose lives in memory the application provides,
 as with the 2D ``rig::Instance`` (:doc:`../gfx2d/rig`).
 
+Make the character and its motions in a 3D modeling tool such as Blender; "Characters: Model Them in a 3D Tool" in
+:doc:`../tools/gltf2cpp` has advice on the model.
+
 The `rig3d <https://shapoco.github.io/sgfx-examples/rig3d/>`_ demo of sgfx-examples walks a skinned cat
 around obstacles with seven animations mixed and its body bent by code.
 

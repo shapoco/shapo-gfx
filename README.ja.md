@@ -52,6 +52,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - `img2cpp`: 画像を C++ のヘッダに変換
 - `font2cpp`: TrueType フォントを C++ のヘッダに変換
 - `gltf2cpp`: glTF 2.0 モデル (スキンとアニメーションを含む) を C++ のヘッダに変換
+  ([人物や動物にはこちらを推奨](https://shapoco.github.io/shapo-gfx/ref/tools/gltf2cpp.html): コードで組み上げるより、Blender などのツールで制作して取り込む方が完成度を高めやすくなります)
 - `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
 - `envmap2equirect`: 1.31 以前の環境マップの画像を現在の投影に変換
 - `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
