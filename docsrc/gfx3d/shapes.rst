@@ -127,7 +127,7 @@ Cost
 
 The work is done in the update (scene building), on one core, and grows with the number of samples (1 / ``cellSize``\ ³) and triangles (1 / ``cellSize``\ ²).
 As an example, the metaball3d demo (8 balls of radius 0.2 to 0.36, ``cellSize`` 0.12, about 700 triangles facing the viewer, water shader) spends in its
-whole update about 9 ms on the CoreP4X, 11 ms on the RP2350, 17 ms on the CoreS3 and 18 ms on the CYD.
+whole update about 8 ms on the CoreP4X, 11 ms on the RP2350, 17 ms on the CoreS3 and 18 ms on the CYD.
 
 The function calculates in ``float`` in every build, also with ``SHAPOGFX3D_FIXED_POINT=1``: it works on a core without an FPU
 (RP2040), but slowly.
