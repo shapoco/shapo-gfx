@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <condition_variable>
@@ -1525,12 +1526,24 @@ static void testEnvMapProjection() {
   auto near = [](const g3::vec3f &a, const g3::vec3f &b) {
     return g3::length(a - b) < 1e-3f;
   };
+#if !SHAPOGFX3D_ENV_MAP_DISC
+  CHECK(near(g3::envMapDir(0.5f, 0.5f), {1, 0, 0}));
+  CHECK(near(g3::envMapDir(0.75f, 0.5f), {0, 0, 1}));
+  CHECK(near(g3::envMapDir(0.25f, 0.5f), {0, 0, -1}));
+  CHECK(near(g3::envMapDir(0.0f, 0.5f), {-1, 0, 0}));
+  CHECK(near(g3::envMapDir(1.0f, 0.5f), {-1, 0, 0}));
+  CHECK(near(g3::envMapDir(0.3f, 0.0f), {0, 1, 0}));
+  CHECK(near(g3::envMapDir(0.3f, 1.0f), {0, -1, 0}));
+  CHECK(std::fabs(g3::envMapUV({0, 1, 0}).y) < 1e-4f);
+  CHECK(std::fabs(g3::envMapUV({0, -1, 0}).y - 1.0f) < 1e-4f);
+#else
   CHECK(near(g3::envMapDir(0.5f, 0.5f), {0, -1, 0}));
   CHECK(near(g3::envMapDir(0.0f, 0.0f), {0, 1, 0}));
   const g3::vec2f right = g3::envMapUV({1, 0, 0}), up = g3::envMapUV({0, 1, 0});
   CHECK(std::fabs(right.x - 0.85355f) < 1e-4f &&
         std::fabs(right.y - 0.5f) < 1e-4f);
   CHECK(std::fabs(std::hypot(up.x - 0.5f, up.y - 0.5f) - 0.5f) < 1e-4f);
+#endif
   bool ok = true;
   for (int i = 0; i < 200; i++) {
     const float el = -1.5f + 3.0f * (i % 20) / 19.0f, az = i * 0.7f;
@@ -1640,6 +1653,78 @@ static void testEnvironmentMap() {
   }
   CHECK(sky);
 }
+
+// What a sphere mirrors, against the reflection computed per pixel: all
+// around the horizon (the seam of the map is in there) and at both poles
+static void testEnvironmentMapAccuracy() {
+  constexpr int TW = 256, TH = SHAPOGFX3D_ENV_MAP_DISC ? 256 : 128;
+  static uint16_t map[TW * TH];
+  // Smooth in every direction, so that the difference of the colors is one of
+  // the directions
+  auto color = [](const g3::vec3f &d, int k) {
+    return 0.5f + 0.45f * (k == 0 ? d.x : k == 1 ? d.y : d.z);
+  };
+  for (int y = 0; y < TH; y++) {
+    for (int x = 0; x < TW; x++) {
+      const g3::vec3f d = g3::envMapDir((x + 0.5f) / TW, (y + 0.5f) / TH);
+      map[y * TW + x] =
+          g2::packRgb565Swapped(color(d, 0), color(d, 1), color(d, 2));
+    }
+  }
+  const g3::Texture tex = {g3::PixelFormat::RGB565_SWAPPED, TW, TH, TW * 2, map};
+  const g3::Material mat = {
+      {1, 1, 1, 1}, {1, 1, 1, 1}, &tex, g3::BlendMode::NONE, 0, 0, 0,
+      g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP};
+  constexpr float FOV = 0.6f;
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setPerspectiveProjection(FOV, (float)W / H, 0.1f, 50);
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  double sum = 0;
+  int count = 0, bad = 0;
+  for (int view = 0; view < 24; view++) {
+    const float az = view * 0.81f, el = -1.4f + 2.8f * view / 23;
+    const g3::vec3f eye = {4 * std::cos(el) * std::cos(az), 4 * std::sin(el),
+                           4 * std::cos(el) * std::sin(az)};
+    r.beginScene();
+    r.lookAt(eye, {0, 0, 0});
+    r.setMaterial(mat);
+    r.putSphereUV({0, 0, 0}, 1, 32, 24);
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s.surface());
+    r.endRender();
+    const g3::vec3f fw = g3::normalize(-eye);
+    const g3::vec3f right = g3::normalize(g3::cross(fw, {0, 1, 0}));
+    const g3::vec3f up = g3::cross(right, fw);
+    const float t = std::tan(FOV / 2);
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        const g3::vec3f d = g3::normalize(
+            fw + right * (((x + 0.5f) / W * 2 - 1) * t * W / H) +
+            up * ((1 - (y + 0.5f) / H * 2) * t));
+        const float b = g3::dot(eye, d), disc = b * b - g3::dot(eye, eye) + 1;
+        if (disc < 0.15f) continue;  // (the rim, where a pixel sees much)
+        const g3::vec3f n = eye + d * (-b - std::sqrt(disc));
+        const g3::vec3f m = d - n * (2 * g3::dot(d, n));
+        const g2::Color c = pixelAt(s.surface(), x, y);
+        const float e = std::max({std::fabs(g2::colorR(c) / 255.0f - color(m, 0)),
+                                  std::fabs(g2::colorG(c) / 255.0f - color(m, 1)),
+                                  std::fabs(g2::colorB(c) / 255.0f - color(m, 2))});
+        sum += e;
+        count++;
+        bad += e > 0.25f;
+      }
+    }
+  }
+  CHECK(count > 1000);
+  CHECK(sum / count < (SHAPOGFX3D_ENV_MAP_DISC ? 0.06 : 0.03));
+  if (!SHAPOGFX3D_ENV_MAP_DISC) CHECK(bad * 1000 < count);
+  if (std::getenv("SHAPOGFX_TEST_VERBOSE")) {
+    std::printf("environment map: mean error %.4f, %d of %d over 0.25\n",
+                sum / count, bad, count);
+  }
+}
 #endif
 
 void testGfx3D() {
@@ -1647,6 +1732,7 @@ void testGfx3D() {
   testEnvMapProjection();
 #if SHAPOGFX3D_TEXTURE
   testEnvironmentMap();
+  testEnvironmentMapAccuracy();
 #endif
   testLargeTriangleBuffer();
 #if SHAPOGFX3D_LINES && SHAPOGFX3D_POINTS

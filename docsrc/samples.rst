@@ -266,7 +266,7 @@ distance, decagons within 6 m of the camera) while dropping additive 1-pixel sca
 
 **Mirror cubes** (``cubes.cpp``, ``envmap.cpp``). Eight mirror cubes 88 m on a side turn slowly 200 m up in the sky (one
 at a time, a quarter turn each). At startup the surrounding world as seen from the center of the block is ray-traced into
-a 512x512 environment map for the renderer's ``ENV_MAP``. One ray is cast per texel; above the horizon it gets the sky
+a 1024x256 environment map for the renderer's ``ENV_MAP``. One ray is cast per texel; above the horizon it gets the sky
 gradient, the sun's bloom and disc, and clouds; below, the terrain (the ray marches along ``World::heightAt``, with slope
 shading, flowers and cloud shadows, fading into haze with distance, and the lake color where it meets the water first).
 Tree crowns and rocks are treated as ellipsoids and mixed in by the fraction of the texel's cone they cover, so things
@@ -275,8 +275,7 @@ sky. This takes several seconds on the device, so a progress gauge is shown on s
 ``Demo::drawGauge``).
 
 Because environment map coordinates are linearly interpolated between vertices, on faces close enough to cover the screen
-the interpolation error becomes visible (the horizon is a curve in the map, so a straight line of coordinates across a face
-can go sky → ground → sky). So faces toward the camera are subdivided into a grid that is finer the closer they are, up to
+the interpolation error becomes visible (a straight edge of the world is a curve in the map). So faces toward the camera are subdivided into a grid that is finer the closer they are, up to
 6x6, before being submitted, and back faces are not submitted.
 
 **Director** (``director.cpp``). Switches cuts every 20 seconds: it frames cubes, trees, rocks, flowers, butterflies or

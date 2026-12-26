@@ -123,9 +123,10 @@ namespace MaterialFlags {
 constexpr uint32_t TEXTURE = 1u << 0;  // enable texture mapping
 constexpr uint32_t ENV_MAP =
     1u << 1;  // use the texture as an environment map: a world-space map of
-              // every direction (see envMapUV() in math3d.hpp) that the
-              // surface mirrors; Vertex::uv is ignored. The renderer must
-              // know the world's axes: Graphics3D::setEnvironmentMapAxes()
+              // every direction (equirectangular: the zenith is the top edge,
+              // see envMapUV() in math3d.hpp) that the surface mirrors;
+              // Vertex::uv is ignored. The renderer must know the world's
+              // axes: Graphics3D::setEnvironmentMapAxes()
 constexpr uint32_t DOUBLE_SIDED =
     1u << 2;  // draw both sides (disable back-face culling)
 constexpr uint32_t VERTEX_COLOR =
@@ -968,7 +969,7 @@ class Graphics3D {
   void putTriangle(const detail::CachedVertex &a, const detail::CachedVertex &b,
                    const detail::CachedVertex &c, const detail::PrimSetup &ps);
   // emitTriangle() for an environment-mapped triangle, with the coordinates
-  // adjusted when its reflections pass over the zenith
+  // adjusted where its reflections pass the seam or a pole of the map
   void emitEnvTriangle(const detail::CachedVertex &a,
                        const detail::CachedVertex &b,
                        const detail::CachedVertex &c,

@@ -136,6 +136,9 @@ Each writes a `.hpp` with `const` data that lives in flash; `--help` lists the o
 - `gltf2cpp`: a glTF 2.0 model to vertex buffers, materials and textures, with its skins and animations
 - `svg2cpp`: an SVG to a vector picture, or with SMIL animation to a rig
 - `dbones2cpp`: a DragonBones armature to a rig
+- `envmap2equirect`: a picture of an environment map made for ShapoGFX 1.31 or older (a disc) to the
+  equirectangular projection of 1.32. A map in the old projection compiles but looks wrong
+  (`docsrc/gfx3d/concepts.rst`, "Environment Mapping")
 
 An agent that has to invent its assets can generate them: draw a PNG with a script
 (Pillow, or a small ray tracer in numpy for a lit 3D scene) or write an SVG, and

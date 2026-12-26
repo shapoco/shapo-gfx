@@ -319,6 +319,10 @@ and a 1-pixel line costs as much as a quad.
   grassland3d on the CoreP4X: 33-38 → 41-49 fps; touch input shows one frame later (:doc:`samples`).
 - **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
   that are redrawn only when the view has moved by about a pixel.
+- **Environment maps** (``ENV_MAP``) cost a reflection and a projection per vertex on top of the normal's transform. The equirectangular maps of 1.32
+  replaced a normalization per vertex by polynomials for ``atan2()`` / ``acos()`` and the test of every triangle for the zenith by a comparison of its three ``u``:
+  what ``ENV_MAP`` adds to a plain texture went down by 16 to 28% in instructions on an ESP32-P4 and a Cortex-M33 (half the divisions) and by 31 to 41% on a
+  Cortex-M0+ (a sphere of 24 x 16 and a torus, counted in an emulator). :doc:`gfx3d/concepts` ("Environment Mapping").
 - **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above).
 - **Know the cost per triangle on the ESP32-P4** (float): in a character bust (an application, 480 x 480) the setup of a visible triangle into its record
   took about 2,900 cycles, a culled one about 270, and a float vertex shader of some 40 lines about 590 per vertex. Each fur shell (see below) repeats all three.

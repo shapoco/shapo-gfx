@@ -246,6 +246,17 @@ menu "ShapoGFX"
                 become 16.16 fixed point; passed on to the components that
                 require this one.
 
+        config SHAPOGFX3D_ENV_MAP_DISC
+            bool "Environment maps in the disc projection (deprecated)"
+            default n
+            help
+                The environment maps (MaterialFlags::ENV_MAP) are in the
+                projection of ShapoGFX 1.31 and older (straight down at the
+                center of a disc) instead of the equirectangular one.
+                Deprecated, to be removed: convert the maps with
+                bin/envmap2equirect. Passed on to the components that
+                require this one.
+
         config SHAPOGFX3D_CORRECT_PERSPECTIVE
             int "Perspective correction level"
             range 0 2

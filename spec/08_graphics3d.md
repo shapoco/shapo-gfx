@@ -20,7 +20,7 @@ are counter-clockwise in screen space. All angles are in radians.
 - `screenToRay(viewProj, x, y, w, h, origin, dir)`: its inverse, the ray through a
   screen position (origin on the near plane, unit direction), for finding what a tap
   points at; false when `viewProj` cannot be inverted
-- `envMapUV(d)` and its inverse `envMapDir(u, v)`: the projection of the environment
+- `envMapUV(d)` and its inverse `envMapDir(u, v)`: the equirectangular projection of the environment
   maps (see [Environment mapping](09_scene_construction.md#environment-mapping))
 
 ## Data structures

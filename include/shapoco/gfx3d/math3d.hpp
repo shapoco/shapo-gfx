@@ -278,6 +278,38 @@ static inline bool screenToRay(const mat4f &viewProj, float x, float y, int w,
 // ---------------------------------------------------------------------------
 // Environment maps (MaterialFlags::ENV_MAP)
 //
+// The map holds every direction of the world (+Y up) in the equirectangular
+// projection (longitude and latitude): straight up is the whole top edge, the
+// horizon the middle row, straight down the whole bottom edge. +X is at the
+// center (u = 0.5), +Z at u = 0.75, -X at the left and right edges, which
+// meet, and -Z at u = 0.25: what three.js and Blender use for such pictures. A
+// texture twice as wide as high has square texels at the horizon; any
+// width and height that are powers of two will do.
+//
+// SHAPOGFX3D_ENV_MAP_DISC=1 selects the projection of the versions up to 1.31
+// instead. DEPRECATED: it is there for the maps made for them and will be
+// removed. It must have the same value for the library and the application.
+#ifndef SHAPOGFX3D_ENV_MAP_DISC
+#define SHAPOGFX3D_ENV_MAP_DISC 0
+#endif
+
+#if !SHAPOGFX3D_ENV_MAP_DISC
+// Texture coordinates (0..1) of the unit direction d
+static inline vec2f envMapUV(const vec3f &d) {
+  return {0.5f + std::atan2(d.z, d.x) * 0.159154943f,
+          std::acos(clampf(d.y, -1.0f, 1.0f)) * 0.318309886f};
+}
+
+// Unit direction of the texture coordinates (u, v): the inverse of
+// envMapUV(). A map of W x H texels is filled by looking at the environment
+// in the direction of each texel's center, ((i + 0.5) / W, (j + 0.5) / H).
+static inline vec3f envMapDir(float u, float v) {
+  const float azimuth = (u - 0.5f) * 6.28318531f, polar = v * 3.14159265f;
+  const float s = std::sin(polar);
+  return {s * std::cos(azimuth), std::cos(polar), s * std::sin(azimuth)};
+}
+
+#else  // SHAPOGFX3D_ENV_MAP_DISC (deprecated)
 // The map holds every direction of the world (+Y up) in the disc inscribed in
 // the texture: straight down at the center, the horizon on the circle of
 // radius 0.354 (= sqrt(2) / 4), straight up on the rim, +X to the right and
@@ -303,6 +335,7 @@ static inline vec3f envMapDir(float u, float v) {
   const float k = 2.0f * std::sqrt(1.0f - r2);
   return {x * k, 2.0f * r2 - 1.0f, z * k};
 }
+#endif
 
 }  // namespace shapoco::gfx3d
 

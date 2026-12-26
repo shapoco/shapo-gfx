@@ -48,6 +48,9 @@ set(SHAPOGFX3D_STACK_DEPTH "" CACHE STRING "Levels of the matrix stack")
 set(SHAPOGFX3D_VCACHE_SIZE "" CACHE STRING
     "Entries of the vertex cache (power of two)")
 set(SHAPOGFX3D_LAYER_MAX "" CACHE STRING "Layers a scene can hold (1..128)")
+set(SHAPOGFX3D_ENV_MAP_DISC "" CACHE STRING
+    "Deprecated: environment maps in the disc projection of ShapoGFX 1.31 and older (0/1)")
+set_property(CACHE SHAPOGFX3D_ENV_MAP_DISC PROPERTY STRINGS "" 0 1)
 set(SHAPOGFX3D_FIXED_POINT "" CACHE STRING
     "Fixed-point vertex stage and setup, for cores without an FPU (0/1)")
 set_property(CACHE SHAPOGFX3D_FIXED_POINT PROPERTY STRINGS "" 0 1)
@@ -150,6 +153,11 @@ endif()
 if(NOT "${SHAPOGFX3D_FIXED_POINT}" STREQUAL "")
     target_compile_definitions(shapogfx PUBLIC
         SHAPOGFX3D_FIXED_POINT=${SHAPOGFX3D_FIXED_POINT})
+endif()
+# (the projection of envMapUV() and envMapDir(), math3d.hpp)
+if(NOT "${SHAPOGFX3D_ENV_MAP_DISC}" STREQUAL "")
+    target_compile_definitions(shapogfx PUBLIC
+        SHAPOGFX3D_ENV_MAP_DISC=${SHAPOGFX3D_ENV_MAP_DISC})
 endif()
 if(NOT "${SHAPOGFX_COORD_BITS}" STREQUAL "")
     target_compile_definitions(shapogfx PUBLIC

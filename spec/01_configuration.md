@@ -37,6 +37,7 @@ defaulted inside `src/` (`src/gfx2d/internal.hpp`, `src/gfx3d/gfx3d.cpp`, the
 | `SHAPOGFX_PIE` | 1 on the ESP32-S3 / ESP32-P4, else 0 | 1 runs the rows of an RGB565 / RGB565_SWAPPED target through the 128-bit SIMD unit of the chip (the PIE, `src/common/pie.hpp`): fills, blends and additive blends of one color, Colors with alpha (gradients, antialiased edges, LVGL glyphs), ARGB4444 sprites (plain, scaled and transformed), 1-bit masks (text, `drawBitmap()`), and the one-color spans, line fills and opaque or alpha-blended 16-bit textured spans of the 3D renderer (which then take the vertex color of a smooth span per block of 8 pixels, like `SHAPOGFX3D_GOURAUD_STEP` 8). Same pixels as the portable code, 3 to 7 times fewer cycles per pixel (see [Architecture layer](02_architecture_layer.md)). Not for drawing from an interrupt handler |
 | `SHAPOGFX_ARCH_WORD_LOADS` | 1 on the ESP8266, else 0 | 1 reads the source pixels of a scaled or transformed `drawImage()` / `drawSilhouette()` (GRAY1 and the 16-bit formats) and the bits of `drawBitmap()` and of text as the aligned 32-bit word around them, for a core where an 8- or 16-bit load from constant data is slow (the ESP8266 emulates it in an exception handler when the data is in flash). Needs a little-endian CPU; same pixels either way (see [Architecture layer](02_architecture_layer.md)) |
 | `SHAPOGFX3D_FIXED_POINT` | 0 | Vertex stage and primitive setup in fixed point, for cores without an FPU (see [Fixed-point vertex stage](12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point)). Read by `scalar.hpp` too, where it makes the numbers of a vertex shader 16.16 fixed point ([Custom shaders](10_custom_shaders.md#the-numbers-of-a-vertex-shader-scalarhpp)): an application with vertex shaders must be compiled with the same value (the CMake option and the Kconfig symbol pass it on as a public definition; a mismatch does not link) |
+| `SHAPOGFX3D_ENV_MAP_DISC` | 0 | **Deprecated, to be removed.** 1: environment maps in the disc projection of version 1.31 and older instead of the equirectangular one (see [Environment mapping](09_scene_construction.md#environment-mapping)). Read by `math3d.hpp` too, so the application must be compiled with the same value |
 | `SHAPOGFX3D_DEPTH_BITS` | 32 | Depth resolution of the records: 32 (8.24) or 16 (a 2.14 value evaluated in 1.15, 4 bytes less per record with depth; see [Memory management](11_memory_management.md)) |
 | `SHAPOGFX3D_COMPACT_RECORDS` | 0 | Smaller primitive records (see [Record sizes](#record-sizes)): 1 stores the depth and texture-coordinate planes with 16-bit gradients, 2 also the edges of the header with 16-bit slopes; in the demo scenes 7 to 13% less triangle buffer at level 1 and 17 to 19% at level 2, for a 1 to 4% lower frame rate |
 | `SHAPOGFX3D_TEXTURE` | 1 | Texture and environment mapping |
@@ -57,7 +58,8 @@ defaulted inside `src/` (`src/gfx2d/internal.hpp`, `src/gfx3d/gfx3d.cpp`, the
 
 ## Scope of the macros
 
-Every macro below `SHAPOGFX3D_` is read by `src/gfx3d/*.cpp` only, and every
+Every macro below `SHAPOGFX3D_` is read by `src/gfx3d/*.cpp` only (except
+`SHAPOGFX3D_FIXED_POINT` and `SHAPOGFX3D_ENV_MAP_DISC`, which the headers read as well), and every
 `SHAPOGFX2D_` macro by `src/gfx2d/*.cpp` only (`SHAPOGFX_PIE` and the
 `SHAPOGFX_ARCH_*` macros, read by `src/` only, likewise); they change no public type, so
 translation units cannot disagree about them. A 2D feature turned off keeps its
@@ -75,7 +77,7 @@ the table above other than `SHAPOGFX3D_RP2_INTERP`, `SHAPOGFX2D_RP2_INTERP`,
 `SHAPOGFX3D_HOT_ATTR`, `SHAPOGFX3D_HOT_INSTANTIATE`,
 `SHAPOGFX_ARCH_SPLIT_MUL64` and `SHAPOGFX_ARCH_WORD_LOADS` are Kconfig symbols of the same name
 (`CONFIG_SHAPOGFX_FORMAT_GRAY1`, ...) with the same defaults; the format macros
-`SHAPOGFX_COORD_BITS` and `SHAPOGFX3D_FIXED_POINT` are passed on to the components
+`SHAPOGFX_COORD_BITS`, `SHAPOGFX3D_FIXED_POINT` and `SHAPOGFX3D_ENV_MAP_DISC` are passed on to the components
 that require `shapo-gfx`. `SHAPOGFX3D_DEPTH_BITS` is the choice
 `CONFIG_SHAPOGFX3D_DEPTH_BITS_32` / `_16`, and `SHAPOGFX2D_FPU_SQRT` and
 `SHAPOGFX2D_FIXED_POINT` the choices `CONFIG_SHAPOGFX2D_FPU_SQRT_AUTO` / `_ON` /

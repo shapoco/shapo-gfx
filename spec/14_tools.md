@@ -310,3 +310,16 @@ summary (shapes with their kinds, flags, brushes and first ops, or the bones,
 slots and key counts per timeline) for checking a conversion without compiling.
 Limits: 255 bones, slots and timelines, 253 curves, 65535 frames and ops per
 path, 255 stops, `use` nesting 8 deep.
+
+## envmap2equirect
+
+```
+bin/envmap2equirect [--size WxH] input output
+```
+
+Converts a picture of an environment map in the projection of version 1.31 and older
+(square, a disc) to the equirectangular one (see
+[Environment mapping](09_scene_construction.md#environment-mapping)). The output is a
+picture again, for img2cpp. Each texel is the mean of 4 x 4 bilinear samples. The default
+size is twice as wide and half as high as the input: as many texels. It goes when
+`SHAPOGFX3D_ENV_MAP_DISC` does.

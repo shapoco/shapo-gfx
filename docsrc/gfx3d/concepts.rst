@@ -77,16 +77,17 @@ A material with ``TEXTURE | ENV_MAP`` in ``flags`` becomes a mirror reflecting i
 the scenery in all directions of the world, and for each vertex the reflection vector of the view ray is computed and that direction is looked up
 (``Vertex::uv`` is not used).
 
-**Map format**: All directions fit in the circle inscribed in the square. The center is straight down, the circle of radius 0.354 is the horizon, and the circumference is straight up;
-right is +X and down is +Z. Fill the four corners outside the circle with the zenith color. There is no seam, and every texel inside the circle
-covers the same solid angle. Directions and texture coordinates can be converted with ``envMapUV()`` / ``envMapDir()`` (``math3d.hpp``).
+**Map format**: The map is an ordinary equirectangular panorama (longitude and latitude), as three.js and Blender use it. The top edge is the
+zenith, the middle row the horizon, and the bottom edge straight down. The center is +X, to its right (``u`` = 0.75) is +Z, to its left (``u`` = 0.25) -Z,
+and the left and right edges, -X, meet. Width and height must be powers of two; at 2:1 the texels are square at the horizon.
+Directions and texture coordinates can be converted with ``envMapUV()`` / ``envMapDir()`` (``math3d.hpp``).
 
 .. code-block:: cpp
 
-   for (int j = 0; j < N; j++) {
-     for (int i = 0; i < N; i++) {
-       const g3::vec3f d = g3::envMapDir((i + 0.5f) / N, (j + 0.5f) / N);  // direction of this texel
-       pixels[j * N + i] = g2::packRgb565Swapped(environment(d));          // color of the scenery in that direction
+   for (int j = 0; j < H; j++) {
+     for (int i = 0; i < W; i++) {
+       const g3::vec3f d = g3::envMapDir((i + 0.5f) / W, (j + 0.5f) / H);  // direction of this texel
+       pixels[j * W + i] = g2::packRgb565Swapped(environment(d));          // color of the scenery in that direction
      }
    }
 
@@ -105,8 +106,31 @@ If it is never called, reflections follow the camera.
    g3d.putTorus({0, 0, 0}, 1.0f, 0.35f);
 
 **Accuracy**: Texture coordinates are linearly interpolated between vertices, so subdivide large flat mirrors close to the camera.
-For triangles straddling the zenith, which lies on the circumference of the map, the azimuths of the vertices are unified while keeping each vertex's elevation,
-so that the interpolation does not cross the center of the map (the ground). Sky gradients come out correctly, but things like clouds directly overhead smear within such a triangle.
+Triangles across the left and right edges of the map are drawn without a seam. In a triangle that contains the zenith or the point straight down,
+the vertex nearest to it takes the azimuth in the middle of the other two: gradients come out correctly, but details exactly overhead or underfoot
+smear within such a triangle.
+
+.. _env-map-migration:
+
+Maps made for version 1.31 or older
+--------------------------------------------------------------------------------
+
+.. warning::
+
+   Version 1.32 changed the projection of environment maps, an incompatible change. A map made for an older version still compiles, but its
+   reflections are wrong.
+
+Up to version 1.31 all directions were in the circle inscribed in a square texture, with straight down at the center and the zenith on the
+circumference. To move on:
+
+- **A map computed by the program with** ``envMapDir()``: nothing to do but choose the size. ``2N`` x ``N/2`` takes the memory of the old
+  ``N`` x ``N`` and has about the same resolution.
+- **A map made by a script**: generate it again in the new projection.
+- **A picture whose source is gone**: convert it with ``bin/envmap2equirect old.png new.png``, then run ``img2cpp`` as before.
+
+Until then, ``SHAPOGFX3D_ENV_MAP_DISC=1`` (``CONFIG_SHAPOGFX3D_ENV_MAP_DISC=y`` on ESP-IDF) selects the old projection, for the renderer and for
+``envMapUV()`` / ``envMapDir()``. The library and the application must be compiled with the same value; CMake and ESP-IDF pass it on.
+**This option is deprecated and will be removed in a future version.**
 
 Translucency
 ================================================================================

@@ -92,7 +92,7 @@ In either case, list it in ``REQUIRES`` of the components that use ShapoGFX.
    idf_component_register(SRCS "app_main.cpp" REQUIRES shapo-gfx)
 
 Compile-time options are set under "ShapoGFX" in ``idf.py menuconfig``. Symbol names are the macro names prefixed with
-``CONFIG_``; in ``sdkconfig.defaults`` write them as follows. The pixel formats, ``SHAPOGFX_COORD_BITS`` and ``SHAPOGFX3D_FIXED_POINT`` are
+``CONFIG_``; in ``sdkconfig.defaults`` write them as follows. The pixel formats, ``SHAPOGFX_COORD_BITS``, ``SHAPOGFX3D_FIXED_POINT`` and ``SHAPOGFX3D_ENV_MAP_DISC`` are
 passed with the same values to components that ``REQUIRES`` it, so they cannot disagree between translation units.
 
 .. code-block:: kconfig
@@ -222,6 +222,7 @@ Compile-time options
    "``SHAPOGFX3D_BLEND``", "1", "0 removes translucency and draws everything opaque (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 removes the line / point primitives (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_FIXED_POINT``", "0", "1 does the vertex stage and the primitive setup in fixed point, for cores without an FPU. The API stays float except for the numbers of a vertex shader (``scalar``), which become 16.16 fixed point: **an application with vertex shaders must be compiled with the same value** (CMake and ESP-IDF pass it on; a mismatch does not link; :doc:`../gfx3d/shader`)"
+   "``SHAPOGFX3D_ENV_MAP_DISC``", "0", "**Deprecated, to be removed.** 1 uses environment maps in the projection of version 1.31 and older (:ref:`env-map-migration`). The application must be compiled with the same value (CMake and ESP-IDF pass it on)"
    "``SHAPOGFX3D_SHADER``", "0", "1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_FOG``", "0", "1 enables fog (:doc:`../gfx3d/depth`). With 0, ``enableFog()`` / ``enableFogExp()`` do nothing (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_DEPTH_OUTPUT``", "0", "1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored (``gfx3d.cpp`` only)"

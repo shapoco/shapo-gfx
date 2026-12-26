@@ -32,7 +32,7 @@ src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; FPU sq
 src/gfx3d/rig.cpp        3D keyframe animation (rig::Instance)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic, split 64-bit multiply, RP2)
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
-bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp)
+bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect)
 assets/                  sources of the bundled fonts
 cmake/esp_idf.cmake, Kconfig, idf_component.yml   ESP-IDF component
 library.json             PlatformIO manifest

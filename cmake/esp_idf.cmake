@@ -16,11 +16,12 @@ idf_component_register(
 
 # Read by the headers, so they have to be the same in every translation unit:
 # passed on to the components that require this one.
-# (SHAPOGFX3D_FIXED_POINT: read by scalar.hpp, the numbers of a vertex shader)
+# (SHAPOGFX3D_FIXED_POINT: read by scalar.hpp, the numbers of a vertex shader;
+# SHAPOGFX3D_ENV_MAP_DISC: read by math3d.hpp, envMapUV() and envMapDir())
 set(SHAPOGFX_PUBLIC_BOOLS
     SHAPOGFX_FORMAT_GRAY1 SHAPOGFX_FORMAT_RGB444 SHAPOGFX_FORMAT_ARGB4444
     SHAPOGFX_FORMAT_RGB565_SWAPPED SHAPOGFX_FORMAT_RGB565
-    SHAPOGFX3D_FIXED_POINT)
+    SHAPOGFX3D_FIXED_POINT SHAPOGFX3D_ENV_MAP_DISC)
 set(SHAPOGFX_PUBLIC_INTS SHAPOGFX_COORD_BITS)
 # Read by src/gfx2d/*.cpp and src/gfx3d/*.cpp only
 set(SHAPOGFX_PRIVATE_BOOLS

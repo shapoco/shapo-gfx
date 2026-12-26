@@ -40,7 +40,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - 大きなバッファを使わず、ラスタライズと DMA 転送のパイプライン実行を可能にする「ストリーム描画」
 - フラットシェーディングとグーローシェーディング
 - パースペクティブコレクトなテクスチャマッピング
-- 環境マッピング
+- 環境マッピング (正距円筒図法。[1.31 以前のマップとは互換性がありません](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
 - アルファブレンディング、加算ブレンディング、キーカラー透過
 - アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」
 - フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、光源から描くシャドウマップ用の深度マップ（オプション）
@@ -53,6 +53,7 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 - `font2cpp`: TrueType フォントを C++ のヘッダに変換
 - `gltf2cpp`: glTF 2.0 モデル (スキンとアニメーションを含む) を C++ のヘッダに変換
 - `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
+- `envmap2equirect`: 1.31 以前の環境マップの画像を現在の投影に変換
 - `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
 
 ## ライブデモ
@@ -89,7 +90,7 @@ AI コーディングエージェントで ShapoGFX を使ったアプリケー�
 include/shapoco/gfx2d/   2D API と共通の型 (ピクセルフォーマット, Surface, Graphics2D, フォント, vg, rig)
 include/shapoco/gfx3d/   3D レンダラ (Graphics3D, 形状, 静的シーン, 数学)
 src/                     実装
-bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp とその依存パッケージ定義
+bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect とその依存パッケージ定義
 library.json             PlatformIO マニフェスト
 lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
 assets/                  同梱フォントの元データと、それを生成するスクリプト

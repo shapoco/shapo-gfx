@@ -43,6 +43,11 @@
 #endif
 #endif
 
+#if SHAPOGFX3D_ENV_MAP_DISC
+#pragma message( \
+    "SHAPOGFX3D_ENV_MAP_DISC is deprecated and will be removed: convert the environment maps with bin/envmap2equirect")
+#endif
+
 // Optional features. Turning one off removes its code from the renderer and
 // shrinks the per-triangle and per-span working memory, so the same arena
 // holds more geometry. Like the perspective options above these are read by
@@ -1821,7 +1826,7 @@ static inline fx<S> lerpTo(fx<S> p, fx<S> q, fraction_t t) {
 static inline ViewPos lerpTo(const ViewPos &p, const ViewPos &q, fraction_t t) {
   return {lerpTo(p.x, q.x, t), lerpTo(p.y, q.y, t), lerpTo(p.z, q.z, t)};
 }
-static inline texel_t toTexel(float texels) {
+[[maybe_unused]] static inline texel_t toTexel(float texels) {
   return texel_t::fromRaw(fToFix(texels, FP_SHIFT, TEX_MAX_FP));
 }
 #else
@@ -1845,7 +1850,7 @@ static inline float lerpTo(float p, float q, fraction_t t) {
 static inline ViewPos lerpTo(const ViewPos &p, const ViewPos &q, fraction_t t) {
   return lerp(p, q, t);
 }
-static inline texel_t toTexel(float texels) { return texels; }
+[[maybe_unused]] static inline texel_t toTexel(float texels) { return texels; }
 #endif
 
 #if SHAPOGFX3D_FIXED_POINT
@@ -2082,6 +2087,36 @@ inline vec3f Graphics3D::litColor(const Vertex &in, float d,
 // floats, or with SHAPOGFX3D_FIXED_POINT on integers in the formats of the
 // fixed-point stage. shadeVertex() and unlitVertex() below put them together.
 #if SHAPOGFX3D_FIXED_POINT
+#if SHAPOGFX3D_TEXTURE && !SHAPOGFX3D_ENV_MAP_DISC
+// atan2(y, x) of two numbers up to 2^15 in 1/65536 of a turn (-32768..32768),
+// to about 7 of them (0.04 degrees)
+static inline int32_t atan2Turn(int32_t y, int32_t x) {
+  const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+  const int32_t hi = std::max(ax, ay), lo = std::min(ax, ay);
+  if (hi == 0) return 0;
+  const int32_t t = (int32_t)(((uint32_t)lo << 15) / (uint32_t)hi);
+  const int32_t t2 = (t * t) >> 15;
+  // t (0.995354 - 0.288679 t^2 + 0.079331 t^4) / 2 pi
+  const int32_t p = 10382 + (((-3011 + ((827 * t2) >> 15)) * t2) >> 15);
+  int32_t a = (p * t + (1 << 14)) >> 15;
+  if (ay > ax) a = 16384 - a;
+  if (x < 0) a = 32768 - a;
+  return y < 0 ? -a : a;
+}
+
+// acos(y) of a Q15 number in 1/65536 of half a turn (0..65536)
+static inline int32_t acosHalfTurn(int32_t y) {
+  const int32_t a = std::min<int32_t>(y < 0 ? -y : y, 1 << 15);
+  const int32_t r = (int32_t)isqrt32((uint32_t)((1 << 15) - a) << 15);
+  // sqrt(1 - a) (1.5707288 - 0.2121144 a + 0.0742610 a^2 - 0.0187293 a^3) / pi
+  int32_t p = 1549 - ((391 * a) >> 15);
+  p = -4425 + ((p * a) >> 15);
+  p = 32767 + ((p * a) >> 15);
+  const int32_t v = (int32_t)(((uint32_t)p * (uint32_t)r + (1 << 14)) >> 15);
+  return y < 0 ? 65536 - v : v;
+}
+#endif
+
 struct detail::VertexStage {
   const Graphics3D &g;
 
@@ -2143,15 +2178,25 @@ struct detail::VertexStage {
   // vertex, so a flat face still varies across itself under perspective.
   void envTexel(const ViewPos &view, const Normal &normal, const PrimSetup &ps,
                 ShadedVertex &sv) const {
-    int32_t h[3];
-    envDir(view, normal, h);
-    sv.u = texel_t::fromRaw(clampFix(
-        arch::mul64(h[0] + (1 << NORMAL_SHIFT), ps.texWq), TEX_MAX_FP));
-    sv.v = texel_t::fromRaw(clampFix(
-        arch::mul64(h[1] + (1 << NORMAL_SHIFT), ps.texHq), TEX_MAX_FP));
+    int32_t uv[2];
+    envUV(view, normal, uv);
+    sv.u = texel_t::fromRaw(clampFix(arch::mul64(uv[0], ps.texWq), TEX_MAX_FP));
+    sv.v = texel_t::fromRaw(clampFix(arch::mul64(uv[1], ps.texHq), TEX_MAX_FP));
+#if !SHAPOGFX3D_ENV_MAP_DISC
+    sv.v = envClampV(sv.v, ps);
+#endif
   }
-  // h of the comment below (Q15): the coordinates are (h + 1) / 2
-  void envDir(const ViewPos &view, const Normal &normal, int32_t h[3]) const {
+#if !SHAPOGFX3D_ENV_MAP_DISC
+  // The rows do not wrap: half a texel off the top and the bottom edge, where
+  // the interpolation would reach the row of the opposite pole
+  static texel_t envClampV(texel_t v, const PrimSetup &ps) {
+    constexpr int32_t HALF = 1 << (FP_SHIFT - 1);
+    const int32_t top = (ps.texHq << FP_SHIFT) - HALF;
+    return texel_t::fromRaw(std::min(std::max(v.raw, HALF), top));
+  }
+#endif
+  // The texture coordinates of the map, 16.16
+  void envUV(const ViewPos &view, const Normal &normal, int32_t uv[2]) const {
     const int32_t n[3] = {normal.x, normal.y, normal.z};
     int32_t i[3], r[3], w[3];
     normalizeQ15(view.x.raw, view.y.raw, view.z.raw, i);
@@ -2162,18 +2207,26 @@ struct detail::VertexStage {
     for (int k = 0; k < 3; k++) {
       r[k] = i[k] - (int32_t)(arch::mul64(ni2, n[k]) >> NORMAL_SHIFT);
     }
-    // In the world's axes, then the map's projection: envMapUV() is 0.5 +
-    // 0.5 h with h the unit vector along (R.x, R.z, 1 - R.y). (h + 1) / 2
-    // in Q16 times the texture size is 16.16 texels.
+    // In the world's axes, then the map's projection, envMapUV()
     for (int k = 0; k < 3; k++) {
       w[k] = (int32_t)((arch::mul64(r[0], g.envAxesQ_[k][0]) +
                         arch::mul64(r[1], g.envAxesQ_[k][1]) +
                         arch::mul64(r[2], g.envAxesQ_[k][2])) >>
                        NORMAL_SHIFT);
     }
+#if !SHAPOGFX3D_ENV_MAP_DISC
+    uv[0] = (1 << 15) + atan2Turn(w[2], w[0]);
+    uv[1] = acosHalfTurn(w[1]);
+#else
+    // 0.5 + 0.5 h with h the unit vector along (R.x, R.z, 1 - R.y); (h + 1) /
+    // 2 in Q16 is h + 1 in Q15
+    int32_t h[3];
     const int32_t ry = (1 << NORMAL_SHIFT) - w[1];
     if ((w[0] | w[2] | ry) == 0) w[2] = 1;  // straight up: on the rim
     normalizeQ15(w[0], w[2], ry, h);
+    uv[0] = h[0] + (1 << NORMAL_SHIFT);
+    uv[1] = h[1] + (1 << NORMAL_SHIFT);
+#endif
   }
 #endif
 
@@ -2239,6 +2292,9 @@ struct detail::VertexStage {
                           ShadedVertex &sv) {
     sv.u = texel_t::fromRaw(clampFix(arch::mul64(uv.x.raw, ps.texWq), TEX_MAX_FP));
     sv.v = texel_t::fromRaw(clampFix(arch::mul64(uv.y.raw, ps.texHq), TEX_MAX_FP));
+#if !SHAPOGFX3D_ENV_MAP_DISC
+    if (ps.envMap) sv.v = envClampV(sv.v, ps);
+#endif
   }
 #endif
 #endif
@@ -2257,6 +2313,36 @@ struct detail::VertexStage {
   }
 };
 #else
+#if SHAPOGFX3D_TEXTURE
+// envMapUV() of the renderer
+#if SHAPOGFX3D_ENV_MAP_DISC
+static inline vec2f envProject(const vec3f &d) { return envMapUV(d); }
+#else
+// atan(t) / 2 pi for 0 <= t <= 1, to 1e-4 (0.04 degrees)
+static inline float atanTurn(float t) {
+  const float t2 = t * t;
+  return t * (0.158415f + t2 * (-0.0459447f + t2 * 0.0126259f));
+}
+// The same with polynomials in place of atan2() and acos(): one division and
+// one square root, good to 0.04 degrees
+static inline vec2f envProject(const vec3f &d) {
+  const float ax = std::fabs(d.x), az = std::fabs(d.z);
+  float a = 0.0f;
+  if (az > ax) {
+    a = 0.25f - atanTurn(ax / az);
+  } else if (ax > 0.0f) {
+    a = atanTurn(az / ax);
+  }
+  if (d.x < 0.0f) a = 0.5f - a;
+  const float y = std::fmin(std::fabs(d.y), 1.0f);
+  const float p = std::sqrt(1.0f - y) *
+                  (0.499978f +
+                   y * (-0.0675181f + y * (0.0236380f - y * 0.00596172f)));
+  return {d.z < 0.0f ? 0.5f - a : 0.5f + a, d.y < 0.0f ? 1.0f - p : p};
+}
+#endif
+#endif
+
 struct detail::VertexStage {
   const Graphics3D &g;
 
@@ -2284,11 +2370,21 @@ struct detail::VertexStage {
   void envTexel(const ViewPos &view, const Normal &n, const PrimSetup &ps,
                 ShadedVertex &sv) const {
     const vec3f r = reflect(normalize(view), n);
-    const vec2f uv = envMapUV(
+    const vec2f uv = envProject(
         {dot(r, g.envAxes_[0]), dot(r, g.envAxes_[1]), dot(r, g.envAxes_[2])});
     sv.u = uv.x * ps.texW;
     sv.v = uv.y * ps.texH;
+#if !SHAPOGFX3D_ENV_MAP_DISC
+    sv.v = envClampV(sv.v, ps);
+#endif
   }
+#if !SHAPOGFX3D_ENV_MAP_DISC
+  // The rows do not wrap: half a texel off the top and the bottom edge, where
+  // the interpolation would reach the row of the opposite pole
+  static float envClampV(float v, const PrimSetup &ps) {
+    return clampf(v, 0.5f, ps.texH - 0.5f);
+  }
+#endif
 #endif
 
   void litColor(const Vertex &in, diffuse_t d, const PrimSetup &ps,
@@ -2310,6 +2406,9 @@ struct detail::VertexStage {
                           ShadedVertex &sv) {
     sv.u = uv.x * ps.texW;
     sv.v = uv.y * ps.texH;
+#if !SHAPOGFX3D_ENV_MAP_DISC
+    if (ps.envMap) sv.v = envClampV(sv.v, ps);
+#endif
   }
 #endif
 #endif
@@ -2482,10 +2581,9 @@ vec2s VertexShaderContext::environmentUV(const VertexIn &in) const {
 #if SHAPOGFX3D_TEXTURE
   const VertexStage stage = {gfx_};
   const VertexQ q = VertexStage::stageVertex(in);
-  int32_t h[3];
-  stage.envDir(stage.viewPosition(q), stage.viewNormal(q), h);
-  return {scalar::fromRaw(h[0] + (1 << NORMAL_SHIFT)),
-          scalar::fromRaw(h[1] + (1 << NORMAL_SHIFT))};
+  int32_t uv[2];
+  stage.envUV(stage.viewPosition(q), stage.viewNormal(q), uv);
+  return {scalar::fromRaw(uv[0]), scalar::fromRaw(uv[1])};
 #else
   return in.uv;
 #endif
@@ -2523,7 +2621,7 @@ vec2s VertexShaderContext::environmentUV(const VertexIn &in) const {
   const vec3f r = reflect(normalize(viewPosition(in.position)),
                           viewNormal(in.normal));
   const vec3f *const ax = gfx_.envAxes_;
-  return envMapUV({dot(r, ax[0]), dot(r, ax[1]), dot(r, ax[2])});
+  return envProject({dot(r, ax[0]), dot(r, ax[1]), dot(r, ax[2])});
 }
 
 vec3s VertexShaderContext::parallelLight() const {
@@ -4000,6 +4098,62 @@ bool Graphics3D::fetchUnlitVertex(const VertexBuffer &vb, uint16_t vi,
 #endif
 
 #if SHAPOGFX3D_TEXTURE
+#if !SHAPOGFX3D_ENV_MAP_DISC
+// The left and the right edge of an environment map are the same direction,
+// and the zenith and the nadir are the whole top and bottom edge. So the
+// interpolation between two vertices has to take the shorter way around, and
+// at a pole the azimuth jumps: a vertex there has any azimuth, and around a
+// triangle that contains it they add up to a whole turn.
+__attribute__((noinline)) void Graphics3D::emitEnvTriangle(
+    const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
+    const PrimSetup &ps) {
+  if (!a.ok || !b.ok || !c.ok) return;
+#if SHAPOGFX3D_FIXED_POINT
+  using Num = int32_t;
+  const Num w = ps.texWq << FP_SHIFT, h = ps.texHq << FP_SHIFT;
+  auto num = [](texel_t t) { return t.raw; };
+  auto texel = [](Num v) { return texel_t::fromRaw(v); };
+#else
+  using Num = float;
+  const Num w = ps.texW, h = ps.texH;
+  auto num = [](texel_t t) { return t; };
+  auto texel = [](Num v) { return v; };
+#endif
+  Num u[3] = {num(a.sv.u), num(b.sv.u), num(c.sv.u)};
+  // Most triangles see a small part of the horizon, away from the seam
+  if (std::max({u[0], u[1], u[2]}) - std::min({u[0], u[1], u[2]}) <= w / 8) {
+    emitTriangle(a, b, c, ps);
+    return;
+  }
+  const Num half = w / 2;
+  auto nearest = [&](Num v, Num to) {  // v, by whole turns, next to `to`
+    return v - to > half ? v - w : to - v > half ? v + w : v;
+  };
+  const Num v[3] = {num(a.sv.v), num(b.sv.v), num(c.sv.v)};
+  Num pole[3];  // the distance from the nearer pole
+  for (int i = 0; i < 3; i++) pole[i] = std::min(v[i], h - v[i]);
+  int k = pole[1] < pole[0] ? 1 : 0;
+  if (pole[2] < pole[k]) k = 2;
+  const int i = k == 2 ? 0 : k + 1, j = k == 0 ? 2 : k - 1;
+  u[j] = nearest(u[j], u[i]);
+  u[k] = nearest(u[k], u[i]);
+  // The pole is inside, or the vertex nearest to it so close that its azimuth
+  // means little: it takes the one in the middle of the others, which keep
+  // theirs, so that the edge between them agrees with the neighbor's
+  const Num d = u[k] - u[j];
+  if (d > half || -d > half || pole[k] < std::min(pole[i], pole[j]) / 4) {
+    u[k] = u[i] + (u[j] - u[i]) / 2;
+  }
+  if (u[0] == num(a.sv.u) && u[1] == num(b.sv.u) && u[2] == num(c.sv.u)) {
+    emitTriangle(a, b, c, ps);
+    return;
+  }
+  CachedVertex f[3] = {a, b, c};
+  for (int n = 0; n < 3; n++) f[n].sv.u = texel(u[n]);
+  emitTriangle(f[0], f[1], f[2], ps);
+}
+
+#else  // SHAPOGFX3D_ENV_MAP_DISC (deprecated)
 // The zenith is the whole rim of an environment map, so interpolating between
 // the coordinates of reflections on different sides of it cuts through the
 // disc: a patch of horizon or even ground in the middle of the sky. The
@@ -4087,6 +4241,7 @@ __attribute__((noinline)) void Graphics3D::emitEnvTriangle(
   }
   emitTriangle(f[0], f[1], f[2], ps);
 }
+#endif  // SHAPOGFX3D_ENV_MAP_DISC
 #endif  // SHAPOGFX3D_TEXTURE
 
 void Graphics3D::putTriangle(const CachedVertex &a, const CachedVertex &b,

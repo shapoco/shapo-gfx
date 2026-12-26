@@ -238,6 +238,11 @@ The test includes the internal header for the helpers.
   by one, farthest first, and against the region cut into columns, byte for byte.
 - Coplanar primitives: of opaque ones the first added is seen, a translucent one only
   over an opaque one added before it; in a layer without depth the last added is seen.
+- Environment maps: the projection and its inverse, mirrors that show the right side of
+  the world whichever way the camera looks, nothing but sky around the top of a coarse
+  sphere, and spheres seen from all around, the poles and the seam of the map included,
+  against the reflection computed per pixel. The suite is run with
+  `SHAPOGFX3D_ENV_MAP_DISC` both ways while that option exists.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
 

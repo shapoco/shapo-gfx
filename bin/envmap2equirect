@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["Pillow>=9.0", "numpy>=1.22"]
+# ///
+"""Convert an environment map of ShapoGFX 1.31 and older to the projection of 1.32.
+
+The old maps hold every direction in the disc inscribed in a square (straight
+down at the center, straight up on the rim); the new ones are equirectangular
+(straight up is the top edge, straight down the bottom edge, +X at the center,
++Z to its right). The output is a picture again, for img2cpp.
+
+Rendering the environment anew with envMapDir() gives a sharper map: use this
+where the source is gone.
+
+Examples:
+  envmap2equirect old.png new.png               # 128x128 -> 256x64, as many texels
+  envmap2equirect --size 256x128 old.png new.png
+"""
+
+import argparse
+import sys
+
+import numpy as np
+from PIL import Image
+
+SAMPLES = 4  # per texel and axis
+
+
+def convert(src, width, height):
+    """src: (N, N, channels) floats; returns (height, width, channels)."""
+    n = src.shape[0]
+    az = ((np.arange(width * SAMPLES) + 0.5) / (width * SAMPLES) - 0.5) * 2 * np.pi
+    polar = (np.arange(height * SAMPLES) + 0.5) / (height * SAMPLES) * np.pi
+    # The old projection: 0.5 + (x, z) / (2 |(x, z, 1 - y)|), whose radius is
+    # half the cosine of half the polar angle (the samples on the rim mix with
+    # the corners, which hold the color of the zenith)
+    radius = 0.5 * np.cos(polar / 2)[:, None]
+    x = np.clip((0.5 + radius * np.cos(az)) * n - 0.5, 0, n - 1)
+    y = np.clip((0.5 + radius * np.sin(az)) * n - 0.5, 0, n - 1)
+    x0 = np.minimum(x.astype(int), n - 2)
+    y0 = np.minimum(y.astype(int), n - 2)
+    fx = (x - x0)[..., None]
+    fy = (y - y0)[..., None]
+    out = ((src[y0, x0] * (1 - fx) + src[y0, x0 + 1] * fx) * (1 - fy)
+           + (src[y0 + 1, x0] * (1 - fx) + src[y0 + 1, x0 + 1] * fx) * fy)
+    return out.reshape(height, SAMPLES, width, SAMPLES, -1).mean((1, 3))
+
+
+def parse_size(text):
+    try:
+        w, h = (int(t) for t in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected WIDTHxHEIGHT")
+    if any(v < 1 or v & (v - 1) for v in (w, h)):
+        raise argparse.ArgumentTypeError("width and height must be powers of two")
+    return w, h
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--size", type=parse_size, metavar="WxH",
+                        help="size of the output (default: twice as wide and half as high)")
+    parser.add_argument("input", help="square picture of the old map")
+    parser.add_argument("output", help="picture to write")
+    args = parser.parse_args()
+
+    image = Image.open(args.input)
+    image = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+    if image.width != image.height or image.width < 2:
+        sys.exit(f"{args.input}: a map of the old projection is square, this is "
+                 f"{image.width}x{image.height}")
+    n = image.width
+    width, height = args.size or (n * 2, n // 2)
+    out = convert(np.asarray(image, dtype=np.float64), width, height)
+    Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8)).save(args.output)
+
+
+if __name__ == "__main__":
+    main()

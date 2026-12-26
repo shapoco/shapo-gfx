@@ -181,18 +181,21 @@ gets a gradient across it under perspective.
 **The map.** With `R` in the world (+Y up),
 
 ```
-(u, v) = 0.5 + (R.x, R.z) / (2 sqrt(R.x^2 + R.z^2 + (1 - R.y)^2))
+(u, v) = (0.5 + atan2(R.z, R.x) / (2 pi), acos(R.y) / pi)
 ```
 
-which is a sphere map with its axis pointing down: straight down is the center of the
-texture, the horizon the circle of radius 0.354 around it (+X right, +Z down), straight
-up the rim of the inscribed disc; the corners should hold the color of the zenith.
-One square texture holds all directions without a seam, with the detail in the middle
-where the ground is and the one singular direction in the sky. Every texel of the disc
-covers the same solid angle, `16 / N^2` steradians of an `N x N` map. `envMapUV()`
-and `envMapDir()` (`math3d.hpp`) convert between directions and coordinates; a map is
-filled by evaluating the environment at `envMapDir((i + 0.5) / N, (j + 0.5) / N)`. The
-environment is infinitely far away: the map does not depend on where the surface is.
+which is the equirectangular projection (longitude and latitude): straight up is the
+whole top edge of the texture, the horizon its middle row, straight down the whole
+bottom edge. `+X` is at the center, `+Z` at `u = 0.75`, `-Z` at `u = 0.25`, and `-X` at the
+left and right edges, which meet. This is the orientation three.js and Blender use for
+such pictures. Width and height are any powers of two; a `W x H` texel is `2 pi / W` by
+`pi / H` radians at the horizon (square at 2:1) and narrower by the cosine of the
+elevation elsewhere. `envMapUV()` and `envMapDir()` (`math3d.hpp`) convert between
+directions and coordinates; a map is filled by evaluating the environment at
+`envMapDir((i + 0.5) / W, (j + 0.5) / H)`. The environment is infinitely far away: the
+map does not depend on where the surface is. The renderer replaces the `atan2()` and
+the `acos()` by polynomials (one division and one square root per vertex) that are good
+to 0.04 degrees.
 
 **The world's axes.** The current matrix is the camera times the object's pose, so the
 renderer has to be told which part is the camera: `setEnvironmentMapAxes()` takes the
@@ -203,14 +206,29 @@ those of the view, so the reflections turn with the camera.
 
 **Accuracy.** The coordinates are interpolated linearly across each triangle (with the
 perspective correction of any texture), while the true course of the reflections in the
-map is curved; a large flat mirror close to the camera needs subdividing. At the
-zenith, the rim, the interpolation would cut straight through the disc, horizon and
-ground included. An edge whose middle would come out too low that way (by 0.05 of the
-range of `(1 + R.y) / 2`) is recognized when the triangle is added, and the triangle
-keeps the height of each vertex's reflection but takes the azimuth of the lowest for
-all three: the sky's gradient stays right and continuous with the neighboring triangles,
-clouds right at the zenith are smeared within that triangle. This costs some ten
-multiplications per environment-mapped triangle and no memory.
+map is curved; a large flat mirror close to the camera needs subdividing. Three places
+of the map need care, all handled when the triangle is added:
+
+- The seam: the vertices of a triangle are moved by whole turns so that the
+  interpolation takes the shorter way around. The texture repeats horizontally.
+- The poles: the azimuth jumps at the zenith and at the nadir. When a triangle contains
+  one (its azimuths add up to a whole turn), or one vertex is more than four times
+  nearer to a pole than the other two, that vertex takes the azimuth in the middle of
+  the others. These keep theirs, so the edge between them agrees with the neighboring
+  triangle; details right at a pole are smeared within the triangle.
+- The top and bottom edges: `v` is kept half a texel inside, since the rows repeat too.
+
+A triangle whose reflections span no more than an eighth of a turn, away from the seam,
+is passed on after a comparison of the three `u`. No memory is used.
+
+**The former projection (deprecated).** Up to version 1.31 the map was a disc inscribed
+in a square texture, with straight down at the center and straight up on the rim:
+`(u, v) = 0.5 + (R.x, R.z) / (2 sqrt(R.x^2 + R.z^2 + (1 - R.y)^2))`.
+`SHAPOGFX3D_ENV_MAP_DISC=1` brings it back, for the renderer and for `envMapUV()` and
+`envMapDir()`, with the correction of triangles over the zenith it had. It is deprecated
+and will be removed; compiling the library with it prints a message. Nothing detects a
+map of the wrong projection, it just looks wrong. `bin/envmap2equirect` converts the
+pictures (see [Tools](14_tools.md#envmap2equirect)).
 
 ## Textures
 

@@ -65,8 +65,8 @@ fills in
 
 The color is not lit beforehand, so a shader that has no use for the lights does not pay
 for them: `ctx.shade(in)` returns what the standard stage would have stored and
-`ctx.environmentUV(in)` the coordinates of an environment-mapped vertex (the correction
-of triangles on the zenith applies to what the shader returns). The context also has the
+`ctx.environmentUV(in)` the coordinates of an environment-mapped vertex (the corrections
+at the seam and the poles of the map apply to what the shader returns). The context also has the
 current matrix (`modelView`), the material, `viewPosition()`, `viewNormal()` and the
 lights. `ctx.tangent(index, &w)` decodes the vertex's entry of the buffer's
 `tangents` (model space, unit length to about 1%; the handedness +1 or -1 in `w`),

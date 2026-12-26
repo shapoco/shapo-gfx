@@ -42,7 +42,7 @@ Unused formats can be compiled out.
   a large buffer
 - Flat and Gouraud shading
 - Perspective-correct texture mapping
-- Environment mapping
+- Environment mapping (equirectangular maps; [incompatible with the maps of 1.31 and older](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
 - Alpha blending, additive blending, color-key transparency
 - "Custom shaders", which plug application-defined shaders into the rendering
   process
@@ -57,6 +57,7 @@ Unused formats can be compiled out.
 - `font2cpp`: converts TrueType fonts to C++ headers
 - `gltf2cpp`: converts glTF 2.0 models, skins and animations to C++ headers
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
+- `envmap2equirect`: converts pictures of environment maps of version 1.31 and older to the current projection
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers
 
 ## Live demos
@@ -93,7 +94,7 @@ Coding agents that build an application with ShapoGFX should start from [AGENTS.
 include/shapoco/gfx2d/   2D API and shared types (pixel formats, Surface, Graphics2D, fonts, vg, rig)
 include/shapoco/gfx3d/   3D renderer (Graphics3D, shapes, static scenes, math)
 src/                     implementation
-bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp and their requirements
+bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect and their requirements
 library.json             PlatformIO manifest
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
 assets/                  sources of the bundled fonts, and the script that generates them
