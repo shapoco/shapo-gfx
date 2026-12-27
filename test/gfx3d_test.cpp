@@ -1019,6 +1019,101 @@ static void testManySpans() {
   }
 }
 
+// Two surfaces that pass through each other: a red one facing the viewer and a
+// green one tilted through it, whose line of intersection is known
+static void testIntersections() {
+  g3::Graphics3D r;
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g3::Material red = {}, green = {};
+  red.flags = green.flags = g3::MaterialFlags::DOUBLE_SIDED;
+  red.diffuse = red.ambient = {1, 0, 0, 1};
+  green.diffuse = green.ambient = {0, 1, 0, 1};
+  constexpr float Z = -5, DX = 0.8f, DY = 0.3f;  // green: z = Z + DX x + DY y
+  const uint16_t idx[6] = {0, 1, 2, 2, 1, 3};
+  enum { RED = 1, GREEN = 2, LAYERS = 4 };
+  // The surfaces of `what`, red first or last
+  auto draw = [&](int what, bool redFirst) {
+    r.setClearColor({0, 0, 0, 1});
+    r.beginScene();
+    r.loadIdentity();
+    r.setPerspectiveProjection(0.6f, (float)W / H, 0.5f, 50.0f);
+    for (int k = 0; k < 2; k++) {
+      const bool isRed = (k == 0) == redFirst;
+      if (!(what & (isRed ? RED : GREEN))) continue;
+      if (what & LAYERS) r.beginLayer();
+      g3::Vertex v[4] = {};
+      for (int i = 0; i < 4; i++) {
+        const float x = (i & 1) ? 3.0f : -3.0f, y = (i & 2) ? 3.0f : -3.0f;
+        v[i].position = {x, y, isRed ? Z : Z + DX * x + DY * y};
+        v[i].normal = {0, 0, 1};
+      }
+      const g3::VertexBuffer vb = {4, v};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, isRed ? &red : &green});
+    }
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    return pixelAt(s, W / 2, H / 2);
+  };
+  // The part of the screen that both cover, less 1.5 pixels beside the line,
+  // against the color on either side: the pixels that are wrong
+  auto wrong = [&](g2::Color redNear, g2::Color greenNear) {
+    const float unit = 2 * 5 * std::tan(0.3f) / H;  // of a pixel at Z
+    const float margin = 1.5f * unit * std::sqrt(DX * DX + DY * DY);
+    int n = 0;
+    for (int y = 8; y < H - 8; y++) {
+      for (int x = 24; x < W - 24; x++) {
+        const float d = DX * ((float)x + 0.5f - W / 2) * unit - DY * ((float)y + 0.5f - H / 2) * unit;
+        if (std::fabs(d) < margin) continue;
+        n += pixelAt(s, x, y) != (d > 0 ? greenNear : redNear);
+      }
+    }
+    return n;
+  };
+
+  r.init(W, H, arena, sizeof(arena));
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  const g2::Color R = draw(RED, true), G = draw(GREEN, true);
+  CHECK(R != G);
+  // The later layer is in front, crossing or not
+  draw(RED | GREEN | LAYERS, true);
+  CHECK_EQ(wrong(G, G), 0);
+  draw(RED | GREEN | LAYERS, false);
+  CHECK_EQ(wrong(R, R), 0);
+  for (int first = 0; first < 2; first++) {
+    draw(RED | GREEN, first);
+#if SHAPOGFX3D_INTERSECT
+    CHECK_EQ(wrong(R, G), 0);
+    CHECK_EQ(r.getStats().spanDropped, 0);
+#else
+    CHECK(wrong(R, G) > 0);
+#endif
+  }
+#if SHAPOGFX3D_INTERSECT && SHAPOGFX3D_BLEND
+  // One of them translucent: blended where it is in front, else hidden
+  green.diffuse.a = 0.5f;
+  green.blendMode = g3::BlendMode::ALPHA;
+  const g2::Color GR = draw(RED | GREEN | LAYERS, true);
+  CHECK(GR != R && GR != G);
+  for (int first = 0; first < 2; first++) {
+    draw(RED | GREEN, first);
+    CHECK_EQ(wrong(R, GR), 0);
+  }
+  green.diffuse.a = 1;
+  green.blendMode = g3::BlendMode::NONE;
+#endif
+  // A pool too small for the pieces drops spans and nothing worse
+  for (int cap = 1; cap < 5; cap++) {
+    g3::Config cfg = g3::defaultConfig(W, H, arena, sizeof(arena));
+    cfg.spanCapacity = cap;
+    r.init(cfg);
+    r.enableEnvironmentLight({1, 1, 1, 1});
+    draw(RED | GREEN, cap & 1);
+    CHECK(r.getStats().spanPeak <= cap);
+  }
+}
+
 // Rectangles in one plane, where only the order they were added in decides
 static void testEqualDepths() {
   g3::Graphics3D r;
@@ -1919,6 +2014,7 @@ void testGfx3D() {
   testFarVertex();
   testManySpans();
   testEqualDepths();
+  testIntersections();
   testRenderContexts();
   testStream();
 #if SHAPOGFX3D_GOURAUD

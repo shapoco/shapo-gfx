@@ -212,7 +212,7 @@ of its own). Either may be set without the other.
 
 Translucency: a triangle is translucent when its material's blend mode is not
 `NONE` or when its texture is ARGB4444. Translucent spans do not remove spans behind
-them and are composited in list order.
+them and are composited in list order, also where they pass through each other.
 
 ## `Graphics3D`
 

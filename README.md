@@ -40,17 +40,19 @@ Unused formats can be compiled out.
 - Software renderer based on Z ordering and scanline rasterization
 - "Stream rendering", which pipelines rasterization and DMA transfer without
   a large buffer
-- Flat and Gouraud shading
+- Clean intersections of polygons that pass through each other (opt-in)
+- Flat and Gouraud shading (Phong shading is possible with custom shaders)
 - Perspective-correct texture mapping
 - Metaballs
 - Environment mapping (equirectangular maps; [incompatible with the maps of 1.31 and older](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
 - Alpha blending, additive blending, color-key transparency
 - "Custom shaders", which plug application-defined shaders into the rendering
-  process
+  process (opt-in)
 - Fog, the depth of each pixel for post-processes such as depth of field, and
-  depth maps for shadow maps
+  depth maps for shadow maps (each opt-in)
 - Static scene graphs with a visitor hook for animation
 - Drawing models converted from glTF, with skeletal (bone) animation
+  (skinning is opt-in)
 
 ### Tools
 

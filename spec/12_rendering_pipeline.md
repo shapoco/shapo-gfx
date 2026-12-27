@@ -54,7 +54,8 @@ merged into the active list, triangles that have been passed are removed, and th
        reach the list in layer order, so one from another layer is the one added
        later and therefore in front; inside a layer without depth the later span
        wins for the same reason; otherwise the NDC depths of the two records' depth
-       planes are compared at the pixel at the center of the overlapping interval;
+       planes are compared at the pixel at the center of the overlapping interval
+       (at both of its ends with [`SHAPOGFX3D_INTERSECT`](#intersecting-surfaces-shapogfx3d_intersect));
        where they are equal, the primitive with the farther sort key is seen, or of
        equal keys the one added earlier.
        The overlapping part of the farther span is removed; cutting a span only
@@ -169,6 +170,30 @@ span lost in the fog becomes a fill of the fog color (opaque) or a blend of it. 
 colors of an untextured or additive span are blended (or faded) before the
 rasterizer draws it, piece by piece, so no second pass follows; a textured span and a
 span shader's are drawn, then the fog is blended over their pixels.
+
+## Intersecting surfaces (`SHAPOGFX3D_INTERSECT`)
+
+With 0 (the default) two overlapping spans are never split against each other: the
+one that is nearer at the center of the overlap is seen in all of it, so the line where
+two surfaces pass through each other is jagged, with steps as long as the overlaps.
+
+With 1, two spans of one layer with depth are compared at the first and at the last
+pixel of their overlap. Depth is linear in x, so they cross at most once, and they do
+if the two differences have opposite signs. The place follows from the differences by
+one 32-bit division; it is the first pixel at which the order has changed. Each side of
+it is then resolved like an overlap of its own, the farther span being cut there.
+
+- Opaque spans are cut this way against each other, and a translucent span against the
+  row's final opaque spans. Translucent spans are not cut against each other: they are
+  composited in list order.
+- Both differences must exceed a threshold (64 units of the 8.24 depth, 4 units of the
+  1.15 depth of `SHAPOGFX3D_DEPTH_BITS=16`), a few times the rounding of a depth plane.
+  Otherwise the spans count as coplanar, and the sign of the sum of the differences, which
+  is that at the center, decides about the whole overlap, with the rule for equal depths
+  above.
+- Layers, and the order inside a layer without depth, are not affected.
+- Records and spans keep their size. A crossing adds up to two spans to the row; if the
+  pool is full, pieces are dropped like other spans (`Stats::spanDropped`).
 
 ## Depth output (`SHAPOGFX3D_DEPTH_OUTPUT`)
 

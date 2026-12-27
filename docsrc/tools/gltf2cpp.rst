@@ -19,7 +19,8 @@ export it to glTF and convert it with ``gltf2cpp``. This is recommended over ass
 better-looking result:
 
 - The figure can be one smooth surface with a painted texture. One put together from spheres and cylinders shows its
-  joints, and its parts run into each other: the renderer does not split triangles that intersect.
+  joints, and its parts run into each other: by default the renderer does not split triangles that intersect,
+  and with ``SHAPOGFX3D_INTERSECT=1`` it does so at some cost ("Intersecting Polygons" in :doc:`../gfx3d/concepts`).
 - The shape, the skeleton and the motions can be looked at and corrected in the tool, without building the application.
 - Motions made with a skeleton play back through :doc:`../gfx3d/rig`.
 - The vertices are ``const`` data in flash. ``putSphereUV()`` and the like compute theirs again on every call.

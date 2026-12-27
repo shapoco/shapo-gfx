@@ -362,6 +362,12 @@ render() is slow: many small or hidden spans
   and give shells only to the triangles whose normal is nearly perpendicular to the line of sight, chosen per frame from precomputed face normals.
   The bust above (2 shells, opaque body): 1,890 → 1,190 records and 12.5 → 23.0 fps with \|cos\| < 0.5, 26.9 fps with < 0.35 (1.26);
   the fuzzy outline stays. With 1.27.0's span insertion: 26.3 and 30.6 fps (shells on every triangle: 11.8 → 14.2 fps).
+- **Leave** ``SHAPOGFX3D_INTERSECT`` **off where nothing passes through anything else.** It compares every pair of overlapping spans at both ends of the overlap
+  instead of once at its center, and splits those that cross ("Intersecting Polygons" in :doc:`gfx3d/concepts`). Measured with 1.34.0 as the time of ``render()`` on one core:
+  the scenes of demo3d (400-740 triangles) take 0.5-1.6% longer on the RP2350, 0.3-1.0% on the CoreP4X, 0.7-2.7% on the CoreS3 and 0.7-1.8% on the CYD;
+  850 triangles of balls that pass through each other 2-6%, and 100 large triangles through one another, the worst case, 5-9%.
+  Dividing a mesh into smaller triangles also shortens the steps of the jagged line, but costs records and spans.
+  Keeping the code that splits out of line made the CoreS3 and the CYD faster by up to one percentage point (the CoreP4X slower by about as much): few overlaps get there, and inlined it cost all the others registers.
 - **Cut away what is behind opaque geometry.** Hidden opaque spans are still inserted and cut, and every translucent span is composited.
 - **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
   and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.

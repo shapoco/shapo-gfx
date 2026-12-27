@@ -64,6 +64,8 @@ These are the limitations you should know before using the library.
 - The only output formats are ``RGB565_SWAPPED``, ``RGB565`` and ``RGB444``. ``render()`` to a ``Surface`` of any other format draws nothing.
 - Triangles that cross the near plane or lie in front of it are **discarded, not clipped**.
   Polygons extremely close to the camera disappear.
+- Polygons that pass through each other are **not split by default**: the line where they meet is jagged.
+  ``SHAPOGFX3D_INTERSECT=1`` cuts them where they meet, except two translucent ones ("Intersecting Polygons" in :doc:`../gfx3d/concepts`).
 - The state stack (``pushState()``) is 16 deep. Beyond that, ``pushState()`` returns false and
   ``putNode()`` skips that subtree.
 - The triangle buffer's capacity is determined by the arena size (primitives are held as variable-length records

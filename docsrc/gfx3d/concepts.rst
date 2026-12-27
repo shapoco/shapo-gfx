@@ -139,13 +139,36 @@ Triangles whose material ``blendMode`` is not ``NONE``, or whose texture is ``AR
 
 - Opaque spans are managed in a list sorted by x, and where they overlap, the farther part is removed.
   Which one is in front is decided by the later layer if the layers differ, by the later-submitted one within a layer without depth,
-  and by depth comparison otherwise.
+  and by depth comparison otherwise
+  (once per overlap, at its center; see `Intersecting Polygons`_).
   Within a layer, per-triangle sorting is not relied on, so the front-to-back order between large and small polygons comes out correctly.
 - Translucent spans are managed in a back-to-front list, and are composited according to the blend mode after the opaque parts are drawn.
   They are tested against the opaque spans once those of the row are final, so the parts behind opaque geometry are dropped
   however the opaque and translucent primitives are interleaved in depth.
 - With ``ARGB4444`` textures, the texel alpha is multiplied into the opacity per pixel.
   Texels with alpha = 0 are not drawn, so sprite-like billboard polygons with cut-outs can be made.
+
+Intersecting Polygons
+================================================================================
+
+By default the renderer does not split polygons that pass through each other. Where two spans of a layer overlap on a row,
+their depths are compared once, at the center of the overlap, and the nearer span is seen in all of it.
+The line where two surfaces meet therefore comes out jagged, with steps as long as the overlaps.
+
+Built with ``SHAPOGFX3D_INTERSECT=1`` (``CONFIG_SHAPOGFX3D_INTERSECT=y`` on ESP-IDF), the depths are compared at both ends of the overlap instead,
+and where the order changes in between, the spans are cut at the pixel where they cross.
+Both depths are linear along the row, so there is at most one such place per pair of spans.
+Interpenetrating meshes then meet in a clean line, with the usual aliasing of an edge.
+
+- It applies between opaque spans, and between a translucent span and an opaque one: a sheet of glass or water is blended where it is in front and hidden where it is behind.
+- Two **translucent** primitives are not split against each other. They are composited in the order of their average depth.
+- Between layers, and inside a layer with ``LayerFlags::NO_DEPTH``, the order of submission still decides.
+- Nearly coplanar surfaces are not cut, but decided at the center as before. Move decals toward the viewer with ``setDepthBias()``.
+- The cut takes no extra memory per triangle, but each one may add a span or two to the row: check ``Stats::spanPeak``.
+
+The option costs a little rendering time in every scene, whether or not anything intersects
+(0.3-3% in the scenes of demo3d, :doc:`../performance_tuning`), so it is off by default. Without it, avoid the jagged line by welding
+the parts into one mesh, by dividing large polygons where they meet, or by drawing them in separate layers.
 
 Points and Lines
 ================================================================================
@@ -192,8 +215,9 @@ A scene that never calls ``beginLayer()`` is treated as a single layer and drawn
   and no sorting is done. Suitable for backgrounds already arranged from back to front.
   ``setDepthBias()`` has no effect in this layer.
 
-Since the order between layers is resolved when spans overlap, cases that depth comparison cannot resolve
-(such as a polygon extending far in depth intersecting other objects) can be rendered correctly by separating layers.
+The order between layers is resolved when spans overlap, before any depth is compared. Separate layers therefore settle the order
+of objects for which depth comparison gives the wrong one, such as a ground polygon extending far in depth and what stands on it.
+For surfaces that really pass through each other, see `Intersecting Polygons`_.
 
 .. code-block:: cpp
 
@@ -255,6 +279,7 @@ so scene data written for the full feature set still compiles and renders as is.
    "``SHAPOGFX3D_POINTS``", "Point primitives are not drawn"
    "``SHAPOGFX3D_SHADER`` (0 by default)", "``Material::shader`` is ignored and the standard drawing is used (:doc:`shader`)"
    "``SHAPOGFX3D_FOG`` / ``SHAPOGFX3D_DEPTH_OUTPUT`` / ``SHAPOGFX3D_DEPTH_MAP`` (0 by default)", "No fog, no depth output, no depth map (:doc:`depth`)"
+   "``SHAPOGFX3D_INTERSECT`` (0 by default)", "The line where polygons pass through each other is jagged (`Intersecting Polygons`_)"
    "``SHAPOGFX3D_SKIN`` (0 by default)", "Skinned meshes stay in their bind pose (:doc:`rig`)"
 
 However, since primitives are stored in record formats that hold only the attributes they need,

@@ -238,6 +238,9 @@ The test includes the internal header for the helpers.
   by one, farthest first, and against the region cut into columns, byte for byte.
 - Coplanar primitives: of opaque ones the first added is seen, a translucent one only
   over an opaque one added before it; in a layer without depth the last added is seen.
+- Two surfaces that pass through each other, opaque and translucent, in both orders,
+  against the line computed for them; in separate layers the later one is in front; span
+  pools too small for the pieces. The suite is run with `SHAPOGFX3D_INTERSECT` both ways.
 - Environment maps: the projection and its inverse, mirrors that show the right side of
   the world whichever way the camera looks, nothing but sky around the top of a coarse
   sphere, and spheres seen from all around, the poles and the seam of the map included,

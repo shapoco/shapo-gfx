@@ -214,6 +214,15 @@ menu "ShapoGFX"
                 Triangles are drawn into a depth map from another point of
                 view while the scene is built: shadow maps for span shaders.
 
+        config SHAPOGFX3D_INTERSECT
+            bool "Exact intersections of surfaces"
+            default n
+            help
+                Surfaces that pass through each other are cut where they
+                meet, at some cost in speed. Disabled, one of two
+                overlapping spans is seen as a whole, which leaves the line
+                where they meet jagged.
+
         config SHAPOGFX3D_SKIN
             bool "Skinning (Graphics3D::setSkin())"
             default n

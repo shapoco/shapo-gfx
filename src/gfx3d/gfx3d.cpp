@@ -169,6 +169,14 @@
 #define SHAPOGFX3D_FIXED_POINT 0
 #endif
 
+// 1: two spans that pass through each other on a row are cut where their depths
+// are equal, so that intersecting surfaces meet in the right line. 0: the one
+// that is nearer at the center of the overlap is seen in all of it. Not between
+// two translucent spans, which are composited in the order of the sort.
+#ifndef SHAPOGFX3D_INTERSECT
+#define SHAPOGFX3D_INTERSECT 0
+#endif
+
 // Depth resolution of the records: 32 bits (8.24 fixed point, the default) or
 // 16 bits (a 2.14 value evaluated in 1.15, 8 bytes instead of 12 per record
 // with depth). With 16 bits
@@ -4705,6 +4713,67 @@ static inline int32_t depthAt(const TriHead &h, int x, int yi) {
 #endif
 }
 
+#if SHAPOGFX3D_INTERSECT
+
+// depthAt() at (x, yi) and at (x + n, yi)
+static inline void depthPair(const TriHead &h, int x, int n, int yi,
+                             int32_t &za, int32_t &zb) {
+  const PartZ &z = static_cast<const TriRec<true, false, false> &>(h);
+#if SHAPOGFX3D_DEPTH_BITS == 16
+  const uint32_t d =
+      (uint32_t)(int32_t)z.zdx * (uint32_t)(x - refColumn(h)) +
+      (uint32_t)(int32_t)z.zdy * (uint32_t)(yi - h.yMin);
+  za = (int32_t)z.z0 * 2 + ((int32_t)d >> z.zsh);
+  zb = (int32_t)z.z0 * 2 +
+       ((int32_t)(d + (uint32_t)(int32_t)z.zdx * (uint32_t)n) >> z.zsh);
+#elif SHAPOGFX3D_COMPACT_Z
+  za = depthAt(h, x, yi);
+  zb = (int32_t)((uint32_t)za +
+                 (((uint32_t)(int32_t)z.zdx * (uint32_t)n) << (z.z0 & 15)));
+#else
+  za = depthAt(h, x, yi);
+  zb = (int32_t)((uint32_t)za + (uint32_t)z.z.dx * (uint32_t)n);
+#endif
+}
+
+// The depths of a and b, of one layer with depth, at the first and at the last
+// pixel of [ox0, ox1): b's less a's, so > 0 where a is the nearer one
+static inline void depthDiff(const TriHead &a, const TriHead &b, int ox0,
+                             int ox1, int yi, int32_t &d0, int32_t &d1) {
+  const int n = ox1 - 1 - ox0;
+  int32_t a0, a1, b0, b1;
+  depthPair(a, ox0, n, yi, a0, a1);
+  depthPair(b, ox0, n, yi, b0, b1);
+  d0 = b0 - a0;
+  d1 = b1 - a1;
+}
+
+// Do two spans with these differences cross? Both depths are linear in x, so
+// they do so once at most. Both ends must differ by more than EPS (in units of
+// depthAt(), a few times the rounding of a plane), or coplanar surfaces would
+// be cut at random places; these are decided at the center as a whole.
+static inline bool crosses(int32_t d0, int32_t d1) {
+  constexpr int32_t EPS = SHAPOGFX3D_DEPTH_BITS == 16 ? 4 : 64;
+  return (d0 ^ d1) < 0 && (d0 > 0 ? d0 > EPS && d1 < -EPS
+                                  : d0 < -EPS && d1 > EPS);
+}
+
+// The first pixel after the crossing, ox0 < x < ox1
+static inline int crossingAt(int ox0, int ox1, int32_t d0, int32_t d1) {
+  const int n = ox1 - 1 - ox0;
+  uint32_t m0 = (uint32_t)(d0 < 0 ? -d0 : d0);
+  uint32_t m1 = (uint32_t)(d1 < 0 ? -d1 : d1);
+  // m0 * n / (m0 + m1) in 32 bits
+  const int sh = 32 - __builtin_clz(m0 + m1) - __builtin_clz((uint32_t)n);
+  if (sh > 0) {
+    m0 >>= sh;
+    m1 >>= sh;
+  }
+  return ox0 + std::min((int)(m0 * (uint32_t)n / (m0 + m1)) + 1, n);
+}
+
+#endif  // SHAPOGFX3D_INTERSECT
+
 // Does primitive a come before b where their depths are equal? Of two opaque
 // ones the first is seen, and a translucent one is seen in front of an opaque
 // one unless it is the first. That is the one whose vertices are farther on
@@ -4714,6 +4783,7 @@ static inline bool precedes(const TriHead &a, const TriHead &b) {
   return a.sortKey != b.sortKey ? a.sortKey < b.sortKey : &a > &b;
 }
 
+#if !SHAPOGFX3D_INTERSECT
 // Is frag nearer than e at the pixel at the center of the overlap [ox0, ox1)
 // on row yi?
 //
@@ -4730,6 +4800,8 @@ static inline bool fragNearer(const Span &frag, const Span &e, int ox0, int ox1,
   const int32_t df = depthAt(*frag.tri, xc, yi), de = depthAt(*e.tri, xc, yi);
   return df != de ? df < de : precedes(*frag.tri, *e.tri);
 }
+
+#endif  // !SHAPOGFX3D_INTERSECT
 
 // Remove the range [ox0, ox1) from list element e = *pp.
 // Returns the position at which to continue scanning (after the remaining part,
@@ -4791,9 +4863,54 @@ static SHAPOGFX3D_HOT_ATTR void appendTranslucent(RenderContext &rc,
 
 #endif  // SHAPOGFX3D_BLEND
 
+#if SHAPOGFX3D_INTERSECT
+// frag and the list element e = *pp cross in their overlap [ox0, ox1): settle
+// frag up to ox1. Returns the position at which to go on with the rest of
+// frag, or nullptr if there is none. Out of line: few overlaps come here, and
+// in insertOpaque() it would cost all the others registers.
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) Span **insertCrossing(
+    RenderContext &rc, int capacity, Span **pp, Span &frag, int ox0, int ox1,
+    int32_t d0, int32_t d1) {
+  Span *e = *pp;
+  const int xc = crossingAt(ox0, ox1, d0, d1);
+  if (d0 > 0) {
+    // frag is seen up to xc, e from there to ox1
+    pp = cutSpan(rc, capacity, pp, ox0, xc);
+    Span *n = allocSpan(rc, capacity);
+    if (n) {
+      *n = frag;
+      n->x1 = (coord_t)xc;
+      n->next = *pp;
+      *pp = n;
+      pp = &n->next;
+    }
+    if (frag.x1 <= ox1) return nullptr;
+    // (the rest of e is missing if the pool is full)
+    if (*pp && (*pp)->x0 == xc) pp = &(*pp)->next;
+    spanAdvance(frag, ox1 - frag.x0);
+    return pp;
+  }
+  // e is seen up to xc, frag from there on
+  if (frag.x0 < ox0) {
+    Span *n = allocSpan(rc, capacity);
+    if (n) {
+      *n = frag;
+      n->x1 = (coord_t)ox0;
+      n->next = e;
+      *pp = n;
+      pp = &n->next;
+    }
+  }
+  pp = cutSpan(rc, capacity, pp, xc, ox1);
+  spanAdvance(frag, xc - frag.x0);
+  return pp;
+}
+#endif
+
 // Insert an opaque span into the list sorted by x.
 // Overlaps with existing spans are resolved by comparing depth at the center of
-// the overlap and removing the farther part. Because this does not rely on the
+// the overlap and removing the farther part (with SHAPOGFX3D_INTERSECT, the
+// farther part on each side of the place where they cross). Because this does not rely on the
 // per-triangle sort order, large and small polygons are ordered correctly too.
 //
 // The search for the first span that reaches past frag.x0 starts after the
@@ -4830,7 +4947,23 @@ static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
     Span *e = *pp;
     int ox0 = std::max(e->x0, frag.x0);
     int ox1 = std::min(e->x1, frag.x1);
-    if (fragNearer(frag, *e, ox0, ox1, yi)) {
+#if SHAPOGFX3D_INTERSECT
+    bool nearer = true;
+    if (frag.lay == e->lay && !(frag.lay & LayerId::NO_DEPTH)) {
+      int32_t d0, d1;
+      depthDiff(*frag.tri, *e->tri, ox0, ox1, yi, d0, d1);
+      if (crosses(d0, d1)) {
+        pp = insertCrossing(rc, capacity, pp, frag, ox0, ox1, d0, d1);
+        if (!pp) return;
+        continue;
+      }
+      const int32_t sum = d0 + d1;  // twice the difference at the center
+      nearer = sum != 0 ? sum > 0 : precedes(*frag.tri, *e->tri);
+    }
+#else
+    const bool nearer = fragNearer(frag, *e, ox0, ox1, yi);
+#endif
+    if (nearer) {
       pp = cutSpan(rc, capacity, pp, ox0, ox1);
     } else {
       // The part sticking out to the left of e is final (elements before it are
@@ -4896,6 +5029,20 @@ static SHAPOGFX3D_HOT_ATTR void insertTranslucent(RenderContext &rc,
     Span *e = *pp;
     int ox0 = std::max(e->x0, frag.x0);
     int ox1 = std::min(e->x1, frag.x1);
+#if SHAPOGFX3D_INTERSECT
+    if (frag.lay == e->lay && !(frag.lay & LayerId::NO_DEPTH)) {
+      // [ox0, ox1) becomes the part behind e
+      int32_t d0, d1;
+      depthDiff(*e->tri, *frag.tri, ox0, ox1, yi, d0, d1);
+      const int32_t sum = d0 + d1;
+      if (crosses(d0, d1)) {
+        (d0 > 0 ? ox1 : ox0) = crossingAt(ox0, ox1, d0, d1);
+      } else if (!(sum != 0 ? sum > 0 : precedes(*frag.tri, *e->tri))) {
+        pp = &e->next;
+        continue;
+      }
+    } else
+#endif
     if (!behindOpaque(frag, *e, ox0, ox1, yi)) {
       pp = &e->next;  // translucent is nearer: keep both
       continue;

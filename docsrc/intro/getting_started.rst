@@ -227,6 +227,7 @@ Compile-time options
    "``SHAPOGFX3D_FOG``", "0", "1 enables fog (:doc:`../gfx3d/depth`). With 0, ``enableFog()`` / ``enableFogExp()`` do nothing (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_DEPTH_OUTPUT``", "0", "1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_DEPTH_MAP``", "0", "1 enables depth maps drawn while the scene is built, for shadow maps (:doc:`../gfx3d/depth`). With 0, ``beginDepthMap()`` does nothing (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_INTERSECT``", "0", "1 cuts surfaces that pass through each other where they meet, at some cost in speed (""Intersecting Polygons"" in :doc:`../gfx3d/concepts`). With 0, the line where they meet is jagged (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_SKIN``", "0", "1 enables skinning: vertex buffers with ``VertexBuffer::weights`` are moved by the joint matrices of ``setSkin()`` (:doc:`../gfx3d/rig`). With 0, both are ignored and skinned meshes are drawn in their bind pose (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_SKIN_JOINTS``", "64", "Joint matrices of ``setSkin()`` that are used (1 to 256). The fixed-point build keeps their conversion in the arena, 48 bytes each (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_RIG``", "1", "0 removes keyframe animation of 3D scenes (``gfx3d/rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``rig.cpp`` only)"

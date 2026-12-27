@@ -42,8 +42,11 @@ Do not look for these; plan around them.
   your own converted with `lv_font_conv`. The bundled fonts cover ASCII only.
 - **No text layout.** `drawString()` draws at a position and handles `\n`; alignment and
   wrapping are yours, with `textMetrics()`.
-- **No depth buffer.** The 3D renderer sorts triangles per scanline; it has layers for
-  ordering what must not intersect. Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
+- **No depth buffer.** The 3D renderer resolves depth between the spans of each scanline.
+  Where polygons pass through each other the line is jagged, unless the library is built
+  with `SHAPOGFX3D_INTERSECT=1` (a few percent slower; two translucent polygons are never
+  split). Layers put one group of primitives in front of another whatever their depth.
+  Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
 - **No built-in shadows, reflections or post-processing** in 3D. Lighting is per vertex
   (flat or Gouraud), plus textures and environment maps. Anything more is a custom
   shader (`SHAPOGFX3D_SHADER=1`, `docsrc/gfx3d/shader.rst`). Optional building blocks:
@@ -181,7 +184,7 @@ simple geometric objects and placeholders.
 4. Keep the source, the `.glb` and the command in the project. Once the user has edited
    the `.blend` file, that file is the source: do not overwrite it with the script.
 
-Make the body one welded mesh (the renderer does not split triangles that intersect),
+Make the body one welded mesh (by default the renderer does not split triangles that intersect),
 keep it to a few hundred triangles with the detail in the texture, and use bones, not
 shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D Tool");
 `demo/rig3d/assets/cat/` of sgfx-examples is a complete example, with its scripts.

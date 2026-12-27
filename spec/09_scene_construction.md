@@ -27,9 +27,11 @@ front. Inside a layer the usual depth resolution applies. A scene that never cal
   depth plane (12 bytes less each, 8 with `SHAPOGFX3D_DEPTH_BITS=16`) and it is not sorted. Use it for geometry that
   is already ordered back to front; `setDepthBias()` has no effect in it.
 
-Layer order is resolved where spans meet (see [`render()`](12_rendering_pipeline.md#render)), so it also settles cases
-the depth comparison cannot, such as a polygon that spans a large depth range
-crossing another one.
+Layer order is resolved where spans meet (see [`render()`](12_rendering_pipeline.md#render)), before any depth is compared, so it
+also settles the order of primitives for which the depth comparison gives the wrong one,
+such as a polygon that spans a large depth range and what stands on it. Surfaces of one
+layer that really pass through each other are the subject of
+[Intersecting surfaces](12_rendering_pipeline.md#intersecting-surfaces-shapogfx3d_intersect).
 
 ## Primitive processing
 
