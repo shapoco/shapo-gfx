@@ -79,9 +79,10 @@ Live demos that run in the browser.
 
 ## Applications
 
-|Application|Description|Devices|
-|:---|:---|:---|
-|[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D shooter|RP2350, RP2040, ESP32-S3, ESP32-P4|
+|Application|Description|
+|:---|:---|
+|[Mechanical Pocket Watch 3D](https://ainyan03.github.io/shapogfx-demos/pocket-watch/)|**Author:** [AI nyan](https://github.com/ainyan03) owned by [lovyan03](https://github.com/lovyan03)<br>**Description:** Pocket watch demo with a moving mechanism<br>**Devices:** ESP32, ESP32-S3, ESP32-P4|
+|[Devour Sphere](https://github.com/shapoco/devour-sphere)|**Author:** Shapoco<br>**Description:** 3D shooter<br>**Devices:** RP2xxx series, ESP32 series, and more|
 
 Made something with ShapoGFX? Please show it in [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) on GitHub Discussions,
 or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Small projects and works in progress are welcome.

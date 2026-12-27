@@ -74,9 +74,10 @@ ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライ�
 
 ## アプリケーション例
 
-|アプリケーション|説明|デバイス|
-|:---|:---|:---|
-|[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D シューティングゲーム|RP2350, RP2040, ESP32-S3, ESP32-P4|
+|アプリケーション|説明|
+|:---|:---|
+|[Mechanical Pocket Watch 3D](https://ainyan03.github.io/shapogfx-demos/pocket-watch/)|**作者:** [AI nyan](https://github.com/ainyan03) owned by [lovyan03](https://github.com/lovyan03)<br>**説明:** 可動ギミック付き懐中時計デモ<br>**対応デバイス:** ESP32, ESP32-S3, ESP32-P4|
+|[Devour Sphere](https://github.com/shapoco/devour-sphere)|**作者:** Shapoco<br>**説明:** 3D シューティングゲーム<br>**対応デバイス:** RP2xxx シリーズ, ESP32 シリーズ, 他|
 
 ShapoGFX で何か作ったら、GitHub Discussions の [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) でぜひ見せてください。
 X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。小さな作品や作りかけのものも歓迎します。
