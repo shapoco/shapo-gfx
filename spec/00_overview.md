@@ -48,6 +48,10 @@ keyframe animation) and compile
 `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.
 
+[sgfx-arduino](https://github.com/shapoco/sgfx-arduino) (experimental) is an Arduino library
+generated from `include/` and `src/`. It turns on the options that are opt-in here, and
+`SHAPOGFX3D_FIXED_POINT` on the RP2040.
+
 ## Version (`version.hpp`)
 
 gfx2d and gfx3d are released together and share one version number, defined in

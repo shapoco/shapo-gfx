@@ -248,3 +248,10 @@ PicoSystem (Pico SDK), and the demos built on them (`demo/`).
 The repository is a CMake library (`shapoco::gfx`), an ESP-IDF component (`shapo-gfx`)
 and a PlatformIO library. See `docsrc/intro/getting_started.rst`. The starters already
 contain the build files.
+
+For the Arduino IDE and arduino-cli, this repository does not work as a library as it is:
+use [sgfx-arduino](https://github.com/shapoco/sgfx-arduino), the same library repackaged
+(ESP32 family, RP2040 / RP2350; still experimental). Include `<ShapoGFX.h>` first there.
+The features that are opt-in here are on by default in it. Its `src/` is generated from
+this repository: fix a bug of the library here, not there. With PlatformIO use this
+repository, also with `framework = arduino`.

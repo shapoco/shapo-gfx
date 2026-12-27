@@ -86,6 +86,8 @@ X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashta
 [リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
 
 ボード別のスタータープロジェクトと、上のデモのソース (ブラウザ版・実機版) は [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。3D 描画のベンチマーク [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) と、4 機種での測定結果もあります。
+Arduino IDE 向けには、ShapoGFX を Arduino ライブラリの形にまとめた [sgfx-arduino](https://github.com/shapoco/sgfx-arduino) があります (ESP32 系と RP2040 / RP2350 用)。まだ実験的なものです。
+
 AI コーディングエージェントで ShapoGFX を使ったアプリケーションを作る場合は、[AGENTS.md](AGENTS.md) から読ませてください。
 
 ## リポジトリ構成

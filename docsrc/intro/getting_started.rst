@@ -184,6 +184,25 @@ Compile-time options such as disabling pixel formats also go in ``build_flags``.
        -D SHAPOGFX_FORMAT_GRAY1=0
        -D SHAPOGFX_FORMAT_RGB444=0
 
+Using with the Arduino IDE (experimental)
+================================================================================
+
+This repository cannot be installed as an Arduino library as it is. `sgfx-arduino <https://github.com/shapoco/sgfx-arduino>`__ is
+ShapoGFX repackaged for the Arduino IDE and arduino-cli, for the ESP32 family (arduino-esp32) and the RP2040 / RP2350 (arduino-pico).
+It is still experimental and not registered in the Library Manager: download the repository as a ZIP file and install it with
+**Sketch > Include Library > Add .ZIP Library...**.
+
+.. code-block:: cpp
+
+   #include <ShapoGFX.h>                // first: Arduino finds the library by it
+   #include <shapoco/gfx2d/fonts.hpp>   // the other headers can follow
+
+It differs from this repository in the defaults of the `Compile-time options`_: the features that are opt-in here are on there, and so is
+``SHAPOGFX3D_FIXED_POINT`` on the RP2040. Its
+`README <https://github.com/shapoco/sgfx-arduino#readme>`__ tells how to change them, and has an example sketch.
+
+With PlatformIO, use this repository also for ``framework = arduino`` (see above).
+
 Using without CMake or PlatformIO
 ================================================================================
 
