@@ -49,8 +49,8 @@ a = 255)`, `makeColorF(...)`, `makeColorHsv(h, s, v, a = 255)` (h in degrees, s 
 
 Per-format helpers (all `inline`): pack/unpack (`makeRgb565`, `packRgb565`,
 `packRgb565Swapped`, `colorToRgb565`, `rgb565ToColor`, the same for RGB444 and ARGB4444,
-`colorToGray1`), alpha blending with an opacity of 0..2^SHIFT
-(`SHIFT` a template parameter, 6 by default: 0..64) (`blendAlphaRgb565`,
+`colorToGray1`), alpha blending with an opacity of 0..2^ALPHA_BITS
+(`ALPHA_BITS` a template parameter, 6 by default: 0..64) (`blendAlphaRgb565`,
 `blendAlphaRgb444`, `blendAlphaArgb4444`), saturating addition (`addSaturate...`),
 rows of RGB565 pixels blended with or added to one color, two pixels per word
 (`blendRowRgb565`, `addRowRgb565`, the results of the pixel functions),
@@ -261,10 +261,10 @@ bits; `gfx2d.hpp` does not include the header. Aliases: `fixed16q16`, `fixed8q24
   `fixed16q16 y = 0.5f` do not compile, as they would otherwise be cut down to a
   whole number without a word. Another format converts explicitly too (the fraction
   bits are shifted; the rest must fit). `fromRaw()`, `toFloat()`, `toInt()` (towards
-  minus infinity) and `to<F>()` are the other conversions. The default constructor
+  minus infinity) and `to<Fixed>()` are the other conversions. The default constructor
   leaves the value uninitialized.
 - `mulWide(a, b)` is the exact product of two 32-bit formats as a
-  `fixed<int64_t, Sa + Sb>`, to be summed and narrowed once (`.to<F>()`): a matrix
+  `fixed<int64_t, Sa + Sb>`, to be summed and narrowed once (`.to<Fixed>()`): a matrix
   row or a dot product.
 - `absolute()`, `clamp()`, `clamp01()`, `lerp()`, `floorInt()`, `roundInt()`,
   `squareRoot()` (an integer root, bit by bit: no division, to 16 significant bits)

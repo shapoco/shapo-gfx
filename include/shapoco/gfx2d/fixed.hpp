@@ -12,7 +12,7 @@
 //   down to a whole number without a word either).
 // - Products of different formats keep every bit: mulWide(a, b) is a
 //   fixed<int64_t, Sa + Sb>, to be summed and then narrowed once with
-//   .to<F>() -- the idiom of a matrix row or a dot product.
+//   .to<Fixed>() -- the idiom of a matrix row or a dot product.
 // - a / b divides (two 32-bit divisions for 16 fraction bits or fewer, where
 //   the quotient is good to about 15 bits; a 64-bit division otherwise) and
 //   is limited to the range; a / n by a whole number divides the raw value.
@@ -114,7 +114,7 @@ template <typename T, int S>
 struct fixed {
   static_assert(std::is_integral<T>::value && std::is_signed<T>::value, "a signed integer");
   using raw_type = T;
-  static constexpr int SHIFT = S;
+  static constexpr int FRAC_BITS = S;
   T raw;
 
   fixed() = default;  // (not initialized, like an int)
@@ -133,8 +133,9 @@ struct fixed {
     f.raw = r;
     return f;
   }
-  template <typename F>
-  constexpr F to() const { return F(*this); }
+  // (not a one-letter F: Arduino defines a macro F())
+  template <typename Fixed>
+  constexpr Fixed to() const { return Fixed(*this); }
 
   constexpr float toFloat() const { return (float)raw * (1.0f / (float)((int64_t)1 << S)); }
   constexpr int toInt() const { return (int)(raw >> S); }  // towards minus infinity

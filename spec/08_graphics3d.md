@@ -158,7 +158,7 @@ struct DepthMap {
 };
 namespace DepthMapFlags {
 constexpr uint32_t WRITE = 1u << 0, INCLUDE_ADD = 1u << 1, MAP_ONLY = 1u << 2,
-                   CULL_FRONT = 1u << 3, CULL_BACK = 1u << 4, DEFAULT = WRITE;
+                   CULL_FRONT = 1u << 3, CULL_BACK = 1u << 4;
 }
 
 // Static scene description (see Static scenes)

@@ -25,6 +25,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 | `test/fixed_test.cpp` | `SHAPOGFX2D_FIXED_POINT` |
 | `test/lvfont_test.cpp` | LVGL fonts, UTF-8 |
 | `test/text_effect_test.cpp` | text outlines and shadows |
+| `test/macro_test.cpp` | that the public headers use no name that Arduino cores and libraries define as a macro (`DEFAULT`, `F()`, ...); compiled only |
 | `test/check.hpp`, `test/test_main.cpp` | the check macros and the runner |
 
 `test/data` holds the inputs and the headers generated from them, which

@@ -213,32 +213,32 @@ static inline void fill16(uint16_t *dst, int n, uint16_t v) {
   if (n & 1) dst[n - 1] = v;
 }
 
-// The weight of a blend, 0..2^SHIFT, brought to 0..64 (rounded) when it has
-// more bits: the packed blends below interpolate two fields in one multiply,
+// The weight of a blend, 0..2^ALPHA_BITS, brought to 0..64 (rounded) when it
+// has more bits: the packed blends below interpolate two fields in one multiply,
 // which works only while a product of the lower field stays below the upper
 // one, i.e. with the 6 bits of room between B and R of RGB565
-template <int SHIFT>
+template <int ALPHA_BITS>
 static inline uint32_t blendWeight64(uint32_t alpha) {
-  static_assert(SHIFT >= 1, "the weight needs a bit");
-  if constexpr (SHIFT > 6) {
-    return (alpha + (1u << (SHIFT - 7))) >> (SHIFT - 6);
-  } else if constexpr (SHIFT < 6) {
-    return alpha << (6 - SHIFT);
+  static_assert(ALPHA_BITS >= 1, "the weight needs a bit");
+  if constexpr (ALPHA_BITS > 6) {
+    return (alpha + (1u << (ALPHA_BITS - 7))) >> (ALPHA_BITS - 6);
+  } else if constexpr (ALPHA_BITS < 6) {
+    return alpha << (6 - ALPHA_BITS);
   } else {
     return alpha;
   }
 }
 
-// Alpha-blend src over dst. `alpha` is the opacity of src in 0..2^SHIFT
+// Alpha-blend src over dst. `alpha` is the opacity of src in 0..2^ALPHA_BITS
 // (0..64 by default; the image paths pass a 10-bit one straight from the
 // texel's alpha, which is rounded to 6 bits here). The R+B fields and the G
 // field are interpolated separately in one multiply each; with a 6-bit
 // weight the products never carry into the neighboring field.
-template <int SHIFT = 6>
+template <int ALPHA_BITS = 6>
 static inline uint16_t blendAlphaRgb565(uint16_t dst, uint16_t src,
                                         uint32_t alpha) {
-  if constexpr (SHIFT != 6) {
-    return blendAlphaRgb565<6>(dst, src, blendWeight64<SHIFT>(alpha));
+  if constexpr (ALPHA_BITS != 6) {
+    return blendAlphaRgb565<6>(dst, src, blendWeight64<ALPHA_BITS>(alpha));
   }
   const uint32_t ia = 64u - alpha;
   uint32_t rb =
@@ -398,15 +398,15 @@ static inline uint16_t rgb444ToRgb565(uint16_t p) {
                     (b << 1) | (b >> 3));
 }
 
-// `alpha`: opacity of src in 0..2^SHIFT (brought to 6 bits, as above). The
+// `alpha`: opacity of src in 0..2^ALPHA_BITS (brought to 6 bits, as above). The
 // three fields are blended separately: 4-bit fields leave only 4 bits of
 // room between them, so a product with a 6-bit weight would carry across
 // (R + B in one multiply, as for RGB565, put bits of R into B).
-template <int SHIFT = 6>
+template <int ALPHA_BITS = 6>
 static inline uint16_t blendAlphaRgb444(uint16_t dst, uint16_t src,
                                         uint32_t alpha) {
-  if constexpr (SHIFT != 6) {
-    return blendAlphaRgb444<6>(dst, src, blendWeight64<SHIFT>(alpha));
+  if constexpr (ALPHA_BITS != 6) {
+    return blendAlphaRgb444<6>(dst, src, blendWeight64<ALPHA_BITS>(alpha));
   }
   const uint32_t ia = 64u - alpha;
   uint32_t r = (((dst & 0xF00u) * ia + (src & 0xF00u) * alpha) >> 6) & 0xF00u;
@@ -445,14 +445,14 @@ constexpr Color argb4444ToColor(uint16_t p) {
   return ((a * 17u) << 24) | ((r * 17u) << 16) | ((g * 17u) << 8) | (b * 17u);
 }
 
-// Alpha-blend src (RGB part, with external opacity `alpha` in 0..2^SHIFT)
+// Alpha-blend src (RGB part, with external opacity `alpha` in 0..2^ALPHA_BITS)
 // over an ARGB4444 destination. The destination alpha becomes the union of
 // both alphas.
-template <int SHIFT = 6>
+template <int ALPHA_BITS = 6>
 static inline uint16_t blendAlphaArgb4444(uint16_t dst, uint16_t src,
                                           uint32_t alpha) {
-  if constexpr (SHIFT != 6) {
-    return blendAlphaArgb4444<6>(dst, src, blendWeight64<SHIFT>(alpha));
+  if constexpr (ALPHA_BITS != 6) {
+    return blendAlphaArgb4444<6>(dst, src, blendWeight64<ALPHA_BITS>(alpha));
   }
   uint32_t rgb = blendAlphaRgb444<6>(dst & 0x0FFFu, src & 0x0FFFu, alpha);
   uint32_t da = (dst >> 12) & 15u;
@@ -655,21 +655,21 @@ struct CursorRgb565 {
 };
 #endif
 
-// Blend a native pixel `src` (with opacity `alpha` in 0..2^SHIFT, 0..64 by
+// Blend a native pixel `src` (with opacity `alpha` in 0..2^ALPHA_BITS, 0..64 by
 // default; more bits are rounded to 6) over `dst`
-template <PixelFormat F, int SHIFT = 6>
+template <PixelFormat F, int ALPHA_BITS = 6>
 static inline uint32_t blendNative(uint32_t dst, uint32_t src, uint32_t alpha);
 
-template <PixelFormat F, int SHIFT>
+template <PixelFormat F, int ALPHA_BITS>
 inline uint32_t blendNative(uint32_t dst, uint32_t src, uint32_t alpha) {
   if constexpr (F == PixelFormat::GRAY1) {
-    return alpha >= (1u << (SHIFT - 1)) ? src : dst;
+    return alpha >= (1u << (ALPHA_BITS - 1)) ? src : dst;
   } else if constexpr (F == PixelFormat::RGB444) {
-    return blendAlphaRgb444<SHIFT>((uint16_t)dst, (uint16_t)src, alpha);
+    return blendAlphaRgb444<ALPHA_BITS>((uint16_t)dst, (uint16_t)src, alpha);
   } else if constexpr (F == PixelFormat::ARGB4444) {
-    return blendAlphaArgb4444<SHIFT>((uint16_t)dst, (uint16_t)src, alpha);
+    return blendAlphaArgb4444<ALPHA_BITS>((uint16_t)dst, (uint16_t)src, alpha);
   } else {
-    return blendAlphaRgb565<SHIFT>((uint16_t)dst, (uint16_t)src, alpha);
+    return blendAlphaRgb565<ALPHA_BITS>((uint16_t)dst, (uint16_t)src, alpha);
   }
 }
 

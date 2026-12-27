@@ -200,7 +200,7 @@ class Graphics2D {
   `ADD` adds the color weighted by it with saturation, `NONE` overwrites with the
   color (its alpha goes into an ARGB4444 target). Images use their pixels' alpha
   (ARGB4444 only) x opacity the same way (the blend helpers take their weight with
-  any number of fraction bits, `blendNative<F, SHIFT>`; the ARGB4444 sprite paths
+  any number of fraction bits, `blendNative<F, ALPHA_BITS>`; the ARGB4444 sprite paths
   turn the 4-bit alpha field into a 10-bit weight by one multiply with a factor
   computed once per call from the opacity, `ImageBlit::alphaMul`, which the
   helpers round to the 6 bits their packed arithmetic allows: the R and B fields

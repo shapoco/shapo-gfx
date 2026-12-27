@@ -439,7 +439,6 @@ constexpr uint32_t MAP_ONLY = 1u << 2;
 // from it (back), by the winding of their projection into the map
 constexpr uint32_t CULL_FRONT = 1u << 3;
 constexpr uint32_t CULL_BACK = 1u << 4;
-constexpr uint32_t DEFAULT = WRITE;
 }  // namespace DepthMapFlags
 
 // ---------------------------------------------------------------------------
@@ -768,7 +767,7 @@ class Graphics3D {
   void beginDepthMap(DepthMap &map);
   void endDepthMap() { depthMapOpen_ = false; }
   // DepthMapFlags for the triangles that follow; may change at any time
-  // (DepthMapFlags::DEFAULT at beginDepthMap())
+  // (DepthMapFlags::WRITE at beginDepthMap())
   void setDepthMapFlags(uint32_t flags) { depthMapFlags_ = flags; }
   uint32_t depthMapFlags() const { return depthMapFlags_; }
 
@@ -933,7 +932,7 @@ class Graphics3D {
   // Depth map: the map, its matrix from view space and the flags
   DepthMap *depthMap_ = nullptr;
   bool depthMapOpen_ = false;
-  uint32_t depthMapFlags_ = DepthMapFlags::DEFAULT;
+  uint32_t depthMapFlags_ = DepthMapFlags::WRITE;
   mat4f depthMapView_ = mat4f::identity();
   int depthMapTris_ = 0;
   // The texels drawn into the depth map: columns [0], [2), rows [1], [3)

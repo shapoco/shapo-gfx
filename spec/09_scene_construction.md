@@ -340,7 +340,7 @@ are added.
   vertex shader), covering the texels whose centers it covers. Points and lines are
   not drawn. Triangles with a vertex behind the map's viewer (`w <= 0`) are left out.
 - `setDepthMapFlags(flags)` applies to the triangles that follow and may change at any
-  time (`DepthMapFlags::DEFAULT`, `WRITE` alone, at `beginDepthMap()`):
+  time (`DepthMapFlags::WRITE` at `beginDepthMap()`):
 
   | Flag | |
   |---|---|

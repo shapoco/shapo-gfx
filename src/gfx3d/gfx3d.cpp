@@ -1691,7 +1691,7 @@ static void buildDepthMapTiles(DepthMap &map, const int16_t *box) {
 void Graphics3D::beginDepthMap(DepthMap &map) {
   depthMap_ = nullptr;
   depthMapOpen_ = false;
-  depthMapFlags_ = DepthMapFlags::DEFAULT;
+  depthMapFlags_ = DepthMapFlags::WRITE;
 #if SHAPOGFX3D_DEPTH_MAP
   if (!map.pixels || map.width <= 0 || map.height <= 0) return;
   std::memset(map.pixels, 0xFF,

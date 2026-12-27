@@ -384,7 +384,7 @@ void testDepthMap() {
     r.setMaterial(ground);
     r.putPlane({0, 0, 0}, 10, 10);
     const int before = r.getStats().triCount;
-    if (mapOnly) r.setDepthMapFlags(g3::DepthMapFlags::DEFAULT |
+    if (mapOnly) r.setDepthMapFlags(g3::DepthMapFlags::WRITE |
                                     g3::DepthMapFlags::MAP_ONLY);
     r.setMaterial(white);
     r.putPlane({0, 2, 0}, 2, 2);
