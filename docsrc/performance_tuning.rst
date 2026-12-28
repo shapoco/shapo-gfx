@@ -61,6 +61,9 @@ On ESP32-family chips, code, textures and other constant data are read from flas
 - **Run the hot code from internal RAM** (IRAM on the ESP32, through a linker fragment). On the CYD (ESP32, 32 KB flash cache), the renderer and scene code in flash
   competed with the textures for the cache and cost a third of the frame rate (``demo/demo3d/cyd/main/linker.lf`` of sgfx-examples, :doc:`samples`).
   Place only what runs per pixel or per span: putting a whole source file of shaders in IRAM was about 10% slower than placing the shader functions and their tables.
+- **IRAM is full: leave in flash what runs once a frame or less** (entries with the scheme ``default`` for single functions in the linker fragment). On the CYD,
+  ``start()`` and ``build()`` of demo3d's scenes and ``init()`` / ``deinit()`` of the renderer freed 6 KB, room for the larger triangle setup of 1.36.1:
+  the scene build took 9 to 12 ms with 1.34.0, 7 to 10 ms with 1.36.2 and these functions in flash (three scenes).
 - **Suspect cache conflicts when a loop is inexplicably slow after an unrelated change.** One shader of shader3d ran at 3.5 fps instead of 25
   because its code and its tables fell on the same lines of the 2-way cache; placing them in internal RAM fixed it.
 
