@@ -70,6 +70,15 @@ uses context 0. The SIO interpolators are per core, so the RP2 paths work on bot
 cores. The tests render two halves on two threads (checked with ThreadSanitizer)
 and compare with a single call byte for byte.
 
+## Scenes larger than the arena
+
+The triangle buffer has to hold the primitives of one build only. With
+`setBuildRows()` ([Building in bands](09_scene_construction.md#building-in-bands)) a
+frame is built and rendered band by band, which divides the need by about the number of
+bands (primitives across a border are in both). Two renderers with half the arena
+each can take the bands in turns on two cores; nothing is shared between them but
+the constant data.
+
 ## Stack
 
 `render()` needs about 170 bytes of stack plus a rasterizer's frame (48 to 96 bytes

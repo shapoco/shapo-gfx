@@ -75,7 +75,8 @@ means "0 = unused". gltf2cpp output does a ``static_assert`` on the required gen
 stops at compile time. The renderer does not read reserved members
 (``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`.
 ``Material::normalMap`` and ``VertexBuffer::tangents``, added in generation 3, are read only by custom shaders.
-``VertexBuffer::weights`` and ``Node::skin``, added in generation 4, are read by skinning and by :doc:`rig`).
+``VertexBuffer::weights`` and ``Node::skin``, added in generation 4, are read by skinning and by :doc:`rig`.
+``Primitive::clusters`` and ``clusterCount``, added in generation 5, are read by ``putPrimitive()``, :ref:`mesh-clusters`).
 
 - In what used to be padding (no cost): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
   ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``, ``Scene::nodeCount``.

@@ -253,6 +253,14 @@ The test includes the internal header for the helpers.
   give larger cells but no holes and leave the triangles before them untouched.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
+- A scene of opaque, translucent and clipped triangles, lines and points built in bands
+  of half the screen, 7 rows and 1 row (`setBuildRows()`) against the whole, byte for byte.
+- Clusters: 401 random meshes of small patches, some with two parallel patches in one
+  cluster, under random matrices (mirrored and sheared ones too), perspective and
+  orthographic projections and rows: the same picture and number of triangles as without
+  clusters; that clusters out of sight are not read is seen by indices out of range. A cluster
+  beside the screen is kept with a skin or a vertex shader that moves it into view, and
+  for a depth map.
 
 ## Custom shaders (`test/shader_test.cpp`)
 
@@ -314,6 +322,10 @@ share no vertex, one opaque and one that blends, converted as usual and with
 `--no-optimize`. The equal vertices are merged, the opaque grid needs at most a
 quarter more vertices computed (a cache of 64 entries) than it has, the blended one keeps its
 triangles corner by corner, and both headers draw the same pixels.
+Clusters: the same model converted with `--clusters 32`. The runs add up to the indices,
+every corner lies in its sphere and every normal in its cone, the primitive that blends
+has none, and the picture and the number of stored triangles are those without them from
+24 sides.
 Compressed images (`img2cpp --compress`): the headers of a small and a larger image
 in two formats expand to exactly the pixels of the uncompressed headers (fixed,
 dynamic and, at level 0, stored blocks) without touching guard bytes around the

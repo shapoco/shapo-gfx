@@ -87,6 +87,13 @@ enum class PrimitiveType : uint8_t {
   POINTS, LINES, LINE_STRIP, LINE_LOOP       // unlit, 1 px (points: pointSize), not culled
 };
 
+struct MeshCluster {        // bounds of a run of triangles (see Clusters in Scene construction)
+  vec3f center; float radius;  // sphere, in the space of the vertices (after scale and bias)
+  int8_t axis[3];           // cone around the normals of the windings: axis x 127 ...
+  int8_t cutoff;            // ... and sine of the half angle x 127, rounded up; 127: no cone
+  uint16_t indexCount;      // the indices follow those of the cluster before
+};
+
 struct Primitive {
   PrimitiveType type;
   uint8_t flags;                         // reserved (was padding); 0
@@ -94,6 +101,8 @@ struct Primitive {
   const VertexBuffer *vertexBuffer;      // either vertex form
   const uint16_t *indices;
   const Material *material;  // nullptr: use the material set by setMaterial()
+  const MeshCluster *clusters = nullptr;  // TRIANGLES only; nullptr: none
+  uint16_t clusterCount = 0;
 };
 
 struct Config {                  // from defaultConfig(), adjusted as needed
@@ -162,7 +171,7 @@ constexpr uint32_t WRITE = 1u << 0, INCLUDE_ADD = 1u << 1, MAP_ONLY = 1u << 2,
 }
 
 // Static scene description (see Static scenes)
-constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // members added so far (see "Room for later features" in Static scenes)
+constexpr uint16_t MODEL_FORMAT_VERSION = 5;  // members added so far (see "Room for later features" in Static scenes)
 struct Mesh  { const Primitive *primitives; uint16_t primitiveCount; uint16_t flags; };
 struct NodeTRS { vec3f translation; float rotation[4]; vec3f scale; };  // T * R * S = transform
 struct Skin  { const uint16_t *joints; const mat4f *inverseBind;  // joints as indices into Scene::nodes
@@ -228,6 +237,7 @@ class Graphics3D {
   void deinit();
 
   void beginScene(); void endScene();
+  void setBuildRows(int y, int rows);  // keep only what reaches these rows (see Building in bands)
   void beginLayer(uint32_t flags = 0); void endLayer();   // see Layers
   void loadIdentity();
   void translate(const vec3f &); void translate(float x, float y, float z);

@@ -8,6 +8,8 @@ with a material that blends. Regenerate the headers with:
   bin/gltf2cpp --namespace test_order test/data/test_order.glb test/data/test_order.hpp
   bin/gltf2cpp --no-optimize --namespace test_order_raw \\
       test/data/test_order.glb test/data/test_order_raw.hpp
+  bin/gltf2cpp --clusters 32 --vertex-format packed --namespace test_order_clusters \\
+      test/data/test_order.glb test/data/test_order_clusters.hpp
 """
 
 import math

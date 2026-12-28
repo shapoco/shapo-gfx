@@ -30,11 +30,12 @@ using gfx2d::Texture;
 // MODEL_FORMAT_VERSION counts the members added this way; a generated header
 // static_asserts on the version it needs, so old library code refuses new
 // data at compile time rather than misreading it.
-constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // 2: Material::shader
+constexpr uint16_t MODEL_FORMAT_VERSION = 5;  // 2: Material::shader
                                               // 3: Material::normalMap,
                                               //    VertexBuffer::tangents
                                               // 4: VertexBuffer::weights,
                                               //    Node::skin
+                                              // 5: Primitive::clusters
 
 struct Vertex {
   vec3f position;
@@ -177,6 +178,21 @@ enum class PrimitiveType : uint8_t {
   LINE_LOOP,   // like LINE_STRIP, closed back to the first vertex
 };
 
+// Bounds of a run of triangles, by which putPrimitive() skips the whole run
+// without reading its vertices when none of it can be seen: outside the
+// screen or the rows of setBuildRows(), or facing away. In the space of the
+// vertices (after VertexBuffer::scale and bias).
+struct MeshCluster {
+  vec3f center;  // a sphere around the triangles
+  float radius;
+  // A cone around their normals (those of the winding, not of the vertices):
+  // the axis times 127, and the sine of the half angle times 127, rounded up.
+  // 127: no cone, never taken to face away.
+  int8_t axis[3];
+  int8_t cutoff;
+  uint16_t indexCount;  // the indices follow those of the cluster before
+};
+
 struct Primitive {
   PrimitiveType type;
   uint8_t flags;  // reserved for per-primitive options (culling, depth, ...);
@@ -186,6 +202,10 @@ struct Primitive {
   const uint16_t *indices;
   const Material
       *material;  // nullptr: use the material set by Graphics3D::setMaterial()
+  // TRIANGLES: bounds of consecutive runs of the indices, or nullptr. Indices
+  // beyond those of the clusters are always processed.
+  const MeshCluster *clusters = nullptr;
+  uint16_t clusterCount = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -556,6 +576,7 @@ struct StackEntry;
 struct CachedVertex;
 struct UnlitVertex;
 struct PrimSetup;
+struct ClusterCuller;
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -616,6 +637,14 @@ class Graphics3D {
 
   void beginScene();  // start building a scene
   void endScene();    // finish building a scene
+
+  // Keep only the primitives that reach the rows [y, y + rows) of the screen
+  // (the whole screen after init()); kept until the next call. A frame whose
+  // triangles do not fit in the arena can so be drawn in bands, each built
+  // and rendered in turn: the same calls between beginScene() and endScene()
+  // for every band, and render() for its rows only. The picture is that of
+  // the whole scene. Vertices are transformed once per band.
+  void setBuildRows(int y, int rows);
 
   // Open a new layer (see LayerFlags). Everything added afterwards is drawn in
   // front of everything added before, so layers must be opened back to front.
@@ -835,6 +864,7 @@ class Graphics3D {
   friend struct detail::VertexStage;
 
   int16_t screenW_ = 0, screenH_ = 0;
+  int rowBegin_ = 0, rowEnd_ = 0;  // see setBuildRows()
 
   // Triangle buffer. Primitive records vary in size (see gfx3d.cpp), so they
   // are packed downwards from the end of the region while the entry array
@@ -971,6 +1001,10 @@ class Graphics3D {
   // constants for all its quads)
   void setupPrimitive(const Material *mat, const VertexBuffer &vb,
                       detail::PrimSetup &ps);
+  // What the clusters of a primitive are tested against (none where the
+  // vertices do not stay where the bounds say)
+  void setupCuller(const detail::PrimSetup &ps,
+                   detail::ClusterCuller &cull) const;
   void putPrimitiveWith(const Primitive &prim, const Material *mat,
                         const detail::PrimSetup &ps);
   // Transformed vertex `vi` of `vb`, from the vertex cache; decodes a packed

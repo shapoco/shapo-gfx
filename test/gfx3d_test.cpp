@@ -15,6 +15,7 @@
 #include "check.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx3d/shader.hpp"
 
 namespace g2 = shapoco::gfx2d;
 namespace g3 = shapoco::gfx3d;
@@ -1200,6 +1201,326 @@ static void testRenderContexts() {
   CHECK_EQ(r.getStats().spanDropped, 0);
 }
 
+// A frame built and rendered in bands (setBuildRows()) is that of the whole
+// scene byte for byte, and each band holds fewer primitives
+static void testBuildRows() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0.1f, 0.2f, 0.3f, 1});
+  g2::OwnedSurface whole =
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g2::OwnedSurface bands =
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  auto build = [&](int i) {
+    r.beginScene();
+    r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+    r.translate(0, 0, -2.5f);
+    r.enableEnvironmentLight({0.3f, 0.3f, 0.3f, 1});
+    r.enableParallelLight({-0.4f, -0.7f, -0.5f}, {0.7f, 0.7f, 0.7f, 1});
+    r.rotate(0.3f + 0.7f * (float)i, 0.5f, 1, 0.2f);
+    r.setMaterial(M_RED);
+    r.putTorus({0, 0, 0}, 0.8f, 0.3f);
+    r.putCube({0.2f, 0.1f, 0}, {0.9f, 0.9f, 0.9f}, 2);
+    // (reaches beyond the guard band: clipped)
+    r.putPlane({0, -0.8f, 0}, 400, 400);
+    r.setMaterial(M_GLASS);
+    r.putSphereUV({-0.2f, 0.3f, 0.6f}, 0.5f);
+#if SHAPOGFX3D_LINES
+    r.putWireCube({0, 0, 0}, {1.9f, 1.9f, 1.9f});
+#endif
+#if SHAPOGFX3D_POINTS
+    static g3::Vertex dots[40];
+    static uint16_t dotIndices[40];
+    for (int k = 0; k < 40; k++) {
+      const float a = 0.7f * (float)k;
+      dots[k] = {{1.1f * std::cos(a), -1.0f + 0.05f * (float)k,
+                  1.1f * std::sin(a)}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu};
+      dotIndices[k] = (uint16_t)k;
+    }
+    const g3::VertexBuffer dotBuffer = {40, dots};
+    r.setPointSize(1 + i);
+    r.putPrimitive({g3::PrimitiveType::POINTS, 0, 40, &dotBuffer, dotIndices,
+                    &M_RED});
+#endif
+    r.endScene();
+  };
+  for (int i = 0; i < 6; i++) {
+    r.setBuildRows(0, H);
+    build(i);
+    r.beginRender();
+    r.render(0, 0, W, H, whole);
+    r.endRender();
+    const int all = r.getStats().triCount;
+    for (int rows : {H / 2, 7, 1}) {
+      std::memset(bands.pixels(), 0x55, bands.bytes());
+      int most = 0;
+      for (int y = 0; y < H; y += rows) {
+        r.setBuildRows(y, rows);
+        build(i);
+        r.beginRender();
+        r.render(0, (int16_t)y, W, (int16_t)rows, bands, 0, (int16_t)y);
+        r.endRender();
+        most = std::max(most, r.getStats().triCount);
+      }
+      CHECK(std::memcmp(whole.pixels(), bands.pixels(), whole.bytes()) == 0);
+      CHECK(most < all);
+    }
+  }
+  // Rows beyond the screen: nothing is kept
+  r.setBuildRows(H, 10);
+  build(0);
+  CHECK_EQ(r.getStats().triCount, 0);
+  // init() returns to the whole screen
+  r.init(W, H, arena, sizeof(arena));
+  build(0);
+  CHECK(r.getStats().triCount > 0);
+}
+
+// The bounds of n indices
+static g3::MeshCluster clusterOf(const g3::Vertex *v, const uint16_t *idx,
+                                 int n) {
+  g3::MeshCluster m = {};
+  g3::vec3f lo = v[idx[0]].position, hi = lo, axis = {0, 0, 0};
+  auto normalOf = [&](int i) {
+    const g3::vec3f a = v[idx[i]].position;
+    return g3::normalize(g3::cross(v[idx[i + 1]].position - a,
+                                   v[idx[i + 2]].position - a));
+  };
+  for (int i = 0; i < n; i++) {
+    const g3::vec3f q = v[idx[i]].position;
+    lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+    hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+    if (i % 3 == 0) axis = axis + normalOf(i);
+  }
+  m.center = (lo + hi) * 0.5f;
+  for (int i = 0; i < n; i++) {
+    const g3::vec3f d = v[idx[i]].position - m.center;
+    m.radius = std::max(m.radius, std::sqrt(g3::dot(d, d)));
+  }
+  axis = g3::normalize(axis);
+  m.axis[0] = (int8_t)std::lround(axis.x * 127);
+  m.axis[1] = (int8_t)std::lround(axis.y * 127);
+  m.axis[2] = (int8_t)std::lround(axis.z * 127);
+  const g3::vec3f q = g3::normalize(
+      g3::vec3f{(float)m.axis[0], (float)m.axis[1], (float)m.axis[2]});
+  float least = 1;
+  for (int i = 0; i < n; i += 3) {
+    least = std::min(least, g3::dot(q, normalOf(i)));
+  }
+  const float sine = std::sqrt(std::max(0.0f, 1 - least * least));
+  m.cutoff = least <= 0.05f
+                 ? 127
+                 : (int8_t)std::min(127.0f, std::ceil(sine * 127 + 1));
+  m.indexCount = (uint16_t)n;
+  return m;
+}
+
+// Clusters (Primitive::clusters) change what is computed, never the picture:
+// the same records as without them, over random meshes, matrices (mirrored
+// and sheared ones too), projections and rows
+static void testClusters() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0.1f, 0.2f, 0.3f, 1});
+  g2::OwnedSurface a = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g2::OwnedSurface b = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  uint32_t seed = 1;
+  auto rnd = [&](float lo, float hi) {
+    seed = seed * 1664525u + 1013904223u;
+    return lo + (hi - lo) * (float)(seed >> 8) / 16777216.0f;
+  };
+  // Patches of a sphere, each a small fan of triangles with its bounds
+  constexpr int N = 48, PER = 6;
+  static g3::Vertex vtx[N * (PER + 2)];
+  static uint16_t idx[N * PER * 3 + 3];
+  static g3::MeshCluster cl[N];
+  int differ = 0, drawn = 0;
+  for (int trial = 0; trial < 401; trial++) {  // (the last mesh has narrow cones)
+    const float bump = trial % 3 == 0 ? 0.3f : 0.02f;
+    // Steps: two parallel patches apart from each other in one cluster, whose
+    // cone is narrow and whose sphere is large
+    const bool steps = trial % 3 == 2;
+    g3::vec3f n = {0, 0, 1};
+    for (int c = 0; c < N; c++) {
+      const bool second = steps && (c & 1);
+      if (!second) {
+        n = g3::normalize(
+            g3::vec3f{rnd(-1, 1), rnd(-1, 1), rnd(-1, 1) + 1e-3f});
+      }
+      const float height = second ? 0.3f : 1.0f;
+      const g3::vec3f u = g3::normalize(g3::cross(
+          n, std::fabs(n.x) < 0.7f ? g3::vec3f{1, 0, 0} : g3::vec3f{0, 1, 0}));
+      const g3::vec3f v = g3::cross(n, u);
+      g3::Vertex *p = &vtx[c * (PER + 2)];
+      for (int k = 0; k < PER + 2; k++) {
+        const float t = 6.2831853f * (float)(k - 1) / PER;
+        const float s = k ? 0.25f : 0.0f;
+        p[k] = {};
+        p[k].position = n * (height + rnd(-bump, bump)) + u * (s * std::cos(t)) +
+                        v * (s * std::sin(t));
+        p[k].normal = n;
+        p[k].color = 0xFFFFFFFFu;
+      }
+      p[PER + 1].position = p[1].position;
+      for (int k = 0; k < PER; k++) {
+        const uint16_t f[3] = {(uint16_t)(c * (PER + 2)),
+                               (uint16_t)(c * (PER + 2) + k + 1),
+                               (uint16_t)(c * (PER + 2) + k + 2)};
+        for (int j = 0; j < 3; j++) idx[(c * PER + k) * 3 + j] = f[j];
+      }
+    }
+    for (int c = 0; c < N; c++) {
+      cl[c] = clusterOf(vtx, &idx[c * PER * 3], PER * 3);
+      if (!steps) continue;
+      cl[c] = clusterOf(vtx, &idx[c * PER * 3], PER * 3 * 2);
+      cl[++c] = {{0, 0, 0}, 0, {0, 0, 0}, 127, 0};
+    }
+    // Indices after those of the clusters are drawn too
+    for (int j = 0; j < 3; j++) idx[N * PER * 3 + j] = (uint16_t)j;
+    const g3::Material mat = {
+        {0.9f, 0.7f, 0.5f, 1},
+        {0.9f, 0.7f, 0.5f, 1},
+        nullptr,
+        g3::BlendMode::NONE,
+        0, 0, 0,
+        trial % 5 == 4 ? (uint32_t)g3::MaterialFlags::DOUBLE_SIDED : 0u};
+    g3::VertexBuffer vb = {};
+    vb.vertexCount = N * (PER + 2);
+    vb.vertices = vtx;
+    g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0,
+                          N * PER * 3 + 3, &vb, idx, &mat};
+    const float ang = rnd(0, 6), dist = rnd(0.2f, 5), shear = rnd(-0.6f, 0.6f);
+    const g3::vec3f ax = {rnd(-1, 1), rnd(-1, 1), 1.1f};
+    const g3::vec3f off = {rnd(-1, 1), rnd(-1, 1), -dist};
+    const g3::vec3f sc = {rnd(0.4f, 1.5f), rnd(0.4f, 1.5f),
+                          rnd(0.4f, 1.5f) * (trial & 1 ? -1.0f : 1.0f)};
+    const int y = (int)rnd(0, H / 2), rows = trial % 4 ? H : (int)rnd(1, H / 2);
+    int count[2];
+    for (int k = 0; k < 2; k++) {
+      prim.clusters = k ? cl : nullptr;
+      prim.clusterCount = k ? N : 0;
+      r.setBuildRows(trial % 4 ? 0 : y, rows);
+      r.beginScene();
+      if (trial % 7 == 6) {
+        r.setOrthographicProjection(-1.2f, 1.2f, -1, 1, 0.1f, 20);
+      } else {
+        r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+      }
+      r.enableEnvironmentLight({0.3f, 0.3f, 0.3f, 1});
+      r.enableParallelLight({-0.4f, -0.7f, -0.5f}, {0.7f, 0.7f, 0.7f, 1});
+      r.translate(off);
+      r.rotate(ang, ax);
+      r.scale(sc);
+      g3::mat4f sh = g3::mat4f::identity();
+      sh.m[4] = shear;
+      r.transform(sh);
+      r.putPrimitive(prim);
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, k ? b : a);
+      r.endRender();
+      count[k] = r.getStats().triCount;
+    }
+    differ += count[0] != count[1] ||
+              std::memcmp(a.pixels(), b.pixels(), a.bytes()) != 0;
+    drawn += count[1];
+  }
+  CHECK_EQ(differ, 0);
+  CHECK(drawn > 1000);
+  // ... and they do skip: indices out of range are only counted where read
+  for (uint16_t &i : idx) i = 0xFFF0;
+  g3::VertexBuffer vb = {};
+  vb.vertexCount = 1;
+  vb.vertices = vtx;
+  const g3::Primitive bad = {g3::PrimitiveType::TRIANGLES, 0, N * PER * 3,
+                             &vb, idx, &M_RED, cl, N};
+  r.setBuildRows(0, H);
+  r.beginScene();
+  r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+  r.translate(0, 0, -4);
+  r.putPrimitive(bad);
+  r.endScene();
+  const int visited = r.getStats().badIndices;
+  r.beginScene();
+  r.translate(0, 0, 4);  // behind the viewer
+  r.putPrimitive(bad);
+  r.endScene();
+  const int hidden = r.getStats().badIndices;
+  CHECK(visited > 0);
+  CHECK(visited < N * PER * 3 * 3 / 4);
+  CHECK_EQ(hidden, 0);
+}
+
+#if SHAPOGFX3D_SHADER
+static void moveBack(const g3::VertexShaderContext &, const g3::VertexIn &in,
+                     uint16_t, g3::VertexOut &out) {
+  out.position = in.position;
+  out.position.x = out.position.x - g3::scalar(20);
+}
+#endif
+
+// A cluster far beside the screen is skipped, but not where its vertices end
+// up elsewhere (skinning, a vertex shader) or a depth map takes it too
+static void testClustersKept() {
+  static const g3::Vertex v[4] = {
+      {{19.5f, -0.5f, -3}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+      {{20.5f, -0.5f, -3}, {0, 0, 1}, {1, 0}, g3::VERTEX_WHITE},
+      {{20.5f, 0.5f, -3}, {0, 0, 1}, {1, 1}, g3::VERTEX_WHITE},
+      {{19.5f, 0.5f, -3}, {0, 0, 1}, {0, 1}, g3::VERTEX_WHITE}};
+  static const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+  static const g3::MeshCluster cluster = clusterOf(v, idx, 6);
+  g3::VertexBuffer vb = {4, v};
+  g3::Primitive p = {g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, &M_RED,
+                     &cluster, 1};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+  r.beginScene();
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 0);
+#if SHAPOGFX3D_SKIN
+  static const g3::SkinVertex weights[4] = {{{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}}};
+  const g3::mat4f joint = g3::mat4f::translation(-20, 0, 0);
+  vb.weights = weights;
+  r.beginScene();
+  r.setSkin(&joint, 1);
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 2);
+  vb.weights = nullptr;
+#endif
+#if SHAPOGFX3D_SHADER
+  g3::Shader shader = {};
+  shader.vertex = moveBack;
+  g3::Material mat = M_RED;
+  mat.shader = &shader;
+  p.material = &mat;
+  r.beginScene();
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 2);
+  p.material = &M_RED;
+#endif
+#if SHAPOGFX3D_DEPTH_MAP
+  static uint16_t texels[16 * 16];
+  g3::DepthMap map;
+  map.pixels = texels;
+  map.width = map.height = 16;
+  map.matrix = g3::mat4f::orthographic(18, 22, -2, 2, 0.1f, 10);
+  r.beginScene();
+  r.beginDepthMap(map);
+  r.putPrimitive(p);
+  r.endDepthMap();
+  r.endScene();
+  CHECK_EQ(r.getStats().depthMapTriangles, 2);
+  CHECK_EQ(r.getStats().triCount, 0);
+#endif
+}
+
 // A panel for the strip queue: send() queues the strip as a driver would (or
 // takes one at a time), and a thread that stands for the DMA copies it to the
 // frame, checks that the strips arrive in the order of their rows and
@@ -2016,6 +2337,9 @@ void testGfx3D() {
   testEqualDepths();
   testIntersections();
   testRenderContexts();
+  testBuildRows();
+  testClusters();
+  testClustersKept();
   testStream();
 #if SHAPOGFX3D_GOURAUD
   testSmoothFanRim();

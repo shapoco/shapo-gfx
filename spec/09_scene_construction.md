@@ -47,10 +47,47 @@ lies beyond, computed when the first triangle that passes back-face culling need
 
 Triangles are discarded at this stage when they cross or lie in front of the near
 plane (no clipping), when back-face culling applies, when they lie wholly beside,
-above or below the screen or cover no scanline of it, when
+above or below the screen (or the rows of [`setBuildRows()`](#building-in-bands)) or cover no scanline of it, when
 the triangle buffer has no room left for their record (`Stats::triDropped`), or when
 one of their indices is outside the vertex buffer (`Stats::badIndices`). The index check makes it safe to draw
 data of unverified origin.
+
+### Clusters
+
+`Primitive::clusters` divides the indices of a `TRIANGLES` primitive into consecutive
+runs, each with a sphere around its triangles and a cone around the normals of their
+windings (`MeshCluster`, 24 bytes). `putPrimitive()` skips a run without reading its
+indices and vertices when the sphere lies wholly beyond a side of the screen, the rows
+of `setBuildRows()` or the near plane, or when all of its triangles face away: with `v`
+from the viewer to the center, `v . axis >= |v| sin(half angle) + radius` (for an
+orthographic projection `v` is the view direction and the radius does not count). The
+planes and the viewer are brought into the space of the vertices once per primitive, so
+any affine matrix is handled, one that mirrors included. The tests err on the side of
+drawing: the records, and so the picture, are those without clusters.
+
+Indices beyond the last cluster are processed as usual. The cone is not used for
+`DOUBLE_SIDED` materials, and no cluster is skipped where the bounds do not tell: with a
+vertex shader, on a skinned buffer while `setSkin()` is in effect, and while a depth map
+is open, which also takes what the camera does not see. The bounds are trusted: wrong
+ones make triangles disappear. The tests are done in `float` in every build.
+`gltf2cpp --clusters` generates them (see [Tools](14_tools.md#gltf2cpp)).
+
+### Building in bands
+
+`setBuildRows(y, rows)` restricts what is stored to the primitives that reach the rows
+`[y, y + rows)` of the screen (clipped to it). It is kept until the next call, over
+`beginScene()` too; `init()` sets the whole screen. A frame whose triangles do not fit in the arena
+is then drawn in bands: for each, `setBuildRows()`, the same calls from `beginScene()`
+to `endScene()`, `beginRender()`, `render()` for the rows of the band only, and
+`endRender()`. The records are those of the whole scene (they are not clipped to the
+band), so the bands together are the picture of the whole, byte for byte.
+Rows outside the band lack triangles and must not be rendered. Exceptions and costs:
+
+- All vertices are computed once per band, except those of clusters outside it.
+- A depth map is cleared and drawn again in every band.
+- `putMetaballs()` picks its cell size by the memory left, which differs from band to
+  band; where that is short the bands may not fit together.
+- `getStats()` tells about the band last built.
 
 ## Shapes
 
@@ -174,10 +211,10 @@ renderer reads none of the reserved members. (Version 2 appended `Material::shad
 which it does read; version 3 `Material::normalMap` and `VertexBuffer::tangents`,
 which only custom shaders read; version 4 `VertexBuffer::weights`, which the
 renderer reads with `SHAPOGFX3D_SKIN`, and `Node::skin`, which `gfx3d/rig.hpp`
-reads.) Where padding was, it holds them for
+reads; version 5 `Primitive::clusters` and `clusterCount`, which the renderer reads.) Where padding was, it holds them for
 free: `Material::alphaCutoff` / `wrap` / `shininess` (alpha test threshold, texture
 wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type` and
-`indexCount` moved next to it, so a `Primitive` is 16 bytes), `Mesh::flags`,
+`indexCount` moved next to it, so a `Primitive` is 24 bytes with its clusters), `Mesh::flags`,
 `Node::flags` and `Scene::nodeCount`. Appended: `Node::trs`, the translation /
 rotation / scale the transform was composed from (what an animation changes one
 component of; gltf2cpp emits it for nodes given as TRS, nullptr for a matrix), and

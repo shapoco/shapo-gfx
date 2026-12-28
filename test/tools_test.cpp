@@ -26,6 +26,7 @@
 #include "data/test_model.hpp"
 #include "data/test_model_packed.hpp"
 #include "data/test_order.hpp"
+#include "data/test_order_clusters.hpp"
 #include "data/test_order_raw.hpp"
 #include "data/test_rig.hpp"
 #include "data/test_rig_keyed.hpp"
@@ -413,6 +414,79 @@ static void testVertexOrder() {
   CHECK(triA > TRIS);
   CHECK_EQ(triA, triB);
   CHECK(std::memcmp(a.pixels(), b.pixels(), a.bytes()) == 0);
+}
+
+// gltf2cpp --clusters: runs of triangles whose bounds hold, and the picture
+// they give is that of the same model without them
+static void testClusterBounds() {
+  const g3::Primitive &p = test_order_clusters::node_Opaque.mesh->primitives[0];
+  const g3::Primitive &blend = test_order_clusters::node_Blend.mesh->primitives[0];
+  CHECK(p.clusters != nullptr);
+  CHECK(p.clusterCount >= 5);
+  // What keeps its order has none
+  CHECK(blend.clusters == nullptr);
+  CHECK_EQ(blend.clusterCount, 0);
+  CHECK_EQ(p.indexCount, 12 * 12 * 2 * 3);
+  CHECK_EQ(p.vertexBuffer->vertexCount, 13 * 13);
+  const g3::VertexBuffer &vb = *p.vertexBuffer;
+  auto at = [&](int i) -> g3::vec3f {
+    const g3::PackedVertex &v = vb.packed[p.indices[i]];
+    return {(float)v.position[0] * vb.scale.x + vb.bias.x,
+            (float)v.position[1] * vb.scale.y + vb.bias.y,
+            (float)v.position[2] * vb.scale.z + vb.bias.z};
+  };
+  int i = 0, outside = 0, wide = 0, cones = 0;
+  for (int c = 0; c < p.clusterCount; c++) {
+    const g3::MeshCluster &m = p.clusters[c];
+    CHECK(m.indexCount > 0 && m.indexCount <= 40 * 3 && m.indexCount % 3 == 0);
+    const g3::vec3f axis = g3::normalize(g3::vec3f{
+        (float)m.axis[0], (float)m.axis[1], (float)m.axis[2]});
+    cones += m.cutoff < 127;
+    for (int k = 0; k < m.indexCount; k += 3, i += 3) {
+      const g3::vec3f t[3] = {at(i), at(i + 1), at(i + 2)};
+      for (const g3::vec3f &q : t) {
+        const g3::vec3f d = q - m.center;
+        outside += g3::dot(d, d) > m.radius * m.radius;
+      }
+      const g3::vec3f n = g3::normalize(g3::cross(t[1] - t[0], t[2] - t[0]));
+      const float cosine = g3::dot(n, axis);
+      const float sine = std::sqrt(std::max(0.0f, 1.0f - cosine * cosine));
+      wide += m.cutoff < 127 &&
+              (cosine <= 0.0f || sine * 127.0f > (float)m.cutoff);
+    }
+  }
+  CHECK_EQ(i, p.indexCount);
+  CHECK_EQ(outside, 0);
+  CHECK_EQ(wide, 0);
+  CHECK(cones > 0);
+
+  g3::Primitive plainPrim = p;
+  plainPrim.clusters = nullptr;
+  plainPrim.clusterCount = 0;
+  g3::Graphics3D r;
+  r.init(96, 64, arena, sizeof(arena));
+  g2::OwnedSurface a = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, 96, 64);
+  g2::OwnedSurface b = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, 96, 64);
+  auto draw = [&](const g3::Primitive &prim, float angle, g2::OwnedSurface &s) {
+    r.beginScene();
+    r.setPerspectiveProjection(0.6f, 1.5f, 0.1f, 20.0f);
+    r.enableEnvironmentLight({0.4f, 0.4f, 0.4f, 1});
+    r.enableParallelLight({-0.4f, -0.7f, -0.5f}, {0.6f, 0.6f, 0.6f, 1});
+    r.translate(0.3f, 0, -3);
+    r.rotate(angle, 0.2f, 1, 0);
+    r.putPrimitive(prim);
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, 96, 64, s);
+    r.endRender();
+    return r.getStats().triCount;
+  };
+  for (int k = 0; k < 24; k++) {
+    const float angle = 0.27f * (float)k;
+    const int triA = draw(p, angle, a), triB = draw(plainPrim, angle, b);
+    CHECK_EQ(triA, triB);
+    CHECK(std::memcmp(a.pixels(), b.pixels(), a.bytes()) == 0);
+  }
 }
 
 // A chain deeper than the state stack is cut off and counted, without crashing
@@ -914,5 +988,6 @@ void testTools() {
   testGltf2cpp();
   testPackedVertices();
   testVertexOrder();
+  testClusterBounds();
   testDeepTree();
 }

@@ -32,6 +32,10 @@ vertices numbered in the order of use (--no-optimize keeps the file's order).
 Primitives that blend or have a texture with alpha keep the order of their
 triangles, which shows in the picture.
 
+--clusters N puts the triangles of opaque, unskinned primitives into groups of
+about N neighbors and writes the bounds of each (Primitive::clusters), by which
+the renderer skips the groups that are out of sight.
+
 Example:
   gltf2cpp model.glb model.hpp
   gltf2cpp --texformat argb4444 --dither diffusion --namespace assets model.gltf model.hpp
@@ -396,6 +400,128 @@ def optimize_vertices(keys, indices, reorder):
     return min(candidates, key=lambda c: cache_misses(c[1]))
 
 
+def face_normals(tri):
+    """Unit normals of the windings of an array of triangles, and which have one."""
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    length = np.linalg.norm(n, axis=1)
+    extent = np.abs(tri).max(initial=0.0)
+    ok = length > 1e-10 * extent * extent
+    return n / np.where(ok, length, 1.0)[:, None], ok
+
+
+def group_triangles(tri, size):
+    """Groups of up to about `size` neighboring triangles that face similar ways,
+    as lists of indices into the array `tri` of triangles (n, 3, 3)."""
+    normal, ok = face_normals(tri)
+    normal = np.where(ok[:, None], normal, 0.0)
+    center = tri.mean(axis=1)
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+    span = max(math.sqrt(float(area.mean()) * size), 1e-30)  # about the side of a group
+    # Neighbors share a position, whatever else their vertices differ in
+    corners = [[c.tobytes() for c in t] for t in tri + 0.0]
+    uses = {}
+    for i, t in enumerate(corners):
+        for c in t:
+            uses.setdefault(c, []).append(i)
+    left = np.ones(len(tri), bool)
+    groups = []
+    last = center[0]
+
+    def nearest(point):
+        rest = np.flatnonzero(left)
+        d = np.linalg.norm(center[rest] - point, axis=1)
+        k = int(d.argmin())
+        return int(rest[k]), float(d[k])
+
+    for _ in range(len(tri)):
+        if not left.any():
+            break
+        group = []
+        front = set()
+        csum, nsum = np.zeros(3), np.zeros(3)
+        nxt = nearest(last)[0]
+        while True:
+            group.append(nxt)
+            left[nxt] = False
+            front.discard(nxt)
+            csum += center[nxt]
+            nsum += normal[nxt]
+            front.update(j for c in corners[nxt] for j in uses[c] if left[j])
+            if len(group) >= size or not left.any():
+                break
+            mid = csum / len(group)
+            if front:
+                f = np.fromiter(front, int)
+                n = nsum / max(float(np.linalg.norm(nsum)), 1e-30)
+                cost = np.linalg.norm(center[f] - mid, axis=1) / span + 1.0 - normal[f] @ n
+                nxt = int(f[cost.argmin()])
+            else:  # a piece of its own is complete: go on with one close by
+                nxt, d = nearest(mid)
+                if d > span:
+                    break
+        groups.append(group)
+        last = csum / len(group)
+    # What was left between the others joins the closest one
+    big = [g for g in groups if len(g) >= size // 4]
+    for g in (g for g in groups if len(g) < size // 4):
+        c, n = center[g].mean(axis=0), normal[g].mean(axis=0)
+        best = None
+        for k, b in enumerate(big):
+            if len(b) + len(g) > size * 5 // 4:
+                continue
+            cost = float(np.linalg.norm(center[b].mean(axis=0) - c)) / span + 1.0 - float(normal[b].mean(axis=0) @ n)
+            if best is None or cost < best[0]:
+                best = (cost, k)
+        if best is not None and best[0] < 1.2:
+            big[best[1]] += g
+        else:
+            big.append(g)
+    return big
+
+
+def cluster_vertices(keys, indices, pos, size):
+    """Like optimize_vertices(), with the triangles in groups of about `size`
+    neighbors: also returns the number of indices of each group."""
+    first = {}
+    same = [first.setdefault(k, i) for i, k in enumerate(keys)]
+    merged = [same[v] for v in indices[: len(indices) // 3 * 3]]
+    tris = [merged[i : i + 3] for i in range(0, len(merged), 3)]
+    order, counts = [], []
+    for g in group_triangles(pos[np.array(tris)], size):
+        order += order_triangles([v for i in g for v in tris[i]])
+        counts.append(len(g) * 3)
+    number = {}
+    for v in order:
+        number.setdefault(v, len(number))
+    return list(number), [number[v] for v in order], counts
+
+
+def cluster_bounds(tri):
+    """The members of a g3::MeshCluster but indexCount: center, radius, cone axis
+    x 127 and the sine of the cone's half angle x 127 (127: no cone)."""
+    points = tri.reshape(-1, 3)
+    best = None
+    for c in ((points.min(axis=0) + points.max(axis=0)) / 2, points.mean(axis=0)):
+        for _ in range(60):  # steps towards the farthest point
+            d = np.linalg.norm(points - c, axis=1)
+            k = int(d.argmax())
+            if best is None or d[k] < best[1]:
+                best = (c, float(d[k]))
+            c = c + (points[k] - c) * 0.05
+    # (rounded up, over what writing the numbers in decimal takes)
+    radius = best[1] * 1.0001 + 1e-6 * float(np.abs(points).max())
+    normal, ok = face_normals(tri)
+    if not ok.all():  # a sliver faces anywhere
+        return best[0], radius, (0, 0, 0), 127
+    total = normal.sum(axis=0)
+    axis = [int(v) for v in np.round(total / max(float(np.linalg.norm(total)), 1e-30) * 127)]
+    unit = np.array(axis, float)
+    least = float((normal @ (unit / max(float(np.linalg.norm(unit)), 1e-30))).min())
+    if least <= 0.05:
+        return best[0], radius, (0, 0, 0), 127
+    return best[0], radius, axis, min(127, math.ceil(127 * math.sqrt(max(0.0, 1 - least * least)) + 1))
+
+
 # ---------------------------------------------------------------------------
 # Code generation
 
@@ -411,7 +537,7 @@ class Generator:
         self.mesh_vars = {}      # mesh index -> var name
         self.node_vars = {}      # node index -> var name
         self.stats = {"textures": 0, "vertices": 0, "indices": 0, "bytes": 0,
-                      "computed_before": 0, "computed": 0}
+                      "computed_before": 0, "computed": 0, "clusters": 0}
         self.format_version = 1  # the MODEL_FORMAT_VERSION the output needs
         self.skin_vars = {}      # skin index -> var name
         self.extent = 0.0        # the largest extent of a mesh (tolerances)
@@ -597,6 +723,7 @@ class Generator:
             pname = f"{name}Prim{pi}"
             mat = self.material(prim.material, colors is not None)
             packed = self.args.vertex_format == "packed"
+            drawn = pos  # the positions the renderer computes with
             vertex_bytes = ((16 if packed else 36) + (4 if tangents is not None else 0)
                             + (8 if skin_weights is not None else 0))
             # One line per vertex of each array
@@ -614,6 +741,7 @@ class Generator:
             vertex_lines = []
             if packed:
                 qpos, pscale, pbias = quantize_positions(pos)
+                drawn = np.array(qpos, float) * np.array(pscale, float) + np.array(pbias, float)
                 uv_clamped = False
                 for i in range(count):
                     q = qpos[i]
@@ -655,9 +783,15 @@ class Generator:
                     )
             if mode in TRIANGLE_MODES:
                 self.stats["computed_before"] += cache_misses(indices)
+            free_order = mode == 4 and mat not in self.ordered
+            cluster_counts = []
             if not self.args.no_optimize and indices:
                 keys = list(zip(*[a for a in (vertex_lines, weight_lines, tangent_lines) if a is not None]))
-                kept, indices = optimize_vertices(keys, indices, mode == 4 and mat not in self.ordered)
+                if self.args.clusters and free_order and skin_weights is None and len(indices) >= 3:
+                    kept, indices, cluster_counts = cluster_vertices(keys, indices, drawn, self.args.clusters)
+                    drawn = drawn[kept]
+                else:
+                    kept, indices = optimize_vertices(keys, indices, free_order)
                 count = len(kept)
                 vertex_lines = [vertex_lines[i] for i in kept]
                 weight_lines = weight_lines and [weight_lines[i] for i in kept]
@@ -699,8 +833,23 @@ class Generator:
             for i in range(0, len(indices), 16):
                 self.w("  " + ", ".join(str(v) for v in indices[i : i + 16]) + ",")
             self.w("};")
+            cluster_ref = ""
+            if cluster_counts:
+                lines = []
+                tri = drawn[np.array(indices).reshape(-1, 3)]
+                at = 0
+                for n in cluster_counts:
+                    c, radius, axis, cutoff = cluster_bounds(tri[at // 3 : (at + n) // 3])
+                    lines.append(f"  {{{{{fmt_float(c[0])}, {fmt_float(c[1])}, {fmt_float(c[2])}}}, {fmt_float(radius)}, "
+                                 f"{{{axis[0]}, {axis[1]}, {axis[2]}}}, {cutoff}, {n}}},")
+                    at += n
+                array("MeshCluster", "Clusters", lines)
+                cluster_ref = f", {pname}Clusters, {len(lines)}"
+                self.format_version = max(self.format_version, 5)
+                self.stats["clusters"] += len(lines)
+                self.stats["bytes"] += len(lines) * 24
             prim_entries.append(
-                f"  {{g3::PrimitiveType::{MODES[mode]}, 0, {len(indices)}, &{pname}Vb, {pname}Indices, &{mat}}},"
+                f"  {{g3::PrimitiveType::{MODES[mode]}, 0, {len(indices)}, &{pname}Vb, {pname}Indices, &{mat}{cluster_ref}}},"
             )
             self.stats["vertices"] += count
             self.stats["indices"] += len(indices)
@@ -1051,7 +1200,14 @@ def main():
                     help="ticks per second of the animations (default: picked from the key times)")
     ap.add_argument("--no-optimize", action="store_true",
                     help="keep the vertices and the triangles as the file has them")
+    ap.add_argument("--clusters", type=int, default=0, metavar="N",
+                    help="group the triangles into clusters of about N (32 is a good size) "
+                         "with bounds, by which the renderer skips those out of sight")
     args = ap.parse_args()
+    if args.clusters and not 8 <= args.clusters <= 1024:
+        ap.error("--clusters must be 8 to 1024")
+    if args.clusters and args.no_optimize:
+        ap.error("--clusters reorders the triangles: not with --no-optimize")
 
     input_path = os.path.abspath(args.input)
     gltf = pygltflib.GLTF2().load(input_path)
@@ -1073,6 +1229,8 @@ def main():
     if st["computed"] < st["computed_before"]:
         print(f"  vertices computed for the triangles (cache of {VCACHE_SIZE}): "
               f"{st['computed']} instead of {st['computed_before']}")
+    if st["clusters"]:
+        print(f"  {st['clusters']} clusters")
     if gltf.animations:
         print(f"  {len(gltf.animations)} animations: {gen.anim_keys[1]} of {gen.anim_keys[0]} keys kept")
 

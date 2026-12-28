@@ -138,9 +138,35 @@ For points and lines, see "Points and Lines" in :doc:`concepts`.
      const VertexBuffer *vertexBuffer;
      const uint16_t *indices;
      const Material *material;  // if nullptr, the material set by setMaterial()
+     const MeshCluster *clusters = nullptr;  // TRIANGLES only; nullptr: none
+     uint16_t clusterCount = 0;
    };
 
-``flags`` occupies what used to be padding, and ``indexCount`` was moved next to it, so the struct is 16 bytes on a 32-bit target.
+``flags`` occupies what used to be padding, and ``indexCount`` was moved next to it. The struct is 24 bytes on a 32-bit target.
+
+.. _mesh-clusters:
+
+MeshCluster
+--------------------------------------------------------------------------------
+
+.. code-block:: cpp
+
+   struct MeshCluster {
+     vec3f center;         // sphere around the triangles, in the space of the vertices
+     float radius;         //   (after VertexBuffer::scale and bias)
+     int8_t axis[3];       // cone around the normals of the windings: axis x 127
+     int8_t cutoff;        // sine of the cone's half angle x 127, rounded up; 127: no cone
+     uint16_t indexCount;  // the indices follow those of the cluster before
+   };
+
+Clusters divide the indices of a ``TRIANGLES`` primitive into consecutive runs of neighboring triangles with bounds (24 bytes each).
+``putPrimitive()`` skips a cluster without reading its vertices when it lies outside the screen, outside the rows of
+``setBuildRows()``, or when all of its triangles face away. The picture does not change. ``gltf2cpp --clusters 32`` generates
+them (:doc:`../tools/gltf2cpp`); when they pay is told in "Building the scene (update) is slow" of :doc:`../performance_tuning`.
+
+Nothing is skipped where the bounds do not hold: with a vertex shader, on a skinned buffer while ``setSkin()`` is in effect, and while a depth map is open.
+Triangles of a ``DOUBLE_SIDED`` material are skipped by position only. The bounds are not checked, so clusters whose bounds
+are too small make triangles disappear; indices beyond those of the clusters are always drawn.
 
 Config / LayerFlags
 --------------------------------------------------------------------------------
@@ -206,6 +232,7 @@ Building a Scene
 
    "``void beginScene()``", "Resets the triangle buffer, layers, stack and current matrix, and starts building"
    "``void endScene()``", "Finishes building"
+   "``void setBuildRows(int y, int rows)``", "Stores only the primitives that reach the rows [y, y + rows) of the screen, until the next call (``init()``: the whole screen). See `Example: Building in Bands`_"
    "``void beginLayer(uint32_t flags = 0)``", "Opens a new layer. Subsequent primitives are drawn in front of everything before. Ignored if there is no room"
    "``void endLayer()``", "Closes the current layer. Subsequent primitives go into a new layer with default flags (once ``SHAPOGFX3D_LAYER_MAX`` layers exist, they stay in the last one)"
    "``void loadIdentity()``", "Sets the current matrix to identity"
@@ -326,6 +353,49 @@ Build the scene and call ``beginRender()`` on one core, and call ``endRender()``
    g3d.endRender();
 
 Each additional context uses one span pool, 4 bytes per screen row, 4 bytes per 16 screen columns and 2 bytes per primitive.
+
+.. _building-in-bands:
+
+Example: Building in Bands
+================================================================================
+
+A scene whose triangles do not fit in the arena can be built and rendered in bands: ``setBuildRows()`` keeps only what reaches the rows of the
+band, and the same drawing calls are repeated for each band. The picture is the same as that of the whole scene.
+
+.. code-block:: cpp
+
+   for (int y = 0; y < H; y += H / 2) {     // two bands
+     g3d.setBuildRows(y, H / 2);
+     buildScene(g3d);                       // beginScene() ... endScene(), the same for every band
+     g3d.beginRender();
+     g3d.render(0, y, W, H / 2, fb, 0, y);  // only the rows of the band
+     g3d.endRender();
+   }
+
+Do not render rows outside the band: triangles are missing there. ``getStats()`` tells about the band last built, so check
+``triDropped`` after every band. Use as few bands as the arena allows, because every vertex is computed once per band
+(:ref:`clusters <mesh-clusters>` avoid most of that for large meshes).
+
+Two cores can also share the building this way. Give each core a ``Graphics3D`` with half of the arena, and let them take the next band
+from an atomic counter. The renderers share only constant data. More bands than cores even out the load.
+
+.. code-block:: cpp
+
+   std::atomic<int> nextBand;               // set to 0 before each frame
+
+   void drawBands(g3::Graphics3D &g3d) {    // on each core, with a renderer of its own
+     for (int i; (i = nextBand.fetch_add(1)) < BANDS;) {
+       const int y = i * BAND_H;
+       g3d.setBuildRows(y, BAND_H);
+       buildScene(g3d);                     // only reads the state of the application
+       g3d.beginRender();
+       g3d.render(0, y, W, BAND_H, fb, 0, y);
+       g3d.endRender();
+     }
+   }
+
+A depth map is drawn again for every band; with two renderers each needs a map of its own. ``putMetaballs()`` chooses its cell size by the free
+memory, so in a small arena its surface may differ from band to band.
 
 Example: Streaming Strips
 ================================================================================

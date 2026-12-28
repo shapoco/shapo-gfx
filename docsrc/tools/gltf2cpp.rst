@@ -67,6 +67,7 @@ Options
    "``--scale-tolerance S``", "0.001", "Animation keys: how far a scale may be off"
    "``--anim-rate R``", "Picked from the key times", "Ticks per second of the animations"
    "``--no-optimize``", "Off", "Keeps the vertices and triangles as the file has them (`Vertex Order`_)"
+   "``--clusters N``", "Off", "Groups the triangles into clusters of about N (8 to 1024; 32 is a good size) with bounds (`Clusters`_)"
 
 Supported glTF Features
 ================================================================================
@@ -104,6 +105,7 @@ The namespace contains ``static const`` objects with the following names.
    "``tex<i>Data``, ``tex<i>``", "Pixel array and ``Texture`` of image i"
    "``mat<i>``, ``mat<i>Vc``", "Material i (``Vc`` is the copy for primitives with vertex colors). ``matDefault`` for primitives without a material"
    "``mesh<i>Prim<j>Vertices`` / ``...Vb`` / ``...Indices``", "Vertex array, ``VertexBuffer``, and index array of the primitive"
+   "``mesh<i>Prim<j>Clusters``", "Bounds of the clusters (``g3::MeshCluster``), with ``--clusters``"
    "``mesh<i>Prims``, ``mesh<i>``", "Primitive array and ``Mesh``"
    "``node_<name>`` or ``node<i>``", "Node. Named if the glTF name is usable as an identifier and not duplicated. Children are defined before their parents"
    "``node_<name>Trs``", "T / R / S before composition (``NodeTRS``). Only for nodes given as TRS (``trs`` is nullptr for matrix nodes)"
@@ -114,7 +116,7 @@ The namespace contains ``static const`` objects with the following names.
    "``anim_<name>``, ``animations[]``, ``ANIMATION_COUNT``, ``ANIM_<NAME>``", "Animations (``rig::Animation``), the table of all of them and the index of each"
 
 The ``static_assert`` at the top requires a ``g3::MODEL_FORMAT_VERSION`` that has the members this header initializes
-(compilation stops with an older library): 1, 3 when the model has normal maps or tangents, or 4 when it has skins.
+(compilation stops with an older library): 1, 3 when the model has normal maps or tangents, 4 when it has skins, or 5 with ``--clusters``.
 A header with animations also includes ``shapoco/gfx3d/rig.hpp`` and checks ``rig::FORMAT_VERSION``. Members reserved for future features (``Material``'s
 ``alphaCutoff`` / ``wrap`` / ``shininess``, ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``) are written
 as 0 ("Reserved for Future Extensions" in :doc:`../gfx3d/scene`).
@@ -145,6 +147,24 @@ same plane, which of them is seen may change.
 
 Use ``--no-optimize`` when the application refers to vertices or triangles by their place in the file, or when it
 draws an opaque model with a blending material of its own.
+
+.. _gltf2cpp-clusters:
+
+Clusters
+================================================================================
+
+``--clusters 32`` puts the triangles of a primitive into groups of about 32 neighbors that face similar ways, and writes a bounding sphere and a cone
+of normals for each. The renderer then skips groups that are out of sight without computing their vertices (:ref:`mesh-clusters`).
+
+.. code-block:: sh
+
+   bin/gltf2cpp --clusters 32 --vertex-format packed statue.glb statue.hpp
+
+This is for large meshes that are drawn in bands or that reach far beyond the screen. A small model that is entirely in view gets slightly slower,
+because the groups share fewer vertices through the vertex cache ("Building the scene (update) is slow" in :doc:`../performance_tuning` has figures).
+A cluster takes 24 bytes, for a large mesh of packed vertices about 5% more.
+
+Primitives that keep the order of their triangles (`Vertex Order`_) and skinned ones get no clusters. The option cannot be combined with ``--no-optimize``.
 
 Skins and Animations
 ================================================================================

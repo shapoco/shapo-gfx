@@ -48,6 +48,8 @@ Unused formats can be compiled out.
 - Software renderer based on Z ordering and scanline rasterization
 - "Stream rendering", which pipelines rasterization and DMA transfer without
   a large buffer
+- Building a frame in bands, for scenes with more triangles than the working
+  memory holds, with culling of mesh clusters
 - Clean intersections of polygons that pass through each other (opt-in)
 - Flat and Gouraud shading (Phong shading is possible with custom shaders)
 - Perspective-correct texture mapping

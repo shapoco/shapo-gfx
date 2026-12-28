@@ -1169,6 +1169,7 @@ void Graphics3D::init(const Config &cfg) {
   const int16_t w = cfg.screenWidth, h = cfg.screenHeight;
   screenW_ = w;
   screenH_ = h;
+  rowEnd_ = screenH_;
   arenaSize_ = cfg.arenaSize;
   if (w <= 0 || h <= 0 || w > SHAPOGFX_COORD_MAX || h > SHAPOGFX_COORD_MAX ||
       !cfg.arena) {
@@ -1289,6 +1290,11 @@ void Graphics3D::beginScene() {
   curQDirty_ = true;
   skin_ = nullptr;
   skinCount_ = 0;
+}
+
+void Graphics3D::setBuildRows(int y, int rows) {
+  rowBegin_ = std::max(0, std::min((int)screenH_, y));
+  rowEnd_ = std::max(rowBegin_, std::min((int)screenH_, y + std::max(rows, 0)));
 }
 
 void Graphics3D::endScene() {
@@ -3106,27 +3112,27 @@ __attribute__((noinline)) static bool triangleGeometry(const int32_t *x,
 // once per vertex. Not in the vertex stage: a mesh of flat faces, which share
 // vertices only within a face, would pay for those facing away as well.
 #if SHAPOGFX3D_FIXED_POINT
-static inline void finishVertex(const CachedVertex &v, int screenW, int screenH,
-                                float) {
+static inline void finishVertex(const CachedVertex &v, int screenW, int rowBegin,
+                                int rowEnd, float) {
   const int32_t x = v.sv.sx.raw, y = v.sv.sy.raw;
   // (project() has clamped the position to the guard band)
   v.outside = (uint8_t)((x < 0 ? Outside::LEFT : 0) |
                         (x > screenW << FP_SHIFT ? Outside::RIGHT : 0) |
-                        (y < 0 ? Outside::ABOVE : 0) |
-                        (y > screenH << FP_SHIFT ? Outside::BELOW : 0));
+                        (y < rowBegin * (1 << FP_SHIFT) ? Outside::ABOVE : 0) |
+                        (y > rowEnd * (1 << FP_SHIFT) ? Outside::BELOW : 0));
 }
 #else
 // Guard band of the float setup in pixels, a little inside the record limit
 static constexpr float GUARD = (float)(SCREEN_MAX >> FP_SHIFT) - 2.0f;
 
-static inline void finishVertex(const CachedVertex &v, int screenW, int screenH,
-                                float depthBias) {
+static inline void finishVertex(const CachedVertex &v, int screenW, int rowBegin,
+                                int rowEnd, float depthBias) {
   const float x = v.sv.sx, y = v.sv.sy;
   const bool inside = std::fabs(x) <= GUARD && std::fabs(y) <= GUARD;
   v.outside = (uint8_t)((x < 0.0f ? Outside::LEFT : 0) |
                         (x > (float)screenW ? Outside::RIGHT : 0) |
-                        (y < 0.0f ? Outside::ABOVE : 0) |
-                        (y > (float)screenH ? Outside::BELOW : 0) |
+                        (y < (float)rowBegin ? Outside::ABOVE : 0) |
+                        (y > (float)rowEnd ? Outside::BELOW : 0) |
                         (inside ? 0 : Outside::GUARD_BAND));
   v.x = fixF(x, FIX_ONE, SCREEN_MAX);
   v.y = fixF(y, FIX_ONE, SCREEN_MAX);
@@ -3134,15 +3140,17 @@ static inline void finishVertex(const CachedVertex &v, int screenW, int screenH,
 }
 #endif
 
-// The three vertices finished, and the sides of the screen they all lie beyond
-// (in the low bits) with whether any is outside the guard band
+// The three vertices finished, and the sides they all lie beyond (in the low
+// bits), left and right of the screen, above and below of the rows being built
+// (setBuildRows()), with whether any is outside the guard band
 static inline uint8_t outsideOf(const CachedVertex &a, const CachedVertex &b,
                                 const CachedVertex &c, int screenW,
-                                int screenH, float depthBias) {
+                                int rowBegin, int rowEnd,
+                                float depthBias) {
   if ((a.outside | b.outside | c.outside) & Outside::UNKNOWN) {
     for (const CachedVertex *v : {&a, &b, &c}) {
       if (v->outside & Outside::UNKNOWN)
-        finishVertex(*v, screenW, screenH, depthBias);
+        finishVertex(*v, screenW, rowBegin, rowEnd, depthBias);
     }
   }
   return (uint8_t)((a.outside & b.outside & c.outside & Outside::SCREEN) |
@@ -3257,7 +3265,8 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   // Wholly beside, above or below the screen: no record. triangleGeometry()
   // drops what covers no row of it, but a triangle beside it would be stored
   // and walked for spans that are all empty
-  const uint8_t outside = outsideOf(a, b, c, screenW_, screenH_, depthBias_);
+  const uint8_t outside =
+      outsideOf(a, b, c, screenW_, rowBegin_, rowEnd_, depthBias_);
   if (outside & Outside::SCREEN) return;
 
   // A vertex beyond the guard band takes the clipping variant
@@ -3517,7 +3526,7 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   if (area2 > 0 && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
   // Wholly beside, above or below the screen: no record (see the float build)
-  if (outsideOf(a, b, c, screenW_, screenH_, depthBias_)) return;
+  if (outsideOf(a, b, c, screenW_, rowBegin_, rowEnd_, depthBias_)) return;
 
     // Interpolated color only where the three vertex colors differ; the record
     // of a flat triangle holds one color instead of three planes
@@ -3818,7 +3827,8 @@ void Graphics3D::emitLine(UnlitVertex a, UnlitVertex b, const Material *mat) {
   ps.fg = color8(a.g);
   ps.fb = color8(a.b);
   if (setupLine(p, q, screenW_, screenH_, attrMask(depth, smooth, false), h,
-                ps)) {
+                ps) &&
+      h.yMax >= rowBegin_ && h.yMin < rowEnd_) {
     storePrimitive(h, ps, smooth, false);
   }
 }
@@ -3838,7 +3848,7 @@ void Graphics3D::emitPoint(const UnlitVertex &a, const Material *mat) {
   if (x0 + size <= 0 || x0 >= (int)screenW_) return;
   const int yMin = std::max(y0, 0);
   const int yMax = std::min(y0 + size - 1, (int)screenH_ - 1);
-  if (yMin > yMax) return;
+  if (yMin > yMax || yMax < rowBegin_ || yMin >= rowEnd_) return;
 
   TriHead h;
   unlitHeader(h, mat, TriFlags::POINT, false);
@@ -4408,6 +4418,92 @@ void Graphics3D::setupPrimitive(const Material *mat, const VertexBuffer &vb,
 #endif
 }
 
+// What the clusters of a primitive are tested against, in the space of its
+// vertices: the planes of the visible volume and the viewer. The tests err on
+// the side of drawing, so the picture is the same as without them.
+struct detail::ClusterCuller {
+  struct HalfSpace {
+    vec3f n;
+    float d;
+  };
+  HalfSpace planes[5];
+  int planeCount = 0;
+  enum class Cone : uint8_t { NONE, EYE, DIRECTION } cone = Cone::NONE;
+  float side = 1.0f;  // -1: the matrix mirrors, which swaps front and back
+  vec3f eye = {0, 0, 0};  // the viewer, or the direction to it
+
+  // Seen: (x, y, z) . p + w >= 0
+  void addPlane(float x, float y, float z, float w) {
+    const float l2 = x * x + y * y + z * z;
+    if (!(l2 > 0.0f)) return;
+    const float k = 1.0f / std::sqrt(l2);
+    planes[planeCount++] = {{x * k, y * k, z * k}, w * k};
+  }
+
+  bool hidden(const MeshCluster &c) const {
+    // (a margin for the rounding here and in the vertex stage)
+    const float r = c.radius * 1.01f;
+    for (int i = 0; i < planeCount; i++) {
+      const float d = dot(planes[i].n, c.center) + planes[i].d;
+      if (d < -r - 1e-4f * std::fabs(planes[i].d)) return true;
+    }
+    if (cone == Cone::NONE || c.cutoff == 127) return false;
+    constexpr float K = 1.0f / 127.0f;
+    const vec3f axis = {(float)c.axis[0] * (K * side),
+                        (float)c.axis[1] * (K * side),
+                        (float)c.axis[2] * (K * side)};
+    // All normals within the cone face away from the viewer from every point
+    // of the sphere: v . axis >= |v| sin(half angle) + r
+    const bool fromEye = cone == Cone::EYE;
+    const vec3f v = fromEye ? c.center - eye : -eye;
+    const float away = dot(v, axis) - (fromEye ? r : 0.0f);
+    const float limit = (float)c.cutoff * K + 2e-3f;
+    return away > 0.0f && away * away >= limit * limit * dot(v, v);
+  }
+};
+
+void Graphics3D::setupCuller(const PrimSetup &ps, ClusterCuller &cull) const {
+  // Vertices that move are not where the bounds say, and a depth map takes
+  // the triangles that the camera does not see
+#if SHAPOGFX3D_SHADER
+  if (ps.mat->shader && ps.mat->shader->vertex) return;
+#endif
+#if SHAPOGFX3D_SKIN
+  if (ps.weights) return;
+#endif
+#if SHAPOGFX3D_DEPTH_MAP
+  if (depthMapOpen_) return;
+#endif
+  // The sides of the screen, the rows being built and the near plane
+  const mat4f c = proj_ * cur_;
+  const float *m = c.m;
+  const float *v = cur_.m;
+  const float t0 = 1.0f - 2.0f * (float)rowBegin_ / (float)screenH_;
+  const float t1 = 1.0f - 2.0f * (float)rowEnd_ / (float)screenH_;
+  cull.addPlane(m[1] - t1 * m[3], m[5] - t1 * m[7], m[9] - t1 * m[11],
+                m[13] - t1 * m[15]);
+  cull.addPlane(t0 * m[3] - m[1], t0 * m[7] - m[5], t0 * m[11] - m[9],
+                t0 * m[15] - m[13]);
+  cull.addPlane(m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]);
+  cull.addPlane(m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]);
+  cull.addPlane(-v[2], -v[6], -v[10], -v[14] - zNear_);
+
+  if (ps.mat->flags & MaterialFlags::DOUBLE_SIDED) return;
+  if (projKind_ == ProjKind::GENERIC || !(proj_.m[0] * proj_.m[5] > 0.0f)) return;
+  // The viewer: the origin of the view space, or the direction of its +z
+  const vec3f a = {v[0], v[1], v[2]}, b = {v[4], v[5], v[6]},
+              d = {v[8], v[9], v[10]};
+  const vec3f bd = cross(b, d), da = cross(d, a), ab = cross(a, b);
+  const float det = dot(a, bd);
+  if (!(std::fabs(det) > 1e-30f)) return;
+  const bool persp = projKind_ == ProjKind::PERSPECTIVE;
+  const vec3f p = persp ? vec3f{-v[12], -v[13], -v[14]} : vec3f{0, 0, 1};
+  const float inv = 1.0f / det;
+  cull.eye = {dot(bd, p) * inv, dot(da, p) * inv, dot(ab, p) * inv};
+  cull.side = det < 0.0f ? -1.0f : 1.0f;
+  cull.cone = persp ? ClusterCuller::Cone::EYE : ClusterCuller::Cone::DIRECTION;
+}
+
 // Add the primitive `prim` (checked by putPrimitive()) with the constants ps
 void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
                                   const PrimSetup &ps) {
@@ -4442,11 +4538,26 @@ void Graphics3D::putPrimitiveWith(const Primitive &prim, const Material *mat,
   };
 
   switch (prim.type) {
-    case PrimitiveType::TRIANGLES:
-      for (int i = 0; i + 2 < n; i += 3) {
+    case PrimitiveType::TRIANGLES: {
+      int i = 0;
+      if (prim.clusters && prim.clusterCount) {
+        ClusterCuller cull;
+        setupCuller(ps, cull);
+        for (int c = 0; c < prim.clusterCount; c++) {
+          const int end = std::min(n, i + (int)prim.clusters[c].indexCount);
+          if (cull.hidden(prim.clusters[c])) {
+            i = end;
+            continue;
+          }
+          for (; i + 2 < end; i += 3) put(idx[i], idx[i + 1], idx[i + 2]);
+          i = end;
+        }
+      }
+      for (; i + 2 < n; i += 3) {
         put(idx[i], idx[i + 1], idx[i + 2]);
       }
       break;
+    }
     case PrimitiveType::TRIANGLE_STRIP:
       for (int i = 2; i < n; i++) {
         if (i & 1) {

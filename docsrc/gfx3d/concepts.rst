@@ -347,6 +347,7 @@ The two fixed parts can be reduced with the level/entry count macros. A smaller 
 it only increases recomputation of shared vertices.
 Overflowing triangles and spans are discarded for that frame; usage, peaks and discard counts can be checked with ``getStats()``.
 The 2D API needs no memory other than the destination buffer.
+A scene too large for the arena can be built in bands (:ref:`building-in-bands`).
 
 .. code-block:: cpp
 

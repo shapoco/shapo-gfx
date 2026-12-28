@@ -61,7 +61,7 @@ silences `-Wmissing-field-initializers`. `setFont(&fonts::<name>)` takes it.
 
 ```
 bin/gltf2cpp [--namespace NS] [--vertex-format float|packed] [--texformat auto|...] [--dither D] [--key-color C] [--max-texture-size N] [--no-resize-pot]
-             [--max-influences N] [--rotation-tolerance DEG] [--translation-tolerance U] [--scale-tolerance S] [--anim-rate R] [--no-optimize] input.gltf|glb output.hpp
+             [--max-influences N] [--rotation-tolerance DEG] [--translation-tolerance U] [--scale-tolerance S] [--anim-rate R] [--no-optimize] [--clusters N] input.gltf|glb output.hpp
 ```
 
 Emits, inside a namespace named after the file, `tex<i>` textures, `mat<i>` (and
@@ -97,6 +97,17 @@ The triangles of `TRIANGLES` primitives are also reordered (greedily, those shar
 most recent vertices first), except where their order shows: a material that blends or an ARGB4444
 texture. The file's order stays where neither saves a computed vertex. The tool prints
 the number of vertices computed before and after.
+
+`--clusters N` (8..1024, not with `--no-optimize`) writes `<prefix>Clusters`
+([`MeshCluster`](09_scene_construction.md#clusters)) for the primitives whose triangles
+may be reordered and that are not skinned; the header then needs `MODEL_FORMAT_VERSION`
+>= 5. Groups of up to N triangles are grown from neighbor to neighbor (triangles that
+share a position), by the distance from the middle of the group and the direction they
+face; pieces of fewer than N / 4 join a group close by, which may then hold up to 5N / 4.
+The triangles of a group are ordered for the vertex cache as above. The bounds are
+computed from the positions the renderer uses (dequantized with `--vertex-format packed`)
+and rounded up; a group with a degenerate triangle or one that faces more than about 87
+degrees away from the axis gets no cone. Without the option the output is as before.
 
 Skins and animations (see [3D skeletal animation](13_3d_skeletal_animation.md)):
 

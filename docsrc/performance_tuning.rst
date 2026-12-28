@@ -267,6 +267,11 @@ The arena holds fixed parts, the span pools and the triangle buffer; the triangl
   ("Optional Features" and "Layers" in :doc:`gfx3d/concepts`). ``ShaderFlags::UV`` makes a record as large as a textured one (:doc:`gfx3d/shader`).
 - **Put metaballs early in the scene.** ``putMetaballs()`` works in the free part of the triangle buffer and makes its cells larger where that is small;
   it returns the cell size it used ("Metaballs" in :doc:`gfx3d/shapes`). In the metaball3d demo cells of 0.06 became 0.120, 0.085 and 0.071 with arenas of 128, 192 and 256 KB.
+- **Build the scene in bands** when the triangles do not fit in fast memory (``setBuildRows()``, :ref:`building-in-bands`). Each band stores only the triangles
+  that reach its rows, at the price of computing the vertices once per band; clusters avoid most of that.
+  A bunny of 10,070 triangles with flat faces at 480 x 320 on the CoreS3 took 179 ms per frame with the arena in PSRAM, 105 ms in two bands with the arena in SRAM (260 KB), 75 ms with
+  clusters as well, and 55 ms with a renderer per core taking four bands in turns; with smooth shading 210 → 64 ms.
+  Use the fewest bands that fit: each further one cost 3-4 µs per triangle of the mesh without clusters and about 1 µs with them.
 - **Compact the records** with ``SHAPOGFX3D_COMPACT_RECORDS``: level 1 shrinks the triangle buffer of the demo scenes by 7-13%, level 2 by 17-19%, for 1-4% lower frame rates.
   It buys arena margin, not speed.
 - ``SHAPOGFX3D_DEPTH_BITS=16`` saves 4 bytes per record with depth; the boundary of surfaces intersecting far away may shift slightly.
@@ -317,6 +322,14 @@ and a 1-pixel line costs as much as a quad.
   demo3d's snowy mountain, whose models went from 1682 to 657 vertices computed, spends 21 to 23% less in ``update()`` on every board
   (CYD 12.0 → 9.5 ms, RP2350 8.3 → 6.4 ms) and gained 1 to 2 fps; its other scenes, whose models were in a good order already, did not change.
   Meshes that share no vertices (flat shading, a seam at every edge) gain nothing.
+- **Skip what is out of sight in clusters.** ``gltf2cpp --clusters 32`` gives groups of triangles bounds by which ``putPrimitive()`` skips them before reading their
+  vertices (:ref:`mesh-clusters`). This pays for large meshes built in bands (see "Triangles or spans are dropped" above) or partly beside the screen: with 12,288 triangles in four bands a frame went from 306 to 181 ms.
+  32 triangles per cluster were up to 11% faster than 64, and 128 slower still.
+  It does not pay where everything is in view: the four scenes of demo3d on the CoreS3 spent 1-4% more in the update, as the clusters share fewer vertices.
+  Skipping what faces away gains little by itself (a teapot of 2,256 triangles: 0.3-0.7 of 12 ms), because the triangles of a cluster rarely all do.
+- **Build on both cores.** A ``Graphics3D`` per core, each with half the arena and its own bands (:ref:`building-in-bands`), shares the update without a frame of delay.
+  On the CoreS3 at 480 x 320, with clusters: a grid of 3,072 triangles 49.7 → 38.8 ms, a teapot 16.6 → 15.0 ms.
+  A model of 967 triangles did not gain (10.1 → 10.8 ms): triangles across the borders are set up twice and the load is uneven.
 - **Pipeline the update and the drawing.** With two ``Graphics3D`` instances (two arenas), one core builds frame N+1 while the other draws frame N and then joins in.
   grassland3d on the CoreP4X: 33-38 → 41-49 fps; touch input shows one frame later (:doc:`samples`).
 - **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
