@@ -67,6 +67,11 @@ using fpu::truncSat;
 #else
 using generic::truncSat;
 #endif
+#ifdef SHAPOGFX3D_ARCH_HAS_CLZ
+using fpu::clz32;
+#else
+using generic::clz32;
+#endif
 #if defined(SHAPOGFX_ARCH_RP2) && SHAPOGFX3D_RP2_INTERP
 using rp2::GouraudRG;
 using rp2::RenderState;

@@ -77,6 +77,20 @@ __attribute__((always_inline)) static inline int32_t truncSat(float v) {
 }
 #endif
 
+// RISC-V without Zbb (the ESP32-P4) has no instruction to count leading zeros
+// and calls __clzsi2(); the exponent of the value converted to float, rounded
+// towards zero, is the position of its highest bit
+#if defined(__riscv_flen) && !defined(__riscv_zfinx) && !defined(__riscv_zbb)
+#define SHAPOGFX3D_ARCH_HAS_CLZ 1
+__attribute__((always_inline)) static inline int clz32(uint32_t v) {
+  float f;
+  uint32_t bits;
+  asm("fcvt.s.wu %0, %1, rtz" : "=f"(f) : "r"(v));
+  asm("fmv.x.w %0, %1" : "=r"(bits) : "f"(f));
+  return 158 - (int)(bits >> 23);
+}
+#endif
+
 }  // namespace shapoco::gfx3d::arch::fpu
 
 #endif

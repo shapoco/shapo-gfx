@@ -14,8 +14,10 @@ the ESP8266 -- `CONFIG_IDF_TARGET_ESP8266`, `ESP8266` or `ARDUINO_ARCH_ESP8266` 
 and settable by hand for any other core without a 32x32 -> 64 multiply) selects
 `split_mul.hpp`. The hooks: `mul64` (a 32x32 -> 64-bit product, used by the
 fixed-point vertex stage and the edges of both setups) and `mulShiftU16` (a 32x16-bit product shifted
-right, used by the perspective division), `GouraudRG` (red and green of an opaque,
-untextured, smoothly shaded RGB565 / RGB565_SWAPPED span, interp1 on RP2) and `RenderState`
+right, used by the perspective division; its two low bits may be 0), `clz32` (leading zeros,
+used by the same: from the exponent of the value as a float on a RISC-V core without Zbb, the
+ESP32-P4, which would call `__clzsi2()`), `GouraudRG` (red and green of an opaque,
+untextured, smoothly shaded RGB565 / RGB565_SWAPPED span whose color changes quickly, interp1 on RP2) and `RenderState`
 (hardware state that `render()` saves and restores), `divf` (a float division, used by the
 float triangle setup: on an Xtensa core with a divide-step FPU, the ESP32 and the ESP32-S3,
 the instruction sequence of `__divsf3()` inline, which GCC would call; same result bit for

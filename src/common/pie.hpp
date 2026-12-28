@@ -116,6 +116,7 @@
 namespace shapoco::pie {
 
 static constexpr int LANES = 8;  // 16-bit pixels per 128-bit block
+static constexpr int WORDS = 4;  // 32-bit words per 128-bit block
 
 // The constants of a kernel (see above)
 struct alignas(16) Consts {
@@ -666,18 +667,22 @@ static void maskRow(uint16_t *dst, int n, const uint8_t *bits, uint32_t bit0,
 // Kernel: a row filled with one stored 16-bit value (fill16())
 
 static inline void fillRow(uint16_t *dst, int n, uint16_t v) {
-  const int head = (int)(((uintptr_t)dst >> 1) & (LANES - 1));
-  int lead = head ? LANES - head : 0;
-  if (lead > n) lead = n;
-  for (int i = 0; i < lead; i++) *dst++ = v;
-  n -= lead;
-  if (n >= LANES) {
-    const uint16_t vv = v;
-    const uint16_t *vp = &vv;
-    const uint16_t * s = vp;
-    uint16_t * o = dst;
-    PIE_ASM(PIE_IN(PIE_RS, "s") PIE_OP("vldbc.16.ip q4, " PIE_RS ", 0"), : [s] "r"(s) : PIE_CLOBBER);
-    int blocks = n / LANES;
+  if ((uintptr_t)dst & 2u) {
+    if (n <= 0) return;
+    *dst++ = v;
+    n--;
+  }
+  uint32_t *d = (uint32_t *)dst;
+  int words = n >> 1;
+  const uint32_t vv = v | ((uint32_t)v << 16);
+  if (words >= 4 * WORDS) {
+    // Blocks from the next 16-byte boundary on (a short row, which most spans
+    // are, is as fast in words)
+    while ((uintptr_t)d & 15u) *d++ = vv, words--;
+    const uint16_t *s = &v;
+    uint16_t *o = (uint16_t *)d;
+    PIE_ASM(PIE_IN(PIE_RS, "s") PIE_OP("vldbc.16.ip q4, " PIE_RS ", 0"), : [s] "r"(s), "m"(v) : PIE_CLOBBER);
+    int blocks = words / WORDS;
     for (; blocks >= 4; blocks -= 4) {
       PIE_ASM(PIE_IN(PIE_RO, "o") PIE_OP("vst.128.ip q4, " PIE_RO ", 16") PIE_OP("vst.128.ip q4, " PIE_RO ", 16")
                   PIE_OP("vst.128.ip q4, " PIE_RO ", 16") PIE_OP("vst.128.ip q4, " PIE_RO ", 16") PIE_OUT(PIE_RO, "o"),
@@ -686,10 +691,11 @@ static inline void fillRow(uint16_t *dst, int n, uint16_t v) {
     for (; blocks > 0; blocks--) {
       PIE_ASM(PIE_IN(PIE_RO, "o") PIE_OP("vst.128.ip q4, " PIE_RO ", 16") PIE_OUT(PIE_RO, "o"), [o] "+r"(o) : : PIE_CLOBBER);
     }
-    dst = o;
-    n &= LANES - 1;
+    d = (uint32_t *)o;
+    words %= WORDS;
   }
-  for (int i = 0; i < n; i++) *dst++ = v;
+  for (; words > 0; words--) *d++ = vv;
+  if (n & 1) *(uint16_t *)d = v;
 }
 
 // ---------------------------------------------------------------------------

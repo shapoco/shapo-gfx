@@ -5,7 +5,7 @@
 `init()` aligns the arena to 8 bytes and carves it as follows:
 
 1. **Fixed part**: the render contexts (`Config::renderContexts`, each with line
-   buckets of 2 x screen height x `uint16_t` and a pointer per 16 screen columns
+   buckets of screen height x `uint16_t` and a pointer per 16 screen columns
    plus one for the span search hints), layer table (`SHAPOGFX3D_LAYER_MAX`
    entries of 8 bytes), matrix stack (16 entries), vertex cache (64 entries), and in
    a fixed-point build with `SHAPOGFX3D_SKIN` the converted joint matrices

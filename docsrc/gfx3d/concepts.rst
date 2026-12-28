@@ -321,7 +321,7 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
 .. csv-table::
    :header: "Region", "Size"
 
-   "Line buckets", "Screen height x 4 bytes"
+   "Line buckets", "Screen height x 2 bytes"
    "Span search hints", "(Screen width / 16 + 1) x 4 bytes"
    "Layer table (``SHAPOGFX3D_LAYER_MAX`` entries, default 8)", "8 bytes each"
    "Matrix stack (``SHAPOGFX3D_STACK_DEPTH`` levels, default 16)", "About 1.1 KB"

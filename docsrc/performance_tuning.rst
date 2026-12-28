@@ -147,6 +147,8 @@ The application's own code is slow
 - **Float divisions on the ESP32 and the ESP32-S3.** GCC calls a function (``__divsf3()``, in the ROM of the ESP32-S3) for each ``/`` on a ``float``: some 25 instructions,
   the call, and saving the FPU registers in use around it. Multiply by a reciprocal computed once where a divisor repeats, and keep divisions out of inner loops.
   Writing the same instructions inline (``src/gfx3d/arch/fpu.hpp``) took 3 to 5% off building a scene on the CoreS3, about 90 cycles for the four divisions of a triangle, with identical results.
+- **Counting leading zeros on the ESP32-P4.** Its cores have no instruction for it, so ``__builtin_clz()`` calls ``__clzsi2()``: with two calls per textured span about 7% of
+  ``render()`` in SgfxBench. The exponent of the number converted to ``float`` gives the same in two instructions (``clz32()`` in ``src/gfx3d/arch/fpu.hpp``).
 
 The code does not fit
 --------------------------------------------------------------------------------
@@ -373,14 +375,20 @@ render() is slow: many small or hidden spans
   1.31.0 also gives a hint to the columns right of every inserted span, and lets columns without one borrow from their left. In a grid of 32 flat spans
   per row (SgfxBench) an insertion had walked about 10 spans of the row and taken 198 cycles on the CoreS3, 47% of ``render()``; the throughput rose by 19% there,
   17% on the CoreP4X, 28% on the CYD and 16% on the RP2350. The scenes of demo3d, with longer textured or shaded spans, render 1-2% faster (CoreS3, RP2350).
+  1.36.2 keeps the common case of an insertion, a span that meets no other one, in a short inlined path, gives the loop over the triangles of a row a function of its own
+  (inside the large ``render()`` it ran out of registers) and evaluates the attributes of a span with fewer instructions. Per span without its pixels, in cycles, from 1.36.1:
+  flat 310 → 277 on the CoreS3, 260 → 216 on the CoreP4X, 362 → 330 on the CYD and 270 → 243 on the RP2350, Gouraud 426 → 324, 348 → 258, 491 → 375 and 394 → 311, 64 x 64 texture 507 → 419, 483 → 348, 561 → 450 and 478 → 424 (SgfxBench).
   Opaque triangles are also sorted nearest first since 1.31.0, so a hidden span is dropped when it arrives instead of being inserted and then cut by the
   nearer ones: another 0.5-2.5%. Sorting them by their left edge instead gained 0.2-1.2%: with the hints there is little left to walk.
 - **Make translucent and added areas flat and untextured where possible.** Since 1.31.0 their long spans on RGB565 targets are written two pixels per 32-bit word
   (:doc:`gfx2d/pixel`), or by the PIE. At 300 pixels a blend takes 11.8 cycles per pixel instead of 20.1 on the RP2350, 14.9 instead of 23.3 on the CYD and
   about 6 instead of 22 with PIE (CoreS3); an addition 17.2 instead of 24.1, 18.9 instead of 24.3, and about 6 instead of 23. Spans below 8 to 16 pixels gain nothing.
-  Two moves did not help: Gouraud spans in pairs of pixels (at 300 pixels 5% faster on the CoreP4X and 5-14% slower on the other three; slower at the 2 to 7 pixels per span of the demos), and
-  the same row functions in ``Graphics2D``, whose fills mostly are short or opaque: on the RP2350, with the code in flash, demo2d and demorig became 1-5% slower,
+  One move did not help: the same row functions in ``Graphics2D``, whose fills mostly are short or opaque: on the RP2350, with the code in flash, demo2d and demorig became 1-5% slower,
   partly from the added code alone, which shifts what shares the XIP cache.
+- **Smooth shading of opaque, untextured surfaces costs little more than flat shading.** Since 1.36.2 such a span on an RGB565 target is written in blocks of 4 pixels of one color
+  where no channel changes by more than 2 of 255 per pixel, which covers nearly all lit surfaces; a pixel is off by one step of a channel at most.
+  Cycles per pixel from 1.36.1: 16.2 → 6.4 on the CoreS3, 17.1 → 5.6 on the CoreP4X, 16.2 → 6.7 on the CYD and 8.4 → 5.6 on the RP2350, which gave 35, 62, 21 and 21% more Gouraud triangles per second in SgfxBench.
+  Writing pairs of pixels with a color each had not helped (at 300 pixels 5% faster on the CoreP4X and 5-14% slower on the other three).
 - **Give opaque textures a format without alpha.** A texture with alpha (ARGB4444) makes its triangles translucent even with ``BlendMode::NONE``:
   their spans are composited and hide nothing behind them. Before 1.27.0 every opaque span was also cut out of all translucent spans before it in its row,
   so in a bust with two fur shells over its body on the CoreP4X the opaque body alone made the frame about 18% slower; 1.27.0 tests translucent spans
@@ -411,7 +419,7 @@ Textured pixels are slow
   ("Perspective Correction" in :doc:`gfx3d/concepts`). On the ESP32-P4 textured ground cost 20-25 cycles per pixel this way and 45-60 when tinted;
   grassland3d keeps 16 pre-tinted copies of its ground textures for the cloud-shadow levels so that shadowed ground stays on the copy path.
 - **Use alpha textures only where needed.** ARGB4444 textures with alpha cost about 55 cycles per pixel on the ESP32-P4; keep cut-out cards tight.
-- **Choose the perspective correction level by the content.** Level 1 (default) costs two divisions per span, level 2 one per 16 textured pixels and disables the copy path;
+- **Choose the perspective correction level by the content.** Level 1 (default) costs two divisions per span (one where the depth hardly changes along it, since 1.36.2), level 2 one per 16 textured pixels and disables the copy path;
   level 0 costs nothing but warps large polygons.
 - ``SHAPOGFX3D_GOURAUD_STEP=4`` (default on RP2) updates the color multiplied into texels every 4 pixels.
 - **Keep often read textures in RAM** on chips with a small flash cache (RP2040 / RP2350, see above). On the ESP32-P4 with the 256 KB L2, textures in PSRAM were as fast as in internal RAM.
@@ -427,6 +435,9 @@ Textured pixels are slow
   27 and 22 cycles per pixel on the CoreP4X, 31 and 24 on the CYD, 43 and 21 on the RP2350, and 16%, 9% and 32% more triangles per second with the shader.
   On the CoreS3 the texture was slightly ahead (21 and 23 cycles), unless the arena was in PSRAM and competed with it for the cache (the shader 23% faster).
   A 64x64 texture in SRAM (12 to 14 cycles) beat both, so this pays for pictures that must not repeat ("Computing a Pattern Instead of Reading a Texture" in :doc:`gfx3d/shader`).
+- Measures that did not help on the CoreS3 and the CYD (1.36.2): a copy loop of 9 instructions per texel in assembly saved 3 cycles per texel, but calling it cost about 50 per span,
+  more than the usual span has to gain; choosing it for long spans only made both cases slower by taking registers from the surrounding code. The portable loop that made the CoreP4X
+  2 cycles per texel faster made these two 2 to 3 slower, so each architecture has its own.
 - Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction where they fit the L2 cache
   (larger ones: see above), skipping alpha-0 texels early.
 

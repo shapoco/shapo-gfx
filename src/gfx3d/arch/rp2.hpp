@@ -44,6 +44,10 @@ struct InterpTex {
     interp0->base[0] = (uint32_t)du0;
     interp0->base[1] = (uint32_t)dv0;
   }
+  // The current texel as stored, then advance
+  inline uint16_t fetchRawNext() {
+    return *(const uint16_t *)(uintptr_t)(interp0->pop[2]);
+  }
   inline uint32_t fetchNext(uint32_t &a4) {
     const uint32_t p = *(const uint16_t *)(uintptr_t)(interp0->pop[2]);
     if constexpr (ARGB) {

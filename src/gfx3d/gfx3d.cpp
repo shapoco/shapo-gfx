@@ -365,6 +365,11 @@ struct Plane {
   }
 };
 
+// |v|, also of INT32_MIN
+[[maybe_unused]] static inline uint32_t absU(int32_t v) {
+  return v < 0 ? 0u - (uint32_t)v : (uint32_t)v;
+}
+
 // Texture format of a triangle; selects the rasterizer together with the blend
 // mode and the flat flag: rasterFn = tex * 6 + blend * 2 + flat
 enum class TexFmt : uint8_t {
@@ -769,7 +774,7 @@ struct RenderContext {
   // scanline that ends at or before the first of those columns (or null),
   // where the search for an insertion point may start; one more at the end
   Span **hint;
-  uint16_t *bucketHead, *bucketTail;  // per scanline: entries starting there
+  uint16_t *bucketHead;  // per scanline: the entries starting there
   uint16_t *link;  // per entry: the next of its list (placed by beginRender())
 };
 
@@ -1193,11 +1198,11 @@ void Graphics3D::init(const Config &cfg) {
   p = alignUp8(p);
   auto avail = [&]() -> size_t { return (end > p) ? (size_t)(end - p) : 0; };
 
-  // Render contexts, each with its line buckets (screenH x 2)
+  // Render contexts, each with its line buckets (one per row)
   const int nctx =
       std::max(1, std::min(RENDER_CONTEXTS_MAX, (int)cfg.renderContexts));
   const size_t ctxBytes = alignUp8((size_t)nctx * sizeof(RenderContext));
-  const size_t bucketBytes = alignUp8((size_t)h * 2 * sizeof(uint16_t));
+  const size_t bucketBytes = alignUp8((size_t)h * sizeof(uint16_t));
   // (one more than the groups: that of a span that ends at the right edge)
   const size_t hintBytes = alignUp8(
       (size_t)(((w + HINT_COLUMNS - 1) >> HINT_SHIFT) + 1) * sizeof(Span *));
@@ -1224,7 +1229,6 @@ void Graphics3D::init(const Config &cfg) {
     RenderContext &rc = contexts_[c];
     rc = RenderContext();
     rc.bucketHead = (uint16_t *)p;
-    rc.bucketTail = rc.bucketHead + h;
     p += bucketBytes;
     rc.hint = (Span **)p;
     p += hintBytes;
@@ -2835,9 +2839,6 @@ static inline int gradShift(uint32_t m) {
   int sh = 17 - __builtin_clz(m);  // m >> sh is below 2^15
   if (((m >> (sh - 1)) + 1) >> 1 > 32767u) sh++;  // rounded up to 2^15
   return sh < 15 ? sh : 15;
-}
-static inline uint32_t absU(int32_t v) {
-  return v < 0 ? 0u - (uint32_t)v : (uint32_t)v;
 }
 static inline int16_t gradRound(int32_t v, int sh) {
   // |v| <= GRAD_LIMIT: the rounding stays within 32 bits
@@ -4968,12 +4969,21 @@ void Graphics3D::beginRender() {
 
 void Graphics3D::endRender() {}
 
-static SHAPOGFX3D_HOT_ATTR Span *allocSpan(RenderContext &rc, int capacity) {
+__attribute__((always_inline)) static inline Span *allocSpan(RenderContext &rc,
+                                                             int capacity) {
   if (rc.count >= capacity) {
     rc.dropped++;
     return nullptr;
   }
   return &rc.pool[rc.count++];
+}
+
+// Span [x0, x1) of primitive t, its link not set
+static inline void setSpan(Span &sp, const TriHead &t, int x0, int x1) {
+  sp.x0 = (coord_t)x0;
+  sp.x1 = (coord_t)x1;
+  sp.lay = t.layer;
+  sp.tri = &t;
 }
 
 // Advance the left end of a span by n pixels
@@ -5210,26 +5220,10 @@ static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) Span **insertCrossing(
 // group as the new hint, and an inserted span becomes the hint of the first
 // group that starts at or after its end, so that the next span to the right
 // need not walk the row from its left end.
-static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
-                                             Span &frag, int yi) {
-  const int g = frag.x0 >> HINT_SHIFT;
-  const int gx = g << HINT_SHIFT;
-  Span *h = nullptr;
-  Span **pp = &rc.opaque;
-  for (int k = g, last = std::max(g - HINT_REACH, 0); k >= last; k--) {
-    Span *c = rc.hint[k];
-    if (c && c->x0 < c->x1) {
-      h = c;
-      pp = &h->next;
-      break;
-    }
-  }
-  while (*pp && (*pp)->x1 <= frag.x0) {
-    Span *e = *pp;
-    if (e->x1 <= gx) h = e;
-    pp = &e->next;
-  }
-  rc.hint[g] = h;
+// This is the rest of an insertion whose span overlaps **pp, the first span
+// that reaches past its left end (see insertOpaque()).
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) void insertOverlapping(
+    RenderContext &rc, int capacity, Span **pp, Span &frag, int yi) {
   while (*pp && (*pp)->x0 < frag.x1) {
     Span *e = *pp;
     int ox0 = std::max(e->x0, frag.x0);
@@ -5282,6 +5276,43 @@ static SHAPOGFX3D_HOT_ATTR void insertOpaque(RenderContext &rc, int capacity,
       rc.hint[(n->x1 + HINT_COLUMNS - 1) >> HINT_SHIFT] = n;
     }
   }
+}
+
+
+__attribute__((always_inline)) static inline void insertOpaque(
+    RenderContext &rc, int capacity, const TriHead &t, int x0, int x1,
+    int yi) {
+  Span **const hint = rc.hint;
+  const int g = x0 >> HINT_SHIFT;
+  const int gx = g << HINT_SHIFT;
+  Span *h = nullptr;
+  Span **pp = &rc.opaque;
+  for (int k = g, last = std::max(g - HINT_REACH, 0); k >= last; k--) {
+    Span *c = hint[k];
+    if (c && c->x0 < c->x1) {
+      h = c;
+      pp = &c->next;
+      break;
+    }
+  }
+  Span *e;
+  while ((e = *pp) && e->x1 <= x0) {
+    if (e->x1 <= gx) h = e;
+    pp = &e->next;
+  }
+  hint[g] = h;
+  if (e && e->x0 < x1) {
+    Span frag;
+    setSpan(frag, t, x0, x1);
+    insertOverlapping(rc, capacity, pp, frag, yi);
+    return;
+  }
+  Span *n = allocSpan(rc, capacity);
+  if (!n) return;
+  setSpan(*n, t, x0, x1);
+  n->next = e;
+  *pp = n;
+  hint[(x1 + HINT_COLUMNS - 1) >> HINT_SHIFT] = n;
 }
 
 #if SHAPOGFX3D_BLEND
@@ -5380,7 +5411,7 @@ static SHAPOGFX3D_HOT_ATTR void insertPending(RenderContext &rc, int capacity,
 // row center (the top->middle edge covers the rows before yMid, the
 // middle->bottom edge the rows from yMid on)
 static inline bool makeTriSpan(const TriHead &t, int yi, int rx0, int rx1,
-                               Span &out) {
+                               int &x0, int &x1) {
 #if SHAPOGFX3D_COMPACT_RECORDS >= 2
   auto edge = [&](int k, int row0) {
     const int32_t w = t.gw[k];
@@ -5405,8 +5436,8 @@ static inline bool makeTriSpan(const TriHead &t, int yi, int rx0, int rx1,
   xi0 = std::max(xi0, rx0);
   xi1 = std::min(xi1, rx1);
   if (xi0 >= xi1) return false;
-  out.x0 = (coord_t)xi0;
-  out.x1 = (coord_t)xi1;
+  x0 = xi0;
+  x1 = xi1;
   return true;
 }
 
@@ -5415,7 +5446,7 @@ static inline bool makeTriSpan(const TriHead &t, int yi, int rx0, int rx1,
 // pixel per column (a horizontal run) for shallow lines, so the coverage
 // matches a Bresenham line. Both end points are drawn.
 static bool makeLineSpan(const TriHead &t, int yi, int rx0, int rx1,
-                         Span &out) {
+                         int &x0, int &x1) {
 #if SHAPOGFX3D_COMPACT_RECORDS >= 2
   struct {
     int32_t ax, ay, bx, by, dxdy, xRef;
@@ -5482,8 +5513,8 @@ static bool makeLineSpan(const TriHead &t, int yi, int rx0, int rx1,
     c1 = std::min(c1, rx1);
     if (c0 >= c1) return false;
   }
-  out.x0 = (coord_t)c0;
-  out.x1 = (coord_t)c1;
+  x0 = c0;
+  x1 = c1;
   return true;
 }
 #endif  // SHAPOGFX3D_LINES
@@ -5491,43 +5522,35 @@ static bool makeLineSpan(const TriHead &t, int yi, int rx0, int rx1,
 #if SHAPOGFX3D_POINTS
 // Point: a square with its leftmost column at x0
 static inline bool makePointSpan(const TriHead &t, int rx0, int rx1,
-                                 Span &out) {
+                                 int &x0, int &x1) {
 #if SHAPOGFX3D_COMPACT_RECORDS >= 2
-  const int x0 = t.gw[0], size = t.gw[1];
+  const int left = t.gw[0], size = t.gw[1];
 #else
-  const int x0 = t.geo.point.x0, size = t.geo.point.size;
+  const int left = t.geo.point.x0, size = t.geo.point.size;
 #endif
-  const int c0 = std::max(x0, rx0);
-  const int c1 = std::min(x0 + size, rx1);
+  const int c0 = std::max(left, rx0);
+  const int c1 = std::min(left + size, rx1);
   if (c0 >= c1) return false;
-  out.x0 = (coord_t)c0;
-  out.x1 = (coord_t)c1;
+  x0 = c0;
+  x1 = c1;
   return true;
 }
 #endif  // SHAPOGFX3D_POINTS
 
-// Span of primitive t on row yi, limited to [rx0, rx1). Returns false when
-// it covers no pixel there.
+// Pixels [x0, x1) of primitive t on row yi, limited to [rx0, rx1). Returns
+// false when it covers none there.
 static inline bool makeSpan(const TriHead &t, int yi, int rx0, int rx1,
-                            Span &out) {
-  bool ok;
+                            int &x0, int &x1) {
+  if (__builtin_expect((t.flags & (TriFlags::LINE | TriFlags::POINT)) == 0, 1)) {
+    return makeTriSpan(t, yi, rx0, rx1, x0, x1);
+  }
 #if SHAPOGFX3D_LINES
-  if (t.flags & TriFlags::LINE) {
-    ok = makeLineSpan(t, yi, rx0, rx1, out);
-  } else
+  if (t.flags & TriFlags::LINE) return makeLineSpan(t, yi, rx0, rx1, x0, x1);
 #endif
 #if SHAPOGFX3D_POINTS
-      if (t.flags & TriFlags::POINT) {
-    ok = makePointSpan(t, rx0, rx1, out);
-  } else
+  if (t.flags & TriFlags::POINT) return makePointSpan(t, rx0, rx1, x0, x1);
 #endif
-  {
-    ok = makeTriSpan(t, yi, rx0, rx1, out);
-  }
-  out.lay = t.layer;
-  out.tri = &t;
-  out.next = nullptr;
-  return ok;
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -5780,7 +5803,7 @@ struct PerspDiv {
     // to IW_MIN, where a primitive spans a depth ratio beyond 2^14.
     constexpr int32_t IW_MIN = 1 << (IW_NORM - 14);
     const uint32_t d = (uint32_t)(iw < IW_MIN ? IW_MIN : iw);
-    const int n = __builtin_clz(d);      // 2 .. 17
+    const int n = arch::clz32(d);        // 2 .. 17
     r = 0xFFFFFFFFu / ((d << n) >> 15);  // 2^(47 - n) / d, in (2^15, 2^16)
     sh = 47 - UW_SHIFT - n;              // 0 .. 15
   }
@@ -5797,16 +5820,132 @@ static inline void spanTexAffine(const PartTex &t, int ox, int oy, int n,
                                  int32_t &dv) {
   const int32_t uw = texAt(t, 0, ox, oy), vw = texAt(t, 1, ox, oy);
   const int32_t iw = texAt(t, 2, ox, oy);
-  const PerspDiv d0(iw);
-  u = d0(uw);
-  v = d0(vw);
+  PerspDiv d(iw);
+  u = d(uw);
+  v = d(vw);
   du = dv = 0;
   if (n > 1) {
-    const int k = n - 1;
-    const PerspDiv d1(addWrap(iw, mulWrap(texDx(t, 2), k)));
-    du = (d1(addWrap(uw, mulWrap(texDx(t, 0), k))) - u) / k;
-    dv = (d1(addWrap(vw, mulWrap(texDx(t, 1), k))) - v) / k;
+    // The slope between the two ends, with k = n - 1 and ' for the steps:
+    // ((uw + k uw') / (iw + k iw') - u) / k = (uw' - u iw') / (iw + k iw').
+    // No division by k, and the second reciprocal only where 1/w changes.
+    const int32_t diw = texDx(t, 2);
+    const int32_t change = mulWrap(diw, n - 1);
+    if (absU(change) > (uint32_t)iw >> 14) d = PerspDiv(addWrap(iw, change));
+    du = d(texDx(t, 0) - (int32_t)(arch::mul64(u, diw) >> UW_SHIFT));
+    dv = d(texDx(t, 1) - (int32_t)(arch::mul64(v, diw) >> UW_SHIFT));
   }
+}
+#endif
+
+#if SHAPOGFX3D_GOURAUD
+// Vertex color of a span of n pixels whose first pixel is (ox, oy) from the
+// reference pixel of its record, where smoothAttrs() found one of its ends
+// outside 0..255.
+//
+// The plane values at pixel centers inside the primitive lie within 0..255 up
+// to the rounding of the 8.8 gradients, which can take the last pixel of a
+// span slightly outside (a fan fading to black at its rim) and would wrap it
+// around to full intensity. Both ends are clamped here and the step is derived
+// from them, which keeps every pixel in between. (Rare: not in the fast
+// memory, which is scarce on the ESP32-S3.)
+static __attribute__((noinline)) void clampedAttrs(
+    const PartSmooth &t, int ox, int oy, int n, SpanColor &col) {
+  constexpr int32_t MAX88 = 255 << 8;
+  int32_t c[3], d[3];
+  for (int k = 0; k < 3; k++) {
+    const int32_t v0 = (int32_t)((uint32_t)((int32_t)t.c0[k] * 4) +
+                                 (uint32_t)(int32_t)t.dx[k] * (uint32_t)ox +
+                                 (uint32_t)(int32_t)t.dy[k] * (uint32_t)oy);
+    const int32_t v1 = (int32_t)((uint32_t)v0 + (uint32_t)(int32_t)t.dx[k] *
+                                                    (uint32_t)(n - 1));
+    const int32_t c0 = std::max<int32_t>(0, std::min<int32_t>(v0, MAX88));
+    const int32_t c1 = std::max<int32_t>(0, std::min<int32_t>(v1, MAX88));
+    c[k] = c0 << 8;  // 8.8 -> 8.16 for the pixel loop
+    d[k] = (c0 == v0 && c1 == v1) || n <= 1 ? (int32_t)t.dx[k] * 256
+                                            : (c1 - c0) * 256 / (n - 1);
+  }
+  col.r = c[0], col.g = c[1], col.b = c[2];
+  col.dr = d[0], col.dg = d[1], col.db = d[2];
+}
+
+// The same for any span
+__attribute__((always_inline)) static inline void smoothAttrsInline(
+    const PartSmooth &t, int ox, int oy, int n, SpanColor &col) {
+  const uint32_t ux = (uint32_t)ox, uy = (uint32_t)oy, un = (uint32_t)(n - 1);
+  const uint32_t dr = (uint32_t)(int32_t)t.dx[0];
+  const uint32_t dg = (uint32_t)(int32_t)t.dx[1];
+  const uint32_t db = (uint32_t)(int32_t)t.dx[2];
+  // Both ends in 8.8. (Written out per channel: GCC does not unroll a loop.)
+  const uint32_t r0 = (uint32_t)((int32_t)t.c0[0] * 4) + dr * ux +
+                      (uint32_t)(int32_t)t.dy[0] * uy;
+  const uint32_t g0 = (uint32_t)((int32_t)t.c0[1] * 4) + dg * ux +
+                      (uint32_t)(int32_t)t.dy[1] * uy;
+  const uint32_t b0 = (uint32_t)((int32_t)t.c0[2] * 4) + db * ux +
+                      (uint32_t)(int32_t)t.dy[2] * uy;
+  const uint32_t r1 = r0 + dr * un, g1 = g0 + dg * un, b1 = b0 + db * un;
+  if (__builtin_expect(((r0 | r1 | g0 | g1 | b0 | b1) >> 16) != 0, 0)) {
+    clampedAttrs(t, ox, oy, n, col);
+    return;
+  }
+  // Nothing is negative or 256 and above, so no pixel wraps around
+  col.r = (int32_t)(r0 << 8);
+  col.g = (int32_t)(g0 << 8);
+  col.b = (int32_t)(b0 << 8);
+  col.dr = (int32_t)(dr << 8);
+  col.dg = (int32_t)(dg << 8);
+  col.db = (int32_t)(db << 8);
+}
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) void smoothAttrs(
+    const PartSmooth &t, int ox, int oy, int n, SpanColor &col) {
+  smoothAttrsInline(t, ox, oy, n, col);
+}
+#endif
+
+#if SHAPOGFX3D_TEXTURE
+// Texture coordinates of such a span
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) void texAttrs(
+    const PartTex &t, int ox, int oy, int n, SpanTex &st) {
+  (void)n;
+  st.tex = t.tex;
+  st.log2w = (uint8_t)texLog2W(t);
+  st.log2h = (uint8_t)texLog2H(t);
+  st.log2s = t.log2s;
+#if SHAPOGFX3D_PERSPECTIVE == 2
+  st.uw = texAt(t, 0, ox, oy);
+  st.vw = texAt(t, 1, ox, oy);
+  st.iw = texAt(t, 2, ox, oy);
+  st.duw = texDx(t, 0);
+  st.dvw = texDx(t, 1);
+  st.diw = texDx(t, 2);
+  const PerspDiv d(st.iw);
+  st.u = d(st.uw);
+  st.v = d(st.vw);
+#if SHAPOGFX3D_SHADER
+  st.affine = false;
+#endif
+#elif SHAPOGFX3D_PERSPECTIVE == 1
+  // Vertical-only correction: (u, v) are exact at the first and the last
+  // pixel and interpolated affinely in between
+  spanTexAffine(t, ox, oy, n, st.u, st.v, st.du, st.dv);
+#else
+  st.u = texAt(t, 0, ox, oy);
+  st.v = texAt(t, 1, ox, oy);
+  st.du = texDx(t, 0);
+  st.dv = texDx(t, 1);
+#endif
+}
+#endif
+
+#if SHAPOGFX3D_TEXTURE && SHAPOGFX3D_GOURAUD
+// Both, for the smooth and textured record h: one call from each of the many
+// rasterizers of such spans, which keeps them small
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) void smoothTexAttrs(
+    const TriHead &h, int ox, int oy, int n, SpanColor &col, SpanTex &st) {
+  const bool depth = !(h.layer & LayerId::NO_DEPTH);
+  const uint8_t *const rec = (const uint8_t *)&h;
+  texAttrs(*(const PartTex *)(rec + texPartOffset<true>(depth)), ox, oy, n, st);
+  smoothAttrs(*(const PartSmooth *)(rec + colorPartOffset(depth)), ox, oy, n,
+              col);
 }
 #endif
 
@@ -5814,80 +5953,90 @@ static inline void spanTexAffine(const PartTex &t, int ox, int oy, int n,
 // (ox, oy) from the reference pixel of its record h. G: the color is
 // interpolated, T: textured (the rasterizer's own variant); whether the
 // record has a depth part is read from its layer, and the parts are reached
-// through the layout offsets (see colorPartOffset()).
-template <bool G, bool T>
-static SHAPOGFX3D_HOT_ATTR void spanAttrs(const TriHead &h, int ox, int oy,
-                                          int n, SpanColor &col, SpanTex &st) {
+// through the layout offsets (see colorPartOffset()). INLINE: for the one
+// rasterizer that is worth the code.
+template <bool G, bool T, bool INLINE = false>
+__attribute__((always_inline)) static inline void spanAttrs(
+    const TriHead &h, int ox, int oy, int n, SpanColor &col, SpanTex &st) {
   (void)ox, (void)oy, (void)n, (void)st;  // unused by some configurations
+#if SHAPOGFX3D_TEXTURE && SHAPOGFX3D_GOURAUD
+  if constexpr (G && T) {
+    smoothTexAttrs(h, ox, oy, n, col, st);
+    return;
+  }
+#endif
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
   const uint8_t *const rec = (const uint8_t *)&h;
   if constexpr (G) {
 #if SHAPOGFX3D_GOURAUD
     const PartSmooth &t = *(const PartSmooth *)(rec + colorPartOffset(depth));
-    // The plane values at pixel centers inside the primitive lie within
-    // 0..255 up to the rounding of the 8.8 gradients, which can take the
-    // last pixel of a span slightly outside (a fan fading to black at its
-    // rim) and would wrap it around to full intensity. So both ends are
-    // evaluated (8.8); where one lies outside 0..255 both are clamped and
-    // the step is derived from them, which keeps every pixel in between.
-    constexpr int32_t MAX88 = 255 << 8;
-    auto clamp88 = [](int32_t v) {
-      return v < 0 ? 0 : (v > MAX88 ? MAX88 : v);
-    };
-    int32_t c[3], d[3];
-    for (int k = 0; k < 3; k++) {
-      const int32_t v0 = (int32_t)((uint32_t)((int32_t)t.c0[k] * 4) +
-                                   (uint32_t)(int32_t)t.dx[k] * (uint32_t)ox +
-                                   (uint32_t)(int32_t)t.dy[k] * (uint32_t)oy);
-      const int32_t v1 = (int32_t)((uint32_t)v0 + (uint32_t)(int32_t)t.dx[k] *
-                                                      (uint32_t)(n - 1));
-      const int32_t c0 = clamp88(v0), c1 = clamp88(v1);
-      c[k] = c0 << 8;  // 8.8 -> 8.16 for the pixel loop
-      d[k] = (c0 == v0 && c1 == v1) || n <= 1 ? (int32_t)t.dx[k] * 256
-                                              : (c1 - c0) * 256 / (n - 1);
+    if constexpr (INLINE) {
+      smoothAttrsInline(t, ox, oy, n, col);
+    } else {
+      smoothAttrs(t, ox, oy, n, col);
     }
-    col.r = c[0];
-    col.g = c[1];
-    col.b = c[2];
-    col.dr = d[0];
-    col.dg = d[1];
-    col.db = d[2];
 #endif
   } else {
     const PartFlat &t = *(const PartFlat *)(rec + colorPartOffset(depth));
     col.setFlat(t.r, t.g, t.b);
   }
+#if SHAPOGFX3D_TEXTURE
   if constexpr (T) {
-    const PartTex &t = *(const PartTex *)(rec + texPartOffset<G>(depth));
-    st.tex = t.tex;
-    st.log2w = (uint8_t)texLog2W(t);
-    st.log2h = (uint8_t)texLog2H(t);
-    st.log2s = t.log2s;
-#if SHAPOGFX3D_PERSPECTIVE == 2
-    st.uw = texAt(t, 0, ox, oy);
-    st.vw = texAt(t, 1, ox, oy);
-    st.iw = texAt(t, 2, ox, oy);
-    st.duw = texDx(t, 0);
-    st.dvw = texDx(t, 1);
-    st.diw = texDx(t, 2);
-    const PerspDiv d(st.iw);
-    st.u = d(st.uw);
-    st.v = d(st.vw);
-#if SHAPOGFX3D_SHADER
-    st.affine = false;
+    texAttrs(*(const PartTex *)(rec + texPartOffset<G>(depth)), ox, oy, n, st);
+  }
 #endif
-#elif SHAPOGFX3D_PERSPECTIVE == 1
-    // Vertical-only correction: (u, v) are exact at the first and the last
-    // pixel and interpolated affinely in between
-    spanTexAffine(t, ox, oy, n, st.u, st.v, st.du, st.dv);
-#else
-    st.u = texAt(t, 0, ox, oy);
-    st.v = texAt(t, 1, ox, oy);
-    st.du = texDx(t, 0);
-    st.dv = texDx(t, 1);
-#endif
+}
+
+#if SHAPOGFX3D_GOURAUD
+// 8.16 channels to a stored RGB565 pixel
+template <bool SWAP>
+static inline uint16_t packStored(int32_t r, int32_t g, int32_t b) {
+  if constexpr (SWAP) {
+    return (uint16_t)((((uint32_t)r >> 16) & 0xF8u) |
+                      (((uint32_t)g >> 21) & 7u) |
+                      (((uint32_t)g >> 5) & 0xE000u) |
+                      (((uint32_t)b >> 11) & 0x1F00u));
+  } else {
+    return (uint16_t)((((uint32_t)r >> 8) & 0xF800u) |
+                      (((uint32_t)g >> 13) & 0x07E0u) |
+                      (((uint32_t)b >> 19) & 31u));
   }
 }
+
+// A smooth span whose color changes slowly (see SLOW in rasterLoop()), one
+// color per 4 pixels: that of the second pixel of the block. The n mod 4
+// pixels left over come first and take the color of the first pixel, so no
+// loop is needed at the end of the many short spans. With at most 2/255 per
+// pixel a color is off by less than one step of a 5-bit channel.
+template <bool SWAP>
+static inline void gouraudBlocks(uint16_t *p, int n, const SpanColor &col) {
+  const int32_t dr = col.dr, dg = col.dg, db = col.db;
+  int32_t r = col.r, g = col.g, b = col.b;
+  const int m = n & 3;
+  if (m) {
+    const uint16_t v = packStored<SWAP>(r, g, b);
+    p[0] = v;
+    if (m > 1) p[1] = v;
+    if (m > 2) p[2] = v;
+    p += m;
+  }
+  int k = n >> 2;
+  if (!k) return;
+  r += dr * (m + 1), g += dg * (m + 1), b += db * (m + 1);
+  do {
+    const uint32_t v = packStored<SWAP>(r, g, b);
+#if defined(__ARM_FEATURE_UNALIGNED)
+    const uint32_t vv = v | (v << 16);
+    std::memcpy(p, &vv, 4);
+    std::memcpy(p + 2, &vv, 4);
+#else
+    p[0] = p[1] = p[2] = p[3] = (uint16_t)v;
+#endif
+    p += 4;
+    r += dr * 4, g += dg * 4, b += db * 4;
+  } while (--k);
+}
+#endif
 
 // The pixel loop: n pixels through cursor cur, colored by col, texels from
 // tx (which st started)
@@ -5910,6 +6059,13 @@ static inline void rasterLoop(typename OutTraits<OUT>::Cursor &cur, int n,
   if constexpr (B == BlendMode::NONE && !TEX && !FLAT &&
                 (OUT == PixelFormat::RGB565_SWAPPED ||
                  OUT == PixelFormat::RGB565)) {
+    constexpr int32_t SLOW = 2 << FIX_SHIFT;
+    if ((((uint32_t)(col.dr + SLOW) | (uint32_t)(col.dg + SLOW) |
+          (uint32_t)(col.db + SLOW)) &
+         ~(uint32_t)(2 * SLOW - 1)) == 0) {
+      gouraudBlocks<OUT == PixelFormat::RGB565_SWAPPED>(cur.p, n, col);
+      return;
+    }
     arch::GouraudRG rg;
     rg.init(col.r, col.g, col.dr, col.dg);
     int32_t b = col.b;
@@ -6068,6 +6224,26 @@ __attribute__((noinline)) SHAPOGFX3D_FLAT_ROW_ATTR static void paintFlatRow(
 #endif
 }
 
+#if SHAPOGFX3D_TEXTURE
+// n texels of a 16-bit format as they are stored, along span st
+template <TexFmt T>
+static inline void gatherTexels(uint16_t *out, int n, const SpanTex &st) {
+#if SHAPOGFX3D_PERSPECTIVE != 2
+#ifndef __XTENSA__
+  // Twice as many registers for constants as SoftTex: faster on a RISC-V and
+  // an ARM core, slower where only 16 are visible at a time
+  if (st.log2s != TEX_NO_INTERP) {
+    arch::generic::copyTexels(out, n, st);
+    return;
+  }
+#endif
+  SoftTex<T> tx;
+  tx.init(*st.tex, st.log2w, st.log2h, st.u, st.v, st.du, st.dv);
+  for (int i = 0; i < n; i++) out[i] = tx.fetchRawNext();
+#endif
+}
+#endif
+
 // Rasterize n pixels starting at pixel x of `line`, with the opacity a64 and
 // the color and texture coordinates of the first pixel.
 // (The body of rasterSpanT() below.)
@@ -6085,17 +6261,7 @@ __attribute__((always_inline)) static inline void rasterAttrsT(
   // With equal vertex colors and no texture, the color is constant over the
   // span
   if constexpr (B == BlendMode::NONE && FLAT && !TEX) {
-#if SHAPOGFX_PIE
-    if constexpr (OUT == PixelFormat::RGB565_SWAPPED) {
-      pie::fillRow((uint16_t *)line + x, n,
-                   gfx2d::bswap16(O::pack(col.r5(), col.g6(), col.b5())));
-      return;
-    } else if constexpr (OUT == PixelFormat::RGB565) {
-      pie::fillRow((uint16_t *)line + x, n,
-                   (uint16_t)O::pack(col.r5(), col.g6(), col.b5()));
-      return;
-    }
-#endif
+    // (RGB565 has a shorter way, see rasterSpanT())
     cur.fill(n, O::pack(col.r5(), col.g6(), col.b5()));
     return;
   }
@@ -6130,12 +6296,16 @@ __attribute__((always_inline)) static inline void rasterAttrsT(
     if constexpr (B == BlendMode::NONE && FLAT && !texFmtHasAlpha(T) &&
                   texFmtOf(OUT) == T) {
       if (col.r8() == 255 && col.g8() == 255 && col.b8() == 255) {
-        SoftTex<T> tx;
-        tx.init(tex, st.log2w, st.log2h, u0, v0, du0, dv0);
         uint16_t *out = (uint16_t *)line + x;
-        for (int i = 0; i < n; i++) {
-          out[i] = tx.fetchRawNext();
+#if SHAPOGFX3D_RP2_INTERP
+        if (st.log2s != TEX_NO_INTERP) {
+          arch::rp2::InterpTex<false, false> tx;
+          tx.init(tex.pixels, st.log2w, st.log2h, st.log2s, u0, v0, du0, dv0);
+          for (int i = 0; i < n; i++) out[i] = tx.fetchRawNext();
+          return;
         }
+#endif
+        gatherTexels<T>(out, n, st);
         return;
       }
     }
@@ -6160,14 +6330,15 @@ __attribute__((always_inline)) static inline void rasterAttrsT(
                                                        : pie::Tex::ARGB;
         constexpr int CHUNK = 64;
         const uint32_t aMul = (a64 * 1093u + 32u) >> 6;  // see rasterLoop
-        SoftTex<T> tx;
-        tx.init(tex, st.log2w, st.log2h, u0, v0, du0, dv0);
+        SpanTex at = st;
         uint16_t *out = (uint16_t *)line + x;
         alignas(16) uint16_t buf[CHUNK + pie::LANES];
         for (int i = 0; i < n; i += CHUNK) {
           const int k = std::min(CHUNK, n - i);
           uint16_t *bp = buf + pie::texelRowStart(out);
-          for (int j = 0; j < k; j++) bp[j] = tx.fetchRawNext();
+          gatherTexels<T>(bp, k, at);
+          at.u = addWrap(at.u, mulWrap(at.du, k));
+          at.v = addWrap(at.v, mulWrap(at.dv, k));
           pie::texelRow<SWAP, PT, SWAP_TEX>(
               out, buf, k, aMul,
               [&](int cnt, uint32_t &cr, uint32_t &cg, uint32_t &cb) {
@@ -6224,6 +6395,36 @@ template <BlendMode B, TexFmt T, bool FLAT, PixelFormat OUT>
 static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
                                             const Span &sp, int yi) {
   constexpr bool TEX = (T != TexFmt::NONE);
+  if constexpr (B == BlendMode::NONE && FLAT && !TEX &&
+                (OUT == PixelFormat::RGB565_SWAPPED ||
+                 OUT == PixelFormat::RGB565)) {
+    // One color: the shortest way from the record to the row
+    uint32_t r, g, b;
+#if SHAPOGFX3D_ATTR_SPAN
+    if (__builtin_expect(sp.tri == nullptr, 0)) {
+      const SpanColor &c = static_cast<const AttrSpan &>(sp).col;
+      r = c.r8(), g = c.g8(), b = c.b8();
+    } else
+#endif
+    {
+      const TriHead &h = *sp.tri;
+      const PartFlat &t =
+          *(const PartFlat *)((const uint8_t *)&h +
+                              colorPartOffset(!(h.layer & LayerId::NO_DEPTH)));
+      r = t.r, g = t.g, b = t.b;
+    }
+    const uint16_t v =
+        OUT == PixelFormat::RGB565_SWAPPED
+            ? (uint16_t)((r & 0xF8u) | (g >> 5) | ((g & 0x1Cu) << 11) |
+                         ((b & 0xF8u) << 5))
+            : (uint16_t)(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
+#if SHAPOGFX_PIE
+    pie::fillRow((uint16_t *)line + x, n, v);
+#else
+    gfx2d::fill16((uint16_t *)line + x, n, v);
+#endif
+    return;
+  }
   SpanColor col;
   SpanTex st;
   uint32_t a64;
@@ -6238,8 +6439,8 @@ static SHAPOGFX3D_HOT_ATTR void rasterSpanT(uint8_t *line, int x, int n,
   {
     const TriHead &h = *sp.tri;
     a64 = h.alpha64;
-    spanAttrs<!FLAT, TEX>(h, sp.x0 - refColumn(h), yi - h.yMin, n, col,
-                          st);
+    spanAttrs<!FLAT, TEX, B == BlendMode::NONE && !TEX>(
+        h, sp.x0 - refColumn(h), yi - h.yMin, n, col, st);
   }
   rasterAttrsT<B, T, FLAT, OUT>(line, x, n, a64, col, st);
 }
@@ -6272,21 +6473,6 @@ static SHAPOGFX3D_HOT_ATTR void fillLineT(uint8_t *line, int x, int n,
 #define SHAPOGFX3D_HOT_INSTANTIATE 0
 #endif
 #if SHAPOGFX3D_HOT_INSTANTIATE
-// The attribute evaluation, where the compiler keeps it out of line
-#define SHAPOGFX3D_HOT_ATTRS(G, T)                                          \
-  template SHAPOGFX3D_HOT_ATTR void spanAttrs<G, T>(const TriHead &, int, int, \
-                                                    int, SpanColor &, SpanTex &);
-SHAPOGFX3D_HOT_ATTRS(false, false)
-#if SHAPOGFX3D_GOURAUD
-SHAPOGFX3D_HOT_ATTRS(true, false)
-#endif
-#if SHAPOGFX3D_TEXTURE
-SHAPOGFX3D_HOT_ATTRS(false, true)
-#if SHAPOGFX3D_GOURAUD
-SHAPOGFX3D_HOT_ATTRS(true, true)
-#endif
-#endif
-#undef SHAPOGFX3D_HOT_ATTRS
 #define SHAPOGFX3D_HOT_INST(B, T, FLAT, OUT)                      \
   template SHAPOGFX3D_HOT_ATTR void rasterSpanT<B, T, FLAT, OUT>( \
       uint8_t *, int, int, const Span &, int);
@@ -6457,20 +6643,20 @@ static SHAPOGFX3D_HOT_ATTR void spanAttrsOf(const Span &sp, int yi, int n,
                                             SpanColor &col, SpanTex &st) {
   const TriHead &h = *sp.tri;
   const int ox = sp.x0 - refColumn(h), oy = yi - h.yMin;
+  const bool flat = !SHAPOGFX3D_GOURAUD || (h.flags & TriFlags::FLAT);
+  if (flat) {
+    spanAttrs<false, false>(h, ox, oy, n, col, st);
+  } else {
+    spanAttrs<SHAPOGFX3D_GOURAUD != 0, false>(h, ox, oy, n, col, st);
+  }
 #if SHAPOGFX3D_TEXTURE
   if (h.flags & TriFlags::TEX) {
-#if SHAPOGFX3D_GOURAUD
-    if (!(h.flags & TriFlags::FLAT))
-      return spanAttrs<true, true>(h, ox, oy, n, col, st);
-#endif
-    return spanAttrs<false, true>(h, ox, oy, n, col, st);
+    const bool depth = !(h.layer & LayerId::NO_DEPTH);
+    const size_t ofs =
+        flat ? texPartOffset<false>(depth) : texPartOffset<true>(depth);
+    texAttrs(*(const PartTex *)((const uint8_t *)&h + ofs), ox, oy, n, st);
   }
 #endif
-#if SHAPOGFX3D_GOURAUD
-  if (!(h.flags & TriFlags::FLAT))
-    return spanAttrs<true, false>(h, ox, oy, n, col, st);
-#endif
-  spanAttrs<false, false>(h, ox, oy, n, col, st);
 }
 #endif  // SHAPOGFX3D_ATTR_SPAN
 
@@ -6806,6 +6992,60 @@ static SHAPOGFX3D_HOT_ATTR uint16_t mergeLists(uint16_t *link, uint16_t a,
   return head;
 }
 
+// What collectSpans() needs of the render() call at hand
+struct RowEnv {
+  const uint8_t *base;
+  const TriEntry *ent;
+  uint16_t *link;
+  unsigned shift;
+  int cap;
+  int rx0, rx1;
+};
+
+// The spans of row yi: goes through the active list, drops the primitives that
+// end above the row from it, inserts the opaque spans into the row's list and
+// returns the translucent ones, linked in the order of the list (none where
+// `translucent` is false: rows of the depth output only). Out of line, so that
+// the many variables of render() do not take the registers of this loop.
+static SHAPOGFX3D_HOT_ATTR __attribute__((noinline)) Span *collectSpans(
+    RenderContext &rc, const RowEnv &env, uint16_t &active, int yi,
+    bool translucent) {
+  Span *pending = nullptr;
+#if SHAPOGFX3D_BLEND
+  Span **pendingTail = &pending;
+#endif
+  (void)translucent;
+  uint16_t *const link = env.link;
+  const int rx0 = env.rx0, rx1 = env.rx1;
+  uint16_t *pp = &active;
+  while (*pp != NONE) {
+    const uint16_t p = *pp;
+    const TriHead &t = *recOf(env.base, env.shift, env.ent[p]);
+    if (yi > t.yMax) {
+      *pp = link[p];  // passed: remove from the active list
+      continue;
+    }
+    pp = &link[p];
+    int x0, x1;
+    if (!makeSpan(t, yi, rx0, rx1, x0, x1)) continue;
+#if SHAPOGFX3D_BLEND
+    if (!(t.flags & TriFlags::OPAQUE)) {
+      // inserted once the opaque spans of the row are final
+      Span *n = translucent ? allocSpan(rc, env.cap) : nullptr;
+      if (n) {
+        setSpan(*n, t, x0, x1);
+        n->next = nullptr;
+        *pendingTail = n;
+        pendingTail = &n->next;
+      }
+      continue;
+    }
+#endif
+    insertOpaque(rc, env.cap, t, x0, x1, yi);
+  }
+  return pending;
+}
+
 SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int16_t x, int16_t y, int16_t w,
                                             int16_t h, const Surface &dst,
                                             int16_t dstX, int16_t dstY) {
@@ -6912,7 +7152,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
   const int y1 = !anyDepth ? cy1 : (!anyColor ? zy1 : std::max(cy1, zy1));
   const TriEntry *const ent = entries_;
   uint16_t *const link = rc.link;
-  uint16_t *const bucketHead = rc.bucketHead, *const bucketTail = rc.bucketTail;
+  uint16_t *const bucketHead = rc.bucketHead;
   const uint8_t *const base = recBase_;
   const unsigned shift = recShift_;
 
@@ -6921,19 +7161,17 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
 
   // For each scanline of the region, build the list of triangles that start
   // intersecting at that line (linked by entry position)
-  for (int i = y0; i < y1; i++) bucketHead[i] = bucketTail[i] = NONE;
-  const int16_t *const yr = yRange_;
-  for (int p = 0; p < triCount_; p++) {
-    const int yMin = yr[2 * p], yMax = yr[2 * p + 1];
-    if (yMax < y0 || yMin >= y1) continue;
-    int line = std::max(yMin, y0);
-    link[p] = NONE;
-    if (bucketTail[line] != NONE) {
-      link[bucketTail[line]] = (uint16_t)p;
-    } else {
-      bucketHead[line] = (uint16_t)p;
-    }
-    bucketTail[line] = (uint16_t)p;
+  // (from the last entry to the first, each put before those already there,
+  // which leaves the lists ascending)
+  for (int i = y0; i < y1; i++) bucketHead[i] = NONE;
+  const int16_t *yr = yRange_ + 2 * (ptrdiff_t)triCount_;
+  for (int p = triCount_ - 1; p >= 0; p--) {
+    yr -= 2;
+    const int yMin = yr[0];
+    if (yr[1] < y0 || yMin >= y1) continue;
+    uint16_t &head = bucketHead[std::max(yMin, y0)];
+    link[p] = head;
+    head = (uint16_t)p;
   }
 
 #if SHAPOGFX3D_SHADER
@@ -7028,6 +7266,7 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
     table[sp.tri->rasterFn](line, px, sp.x1 - sp.x0, sp, yi);
   };
 
+  const RowEnv rowEnv = {base, ent, link, shift, cap, rx0, rx1};
   uint16_t active = NONE;  // triangles intersecting the current line (by entry)
   for (int yi = y0; yi < y1; yi++) {
     active = mergeLists(link, active, bucketHead[yi]);
@@ -7041,38 +7280,8 @@ SHAPOGFX3D_HOT_ATTR void Graphics3D::render(int ctx, int16_t x, int16_t y,
          (g << HINT_SHIFT) < rx1; g++) {
       rc.hint[g] = nullptr;
     }
-#if SHAPOGFX3D_BLEND
-    Span *pending = nullptr, **pendingTail = &pending;
-#endif
-
-    uint16_t *pp = &active;
-    while (*pp != NONE) {
-      const uint16_t p = *pp;
-      const TriHead &t = *recOf(base, shift, ent[p]);
-      if (yi > t.yMax) {
-        *pp = link[p];  // passed: remove from the active list
-        continue;
-      }
-      Span sp;
-      if (makeSpan(t, yi, rx0, rx1, sp)) {
-#if SHAPOGFX3D_BLEND
-        if (t.flags & TriFlags::OPAQUE) {
-          insertOpaque(rc, cap, sp, yi);
-        } else if (!rowColor) {
-          // a depth-only row: translucent spans have no depth
-        } else if (Span *n = allocSpan(rc, cap)) {
-          // inserted once the opaque spans of the row are final
-          *n = sp;
-          n->next = nullptr;
-          *pendingTail = n;
-          pendingTail = &n->next;
-        }
-#else
-        insertOpaque(rc, cap, sp, yi);  // every primitive is opaque
-#endif
-      }
-      pp = &link[p];
-    }
+    Span *const pending = collectSpans(rc, rowEnv, active, yi, rowColor);
+    (void)pending;
 #if SHAPOGFX3D_BLEND
     if (pending) insertPending(rc, cap, pending, rx0, rx1, yi);
 #endif

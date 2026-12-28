@@ -159,7 +159,11 @@ static void testPassThrough() {
                (s->span && c.tex && SHAPOGFX3D_CORRECT_PERSPECTIVE == 2) ||
                (s == &pieces && SHAPOGFX3D_GOURAUD_STEP > 1) ||
                (s == &pieces && !SHAPOGFX3D_GOURAUD)));
-        if (exact) {
+        if (exact && s == &pieces && !c.tex && c.blend == g3::BlendMode::NONE) {
+          // Pieces also restart the blocks of a color that changes slowly:
+          // one step of a channel at most
+          CHECK_EQ(differing(ref, out, format == Pf::RGB444 ? 0 : 9), 0);
+        } else if (exact) {
           CHECK(std::memcmp(ref.pixels(), out.pixels(), ref.bytes()) == 0);
         } else {
           CHECK(differing(ref, out, 40) < W * H / 25);

@@ -1917,6 +1917,188 @@ static void testSmoothFanRim() {
 #endif
 
 #if SHAPOGFX3D_GOURAUD
+// Smoothly shaded spans of every length and of slow and steep color changes
+// against the exact colors: a span that changes slowly is drawn in blocks of
+// a few pixels, which may show a color no more than two pixels away.
+static void testSmoothSpans() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  const g3::Material m = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr,
+                          g3::BlendMode::NONE, 0, 0, 0,
+                          g3::MaterialFlags::VERTEX_COLOR |
+                              g3::MaterialFlags::DOUBLE_SIDED};
+  // Change per pixel along x and y, in 1/255
+  static const float SLOPE[][3] = {{0.3f, -0.4f, 0.0f},  {1.5f, 0.5f, -1.0f},
+                                   {-1.9f, 1.9f, 1.2f},  {2.6f, -0.2f, 0.4f},
+                                   {-2.6f, 2.2f, -2.4f}, {0.0f, 0.0f, 0.0f}};
+  for (auto fmt :
+       {g2::PixelFormat::RGB565_SWAPPED, g2::PixelFormat::RGB565}) {
+    if (!g2::isFormatEnabled(fmt)) continue;
+    g2::OwnedSurface s = g2::createSurface(fmt, W, H);
+    for (const float *d : SLOPE) {
+      // A triangle whose rows are 1 to 90 pixels long, in pixels
+      const float px[3] = {3.2f, 93.4f, 3.7f}, py[3] = {1.1f, 2.3f, 62.8f};
+      auto at = [&](int k, double x, double y) {
+        return 127.5 + d[k] * (x - W / 2) * 0.98 + d[(k + 1) % 3] * 0.3 *
+                                                       (y - H / 2);
+      };
+      g3::Vertex v[3] = {};
+      double c[3][3];
+      for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++) {
+          c[i][k] = std::floor(
+              std::min(255.0, std::max(0.0, at(k, px[i], py[i]))));
+        }
+        v[i].position = {px[i], H - py[i], 0};
+        v[i].color = g2::makeColor((int)c[i][0], (int)c[i][1], (int)c[i][2]);
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.setOrthographicProjection(0, W, 0, H, 0.1f, 10);
+      r.beginScene();
+      r.translate(0, 0, -2);
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, s);
+      r.endRender();
+      const double det = (px[1] - px[0]) * (py[2] - py[0]) -
+                         (px[2] - px[0]) * (py[1] - py[0]);
+      int drawn = 0, bad = 0;
+      for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+          uint16_t p = ((const uint16_t *)s.pixels())[y * W + x];
+          if (fmt == g2::PixelFormat::RGB565_SWAPPED) p = g2::bswap16(p);
+          const double cx = x + 0.5 - px[0], cy = y + 0.5 - py[0];
+          const double w1 =
+              (cx * (py[2] - py[0]) - (px[2] - px[0]) * cy) / det;
+          const double w2 =
+              ((px[1] - px[0]) * cy - cx * (py[1] - py[0])) / det;
+          if (w1 < 0.02 || w2 < 0.02 || w1 + w2 > 0.98) continue;
+          drawn++;
+          const int got[3] = {p >> 11, (p >> 5) & 63, p & 31};
+          for (int k = 0; k < 3; k++) {
+            const double dx = ((c[1][k] - c[0][k]) * (py[2] - py[0]) -
+                               (c[2][k] - c[0][k]) * (py[1] - py[0])) /
+                              det;
+            const double e = c[0][k] + w1 * (c[1][k] - c[0][k]) +
+                             w2 * (c[2][k] - c[0][k]);
+            const double tol = std::min(2 * std::abs(dx), 4.5) + 1;
+            const int step = k == 1 ? 4 : 8;
+            bad += got[k] < (int)std::floor((e - tol) / step) ||
+                   got[k] > (int)std::floor((e + tol) / step);
+          }
+        }
+      }
+      CHECK(drawn > 2000);
+      CHECK_EQ(bad, 0);
+    }
+  }
+}
+#endif
+
+#if SHAPOGFX3D_TEXTURE && !(defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+                            SHAPOGFX3D_CORRECT_PERSPECTIVE == 0)
+// The texels at the two ends of the spans of a tilted triangle in perspective,
+// where the coordinates are exact (at level 2 the last ones follow from a
+// division a few pixels before), by a texture that holds the number of each
+// texel. Rows without a gap, with one, and of a stride that is
+// no power of two.
+static void testTexelAddresses() {
+  constexpr int TW = 128, TH = 64;
+#if defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+    SHAPOGFX3D_CORRECT_PERSPECTIVE == 2
+  constexpr double TOL = 0.5;
+#else
+  constexpr double TOL = 0.1;
+#endif
+  static const int STRIDE[] = {TW, TW * 2, TW + 20};
+  const float th = std::tan(0.5f), asp = (float)W / H;
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({1, 1, 1, 1});
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  for (int stride : STRIDE) {
+    std::vector<uint16_t> map((size_t)stride * TH, 0xFFFF);
+    for (int y = 0; y < TH; y++) {
+      for (int x = 0; x < TW; x++) map[y * stride + x] = (uint16_t)(y * TW + x);
+    }
+    const g3::Texture tex = {g3::PixelFormat::RGB565_SWAPPED, TW, TH,
+                             (uint16_t)(stride * 2), map.data()};
+    const g3::Material m = {{1, 1, 1, 1}, {1, 1, 1, 1}, &tex,
+                            g3::BlendMode::NONE, 0, 0, 0,
+                            g3::MaterialFlags::TEXTURE |
+                                g3::MaterialFlags::DOUBLE_SIDED};
+    for (int it = 0; it < 6; it++) {
+      // From facing the camera to a depth ratio of 4 across the width
+      const float tilt = (it - 2) * 0.25f, far = 1 + std::abs(tilt) * 3;
+      const float zl = tilt > 0 ? 2.0f : 2.0f * far;
+      const float zr = tilt > 0 ? 2.0f * far : 2.0f;
+      const double p[3][3] = {{-0.9 * th * asp * zl, 0.9 * th * zl, -zl},
+                              {0.9 * th * asp * zr, 0.8 * th * zr, -zr},
+                              {-0.8 * th * asp * zl, -0.9 * th * zl, -zl}};
+      const double uv[3][2] = {{0.05, 0.06}, {0.93, 0.1}, {0.08, 0.95}};
+      g3::Vertex v[3] = {};
+      for (int i = 0; i < 3; i++) {
+        v[i].position = {(float)p[i][0], (float)p[i][1], (float)p[i][2]};
+        v[i].normal = {0, 0, 1};
+        v[i].uv = {(float)uv[i][0], (float)uv[i][1]};
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.setPerspectiveProjection(1.0f, asp, 0.3f, 50.0f);
+      r.beginScene();
+      r.enableEnvironmentLight({1, 1, 1, 1});
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, s);
+      r.endRender();
+      double worst = 0;
+      int ends = 0;
+      for (int y = 0; y < H; y++) {
+        const uint16_t *row = (const uint16_t *)s.pixels() + y * W;
+        int x0 = 0, x1 = W - 1;
+        while (x0 < W && row[x0] == 0xFFFF) x0++;
+        while (x1 > x0 && row[x1] == 0xFFFF) x1--;
+        if (x0 >= W) continue;
+        for (int x : {x0, x1}) {
+          // Where the ray through the pixel meets the plane: l d = P0 + a A + b B
+          const double d[3] = {((x + 0.5) / W * 2 - 1) * th * asp,
+                               (1 - (y + 0.5) / H * 2) * th, -1};
+          double A[3], B[3];
+          for (int k = 0; k < 3; k++) {
+            A[k] = p[1][k] - p[0][k], B[k] = p[2][k] - p[0][k];
+          }
+          auto det3 = [](const double *a, const double *b, const double *c) {
+            return a[0] * (b[1] * c[2] - b[2] * c[1]) -
+                   a[1] * (b[0] * c[2] - b[2] * c[0]) +
+                   a[2] * (b[0] * c[1] - b[1] * c[0]);
+          };
+          const double q = det3(A, B, d);
+          const double a = -det3(p[0], B, d) / q, b = -det3(A, p[0], d) / q;
+          const double u = TW * (uv[0][0] + a * (uv[1][0] - uv[0][0]) +
+                                 b * (uv[2][0] - uv[0][0]));
+          const double w = TH * (uv[0][1] + a * (uv[1][1] - uv[0][1]) +
+                                 b * (uv[2][1] - uv[0][1]));
+          // The distance to the texel, 0 inside it
+          auto off = [](double c, int t) {
+            return std::max(0.0, std::max(t - c, c - (t + 1)));
+          };
+          worst = std::max(worst, std::max(off(u, row[x] % TW),
+                                           off(w, row[x] / TW)));
+          ends++;
+        }
+      }
+      CHECK(ends > H);
+      CHECK(worst < TOL);
+    }
+  }
+}
+#endif
+
+#if SHAPOGFX3D_GOURAUD
 // A vertex-colored triangle that reaches thousands of pixels beyond the
 // screen (a wall beside the camera): the colors of a record are a plane with
 // rounded gradients, which must not drift over the distance from where the
@@ -2474,7 +2656,12 @@ void testGfx3D() {
 #if SHAPOGFX3D_GOURAUD
   testSteepColors();
   testSmoothFanRim();
+  testSmoothSpans();
   testSmoothFarReference();
+#endif
+#if SHAPOGFX3D_TEXTURE && !(defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+                            SHAPOGFX3D_CORRECT_PERSPECTIVE == 0)
+  testTexelAddresses();
 #endif
 #if SHAPOGFX3D_TEXTURE && SHAPOGFX3D_BLEND
   testTextureAlpha();

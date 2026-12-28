@@ -131,7 +131,11 @@ Both are kept out of line, and the kernels are not placed with
 requirement. Output pixels are written through the format's cursor, so RGB444
 targets may start at odd x positions.
 
-Vertex colors are always interpolated affinely. The interpolation of texture
+Vertex colors are always interpolated affinely. An opaque, untextured, smoothly
+shaded span into RGB565_SWAPPED or RGB565 in which no channel changes by more than 2 of
+255 per pixel is written in blocks of 4 pixels of one color (the `n mod 4` pixels left
+over come first), at most one step of a channel away from the color of the pixel itself;
+in a steeper one every pixel is computed. The interpolation of texture
 coordinates is selected with `SHAPOGFX3D_CORRECT_PERSPECTIVE` (default 1):
 
 - **0**: affine everywhere.
@@ -143,8 +147,10 @@ coordinates is selected with `SHAPOGFX3D_CORRECT_PERSPECTIVE` (default 1):
   division), and a division is one normalized 32-bit division giving a 16-bit
   reciprocal of `1/w` plus two 32x16-bit multiplications (`arch::mulShiftU16`;
   two 16x16 -> 32-bit products each on a Cortex-M0+, which has no 64-bit
-  multiply) for `u` and `v`. Per drawn textured span: two such divisions and two 32-bit divisions
-  by the span length; costs 12 bytes per textured record. Along a scanline, a
+  multiply) for `u` and `v`. The slope over a span of `n` pixels follows from the end values
+  without a division by its length: with `k = n - 1` and `'` for the step per pixel,
+  `(u_k - u_0) / k = (uw' - u_0 iw') / (iw + k iw')`. Per drawn textured span: two such
+  divisions, or one where `1/w` changes by less than 1/2^14 over the span; costs 12 bytes per textured record. Along a scanline, a
   horizontal surface seen by a camera without roll has constant depth, so this level
   renders such surfaces without distortion; surfaces whose depth varies along the
   scanline keep affine distortion inside each span, while span end pixels (and
@@ -160,7 +166,7 @@ are addressed by the SIO interpolator `interp0`:
 lane 0 maps `u` to the byte offset in the row, lane 1 maps `v` to the row offset,
 and one `POP_FULL` per pixel yields the texel address and steps both coordinates.
 Other textures use the software walker. Opaque, untextured, smoothly shaded spans
-into RGB565_SWAPPED or RGB565 take their red and green from `interp1` (`arch::GouraudRG`): lanes 0
+into RGB565_SWAPPED or RGB565 that are not written in blocks take their red and green from `interp1` (`arch::GouraudRG`): lanes 0
 and 1 step r and g (8.16) with `ADD_RAW`, and their shifted and masked values
 (`(r >> 8) & 0xF800`, `(g >> 13) & 0x07E0`) sum to the red and green of the pixel in
 the `FULL` result; blue is stepped in software. Both paths give the same pixels as
@@ -386,9 +392,12 @@ following get the attribute, for example to run them from RAM
 (`.time_critical.*` on the Pico SDK, `.iram1.*` on the ESP8266):
 
 - `Graphics3D::render()`, both overloads;
-- the span-list functions of `gfx3d.cpp`: `allocSpan`, `cutSpan`, `appendTranslucent`,
-  `insertOpaque`, `insertTranslucent`, `insertPending`, `mergeLists` (static
-  functions taking the render context or its link array);
+- the span-list functions of `gfx3d.cpp`: `collectSpans` (the loop over the active
+  primitives of a row, out of line so that it has the registers for itself), `cutSpan`,
+  `appendTranslucent`, `insertOverlapping`, `insertTranslucent`, `insertPending`,
+  `mergeLists` (static functions taking the render context or its link array).
+  `insertOpaque` is inlined and calls `insertOverlapping` only for a span that meets
+  another one;
 - the rasterizers `rasterSpanT<blend, texture format, flat, output format>`, one per
   non-null entry of the rasterizer table of each enabled output format (blend modes
   NONE/ALPHA/ADD, the flat variant always and the smooth one with
@@ -396,8 +405,9 @@ following get the attribute, for example to run them from RAM
   format NONE plus each enabled texture format with `SHAPOGFX3D_TEXTURE`), and
   `fillLineT<output format>`; these are the explicit instantiations.
 
-- the attribute evaluation of a span, `spanAttrs<smooth, textured>` (the compiler
-  keeps the textured ones out of line; they are explicit instantiations too);
+- the attribute evaluation of a span, `smoothAttrs`, `texAttrs` and `smoothTexAttrs`
+  (out of line, shared by the rasterizers; the opaque, untextured, smooth one has
+  `smoothAttrs` inlined);
 - with `SHAPOGFX3D_SHADER`, `spanAttrsOf`, `shadeSpan` and
   `SpanShaderContext::drawStandard`.
 
@@ -405,8 +415,9 @@ Everything else `render()` runs -- the span builders, `fragNearer`/`depthAt`,
 `PerspDiv` and the pixel loop (`rasterLoop`) -- is inlined into them. The only calls
 from this code to code without the attribute are `memset` (GCC turns the reset of
 the scanline buckets, once per `render()` call, into it), the integer division
-helpers of the target (textured spans, and the clamp of a smooth span whose color
-leaves 0..255) and, on a core without `clz`, `__clzsi2`. To list them for a build,
+helpers of the target (textured spans), `clampedAttrs` (the clamp of a smooth span
+whose color leaves 0..255, rare and therefore not worth fast memory) and, on a core
+without `clz` and without an FPU, `__clzsi2`. To list them for a build,
 disassemble the section with relocations
 (`arm-none-eabi-objdump -dr -j .time_critical.gfx3d gfx3d.o`) and look for the call
 relocations (`R_ARM_THM_CALL`). With `SHAPOGFX3D_TEXTURE=0` the attributed code is
