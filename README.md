@@ -8,8 +8,16 @@ English | [日本語](README.ja.md)
 
 ShapoGFX is a 2D/3D graphics library for embedded systems.
 
+It is written in C++17, does not depend on any particular CPU architecture, and
+runs on the ESP32, ESP32-S3, ESP32-P4, RP2040, RP2350 and others.
+
 It provides a 2D drawing API with alpha blending and affine transforms, and a
 scanline 3D drawing API with texture mapping and custom shaders.
+
+2D armatures and animations exported from DragonBones, and animated glTF models
+exported from Blender and similar tools, can be converted to C++ code and
+imported, so the library works well with existing assets and AI-assisted
+modeling.
 
 The library itself never allocates memory dynamically; it works from an arena
 the application hands it at initialization, so it runs reliably in embedded
