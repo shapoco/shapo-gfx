@@ -83,11 +83,11 @@ the constant data.
 
 `render()` needs about 170 bytes of stack plus a rasterizer's frame (48 to 96 bytes
 on ARM); `beginRender()` about 560 bytes (the 256 counters of its radix sort). The
-deepest path of scene building goes through `putPrimitive()` into the
-triangle setup: on ARM with `SHAPOGFX3D_TEXTURE=0` about 570 bytes in the float build
-(810 when a triangle has to be clipped to the guard band; that variant of the setup
-is a separate function, so its buffers are on the stack only then) and 890 bytes in
-the fixed-point build; lines take about 660 / 860. Measure the target's own compiler
+deepest path of scene building goes through `putPrimitive()`: on ARM with
+`SHAPOGFX3D_TEXTURE=0` about 390 bytes in the float build, into the vertex stage (the
+triangle setup writes its records in place and takes 330; 730 when a triangle has to be
+clipped to the guard band, which is a separate function, so its buffers are on the stack
+only then) and 920 bytes in the fixed-point build, into the triangle setup; lines take about 660 / 860. Measure the target's own compiler
 with `-fstack-usage`; Xtensa frames are larger than ARM's.
 
 ## Memory of the depth features

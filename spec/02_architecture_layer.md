@@ -13,10 +13,14 @@ selects none of these targets. `SHAPOGFX_ARCH_SPLIT_MUL64` (on by default for `_
 the ESP8266 -- `CONFIG_IDF_TARGET_ESP8266`, `ESP8266` or `ARDUINO_ARCH_ESP8266` --
 and settable by hand for any other core without a 32x32 -> 64 multiply) selects
 `split_mul.hpp`. The hooks: `mul64` (a 32x32 -> 64-bit product, used by the
-fixed-point vertex stage and setup) and `mulShiftU16` (a 32x16-bit product shifted
+fixed-point vertex stage and the edges of both setups) and `mulShiftU16` (a 32x16-bit product shifted
 right, used by the perspective division), `GouraudRG` (red and green of an opaque,
 untextured, smoothly shaded RGB565 / RGB565_SWAPPED span, interp1 on RP2) and `RenderState`
-(hardware state that `render()` saves and restores). With `SHAPOGFX3D_RP2_INTERP` the target
+(hardware state that `render()` saves and restores), `divf` (a float division, used by the
+float triangle setup: on an Xtensa core with a divide-step FPU, the ESP32 and the ESP32-S3,
+the instruction sequence of `__divsf3()` inline, which GCC would call; same result bit for
+bit) and `truncSat` (float to `int32_t`, saturating: one instruction on the Xtensa, ARM and
+RISC-V FPUs, comparisons before a cast elsewhere); these two are in `fpu.hpp`. With `SHAPOGFX3D_RP2_INTERP` the target
 must link `hardware_interp`; `render()` saves and restores `interp0` and `interp1` of
 the calling core, so interrupt handlers running during `render()` must not use them.
 

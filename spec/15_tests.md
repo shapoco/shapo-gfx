@@ -231,7 +231,10 @@ The test includes the internal header for the helpers.
   point size, near-plane clipping, depth bias.
 - Watertight shared edges (no background pixel inside the silhouette of a subdivided
   plane or an icosphere) and exact coverage of a triangle with a vertex far beyond the
-  guard band (float build).
+  guard band (float build); depth, colors and texture coordinates of a triangle clipped to
+  the guard band against a small triangle on the same plane.
+- A smooth triangle with color gradients too steep for its record: stored flat, in the
+  memory of a flat one, its neighbors undisturbed.
 - Vertex colors that stay within the vertex values: a fan fading to black at its
   rim, and a triangle whose reference pixel lies 7680 pixels beside the screen, whose
   colors on the screen must match the exact interpolation within a step of RGB565.

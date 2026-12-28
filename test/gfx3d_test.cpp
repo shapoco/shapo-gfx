@@ -876,6 +876,133 @@ static void testWatertight() {
   CHECK(lit > W * H);
 }
 
+// A smooth triangle whose colors change too fast for its record (a sliver) is
+// stored flat, in the color of its first vertex and in no more memory than a
+// flat one, and the triangles around it are not disturbed
+[[maybe_unused]] static void testSteepColors() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  // Pixels, y up, origin in the middle of the screen
+  r.setOrthographicProjection(-W / 2, W / 2, -H / 2, H / 2, 0.1f, 10);
+  g3::Material m = {};
+  m.diffuse = m.ambient = {1, 1, 1, 1};
+  m.blendMode = g3::BlendMode::NONE;
+  m.flags = g3::MaterialFlags::DOUBLE_SIDED | g3::MaterialFlags::VERTEX_COLOR;
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  size_t bytes[2];
+  for (int smooth = 0; smooth < 2; smooth++) {
+    r.beginScene();
+    r.translate(0, 0, -2);
+    // Before and after it, a flat triangle on the left and on the right
+    for (int k = 0; k < 3; k++) {
+      const float x = (k - 1) * 20.0f;
+      const g2::Color c = k == 1 ? 0xFF00FF00u : 0xFFFF0000u;
+      g3::Vertex v[3] = {{{x + 0.3f, -20, 0}, {0, 0, 1}, {0, 0}, c},
+                         {{x + 0.3f, 20, 0}, {0, 0, 1}, {0, 0}, c},
+                         {{x + 0.7f, 0, 0}, {0, 0, 1}, {0, 0}, c}};
+      if (k != 1) {
+        v[2].position.x = x + 8;
+      } else if (smooth) {
+        v[1].color = v[2].color = 0xFFFF00FFu;  // 0.4 px from the green
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+    }
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    bytes[smooth] = r.getStats().triBytes;
+    CHECK_EQ(r.getStats().triCount, 3);
+    CHECK_EQ(pixelAt(s, W / 2, H / 2), 0xFF00FF00u);
+    CHECK_EQ(pixelAt(s, W / 2 - 20 + 2, H / 2), 0xFFFF0000u);
+    CHECK_EQ(pixelAt(s, W / 2 + 20 + 2, H / 2), 0xFFFF0000u);
+  }
+  CHECK_EQ(bytes[0], bytes[1]);
+}
+
+// The setup reads the vertices of a triangle that lies within the guard band
+// from the vertex stage and those of a clipped one from the pieces the
+// clipping made. Depth, colors and texture coordinates must arrive either way:
+// a triangle reaching far beyond the guard band, and a small one on the same
+// plane with the same attributes there, give the same picture (float build,
+// see testFarVertex()).
+[[maybe_unused]] static void testClippedAttributes() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  const float ay = (float)H / W;
+  r.setOrthographicProjection(-1, 1, -ay, ay, 0.1f, 10);
+  const float px[3] = {-400, 400, 0}, py[3] = {-300, -300, 500};
+  g2::OwnedSurface pic[2] = {
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H),
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H)};
+  // Flat or smooth, textured or not, with and without a depth plane
+  for (int variant = 0; variant < 8; variant++) {
+    const bool smooth = variant & 1, textured = variant & 2;
+    g3::Material m = {};
+    m.diffuse = m.ambient = {1, 1, 1, 1};
+    m.blendMode = g3::BlendMode::NONE;
+    m.flags =
+        g3::MaterialFlags::DOUBLE_SIDED | g3::MaterialFlags::VERTEX_COLOR;
+    if (textured) {
+      m.texture = &T565;
+      m.flags |= g3::MaterialFlags::TEXTURE;
+    }
+    for (int k = 0; k < 2; k++) {  // reaching beyond the guard band, or not
+      r.beginScene();
+      if (variant & 4) r.beginLayer(g3::LayerFlags::NO_DEPTH);
+      r.translate(0, 0, -2);
+      r.setMaterial(M_RED);
+      r.putCube({0, 0, -0.5f}, {4, 4, 1});  // its front face is at z = 0
+      g3::Vertex v[3];
+      for (int i = 0; i < 3; i++) {
+        const float x = px[i] * (k ? 0.01f : 1), y = py[i] * (k ? 0.01f : 1);
+        const auto channel = [](float c) { return (uint32_t)(c + 0.5f); };
+        const uint32_t red = smooth ? channel(120 + 0.25f * x) : 120;
+        const uint32_t green = smooth ? channel(100 + 0.3f * y) : 100;
+        const uint32_t blue = smooth ? channel(200 - 0.1f * x) : 200;
+        // In front of the box on the right half of the screen
+        v[i] = {{x, y, 0.002f * x},
+                {0, 0, 1},
+                {0.3f * x + 0.1f * y + 0.5f, 0.2f * y - 0.1f * x + 0.5f},
+                0xFF000000u | (red << 16) | (green << 8) | blue};
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, pic[k]);
+      r.endRender();
+      CHECK_EQ(r.getStats().triDropped, 0);
+    }
+    int wrong = 0, box = 0;
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        const uint32_t a = pixelAt(pic[0], x, y), b = pixelAt(pic[1], x, y);
+        for (int sh = 0; sh < 24; sh += 8) {
+          // (a step of RGB565)
+          if (std::abs((int)(a >> sh & 255) - (int)(b >> sh & 255)) > 9) {
+            wrong++;
+            break;
+          }
+        }
+        if (b == pixelAt(pic[1], 0, 0)) box++;
+      }
+    }
+    // At the borders of texels some pixels (1 to 2.5%) fall on the other side
+    CHECK(wrong <= (textured ? W * H / 25 : 0));
+    if (!(variant & 4) && !textured) {
+      CHECK(std::abs(box - W * H / 2) <= H);
+    }
+  }
+}
+
 // A vertex far beyond the screen (and the guard band of the setup): the
 // float build clips the triangle to the guard band in screen space, so its
 // coverage stays exact; the fixed-point build clamps the vertex, which bends
@@ -2333,6 +2460,9 @@ void testGfx3D() {
   testLayersAndConfig();
   testWatertight();
   testFarVertex();
+#if !SHAPOGFX3D_FIXED_POINT  // (which clamps the vertices instead)
+  testClippedAttributes();
+#endif
   testManySpans();
   testEqualDepths();
   testIntersections();
@@ -2342,6 +2472,7 @@ void testGfx3D() {
   testClustersKept();
   testStream();
 #if SHAPOGFX3D_GOURAUD
+  testSteepColors();
   testSmoothFanRim();
   testSmoothFarReference();
 #endif

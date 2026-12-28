@@ -108,6 +108,17 @@ first clips a triangle or a line that reaches beyond the guard band of the
 space, where every stored attribute is linear, so far-off vertices cost a few
 extra records but no accuracy.
 
+The float setup of a triangle (`Graphics3D::setupTriangle()`) computes the record in place in
+the triangle buffer. It is one template over the kind of vertex it reads: those of the vertex
+stage, or those of a piece the clipping made. Lines, points and the fixed-point build prepare
+a header and planes on the stack and hand them to `storePrimitive()`, which writes the same
+records. The slope of an edge is a function of its two end points only, taken in the order of
+their rows, so two triangles that share the edge get the same slope bit for bit and leave no
+gap; any replacement of the division (the `divf` hook, see
+[Architecture layer](02_architecture_layer.md#target-detection-and-the-3d-hooks)) has to
+return equal quotients for equal operands. A smooth triangle whose color gradients do not fit
+the record (a sliver) is stored flat, in the color of its first vertex.
+
 Per-pixel processing is integer only. The inner loop is specialized for each
 combination of blend mode (3) x texture format (none + 5) x flat (all three vertex
 colors equal) x output format (3), selected through a table indexed by the

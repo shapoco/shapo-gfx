@@ -6,8 +6,8 @@
 // idf_component.yml.
 #define SHAPOGFX_VERSION_MAJOR 1
 #define SHAPOGFX_VERSION_MINOR 36
-#define SHAPOGFX_VERSION_PATCH 0
-#define SHAPOGFX_VERSION_STRING "1.36.0"
+#define SHAPOGFX_VERSION_PATCH 1
+#define SHAPOGFX_VERSION_STRING "1.36.1"
 
 // Single integer 0x00MMmmpp for #if comparisons, e.g.
 //   #if SHAPOGFX_VERSION >= SHAPOGFX_MAKE_VERSION(1, 2, 0)

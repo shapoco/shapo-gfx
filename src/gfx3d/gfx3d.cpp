@@ -567,6 +567,12 @@ struct PartTex {
 };
 static constexpr uint8_t TEX_NO_INTERP = 0xFF;
 
+// What every textured record of a primitive says about its texture (PartTex)
+struct TexInfo {
+  const Texture *tex;
+  uint8_t log2w, log2h, log2s;
+};
+
 #if SHAPOGFX3D_COMPACT_TEX
 static inline int texShift(const PartTex &t, int k) {
   return k == 0 ? (t.shUV & 15) : (k == 1 ? (t.shUV >> 4) : t.shW);
@@ -745,8 +751,7 @@ enum : int {
 struct PlaneSet {
   Plane p[A_COUNT];  // A_T*: (u/w, v/w, 1/w), or (u, v) at level 0
   uint8_t fr, fg, fb;
-  uint8_t log2w, log2h, log2s;  // textured primitives, see PartTex
-  const Texture *tex;           // textured primitives
+  TexInfo tex;  // textured primitives
 };
 
 // The state of one render() call: its span pool and span lists, the
@@ -823,7 +828,7 @@ struct PrimSetup {
   uint8_t flags[2], rasterFn[2];
   uint8_t alpha64;
   bool textured;                // the records have texture coordinates
-  uint8_t log2w, log2h, log2s;  // see PartTex
+  TexInfo texInfo;
   bool envMap;
   bool lit;          // some light is enabled
   bool viewNormal;   // the view-space normal is needed (environment map, or a
@@ -920,6 +925,12 @@ static constexpr float COORD_MAX = 1e8f;
   const float s = std::fmin(std::fmax(v * scale, -lim), lim);
 #endif
   return (int32_t)(s < 0.0f ? s - 0.5f : s + 0.5f);
+}
+
+// The same for the full range (maxAbs = INT32_MAX), where the conversion of an
+// FPU saturates by itself
+[[maybe_unused]] static inline int32_t roundSat(float v) {
+  return arch::truncSat(v < 0.0f ? v - 0.5f : v + 0.5f);
 }
 
 static inline int32_t clampFix(int64_t v, int32_t maxAbs) {
@@ -1317,7 +1328,7 @@ void Graphics3D::endLayer() {
 }
 
 // Layer byte of the primitive being emitted; opens a layer when none is
-uint8_t Graphics3D::layerByte() {
+inline uint8_t Graphics3D::layerByte() {
   if (!layerOpen_) {
     if (layerCount_ < LAYER_MAX) {
       LayerDesc &l = layers_[layerCount_];
@@ -1336,7 +1347,7 @@ uint8_t Graphics3D::layerByte() {
 // the end of the region and the entries upwards from its start, so the buffer
 // is full when the two meet. The space between them keeps room for the links
 // of every render context and the row ranges, which beginRender() places there.
-uint8_t *Graphics3D::allocRecord(size_t size) {
+inline uint8_t *Graphics3D::allocRecord(size_t size) {
   if (!recBase_ || triCount_ >= (int)NONE) return nullptr;
   const size_t unit = (size_t)1 << recShift_;
   size = (size + unit - 1) & ~(unit - 1);
@@ -2776,40 +2787,46 @@ static inline uint32_t attrMask(bool depth, bool smooth, bool textured) {
          (textured ? ATTR_TEX : 0);
 }
 
-// Colors of a smooth primitive in the record format (see PartSmooth); false
-// when a value or a gradient does not fit. `anchor`: the offset of a column
-// on the screen from the reference column (see storePrimitive()). The 8.8
-// gradients are rounded, by up to 1/512 a pixel, and the reference pixel of
-// a primitive that reaches far beyond the screen may lie thousands of pixels
-// away from it (a wall beside the camera), so the start value is chosen to
-// make the plane exact at the anchor rather than at the reference pixel: the
-// rounding then adds up over the screen's width at most.
-static inline bool packSmooth(const PlaneSet &ps, int anchor, PartSmooth &out) {
-  auto fits = [](int32_t v) { return v >= INT16_MIN && v <= INT16_MAX; };
-  for (int k = 0; k < 3; k++) {
-    const Plane &p = ps.p[A_R + k];
-    const int32_t dx = (p.dx + (1 << 7)) >> 8;  // 8.16 -> 8.8
-    const int32_t dy = (p.dy + (1 << 7)) >> 8;
-    // 8.16 at the anchor, back to the reference pixel by the rounded
-    // gradient, then 10.6 (the same as before for an anchor of 0). The
-    // rounding error of the gradient (+-128) times the anchor (+-32767)
-    // fits in 32 bits.
-    const int32_t drift = (p.dx - dx * 256) * anchor;
-    const int64_t c0 = ((int64_t)p.a0 + drift + (1 << 9)) >> 10;
-    if (c0 < INT16_MIN || c0 > INT16_MAX || !fits(dx) || !fits(dy))
-      return false;
-    out.c0[k] = (int16_t)c0;
-    out.dx[k] = (int16_t)dx;
-    out.dy[k] = (int16_t)dy;
-  }
-  return true;
+// The offset of the anchor column from the reference column `ref` of the
+// planes: the reference column itself, or the nearest column of the screen
+// when it lies beyond (its row, yMin, is a row of the screen already). The
+// planes stored with rounded gradients are made exact there.
+static inline int anchorOffset(int ref, int screenW) {
+  return std::max(0, std::min(screenW - 1, ref)) - ref;
+}
+
+// Channel k of a smooth primitive (a plane in 8.16) in the record format (see
+// PartSmooth); false when a value or a gradient does not fit. `anchor`: see
+// anchorOffset(). The 8.8 gradients are rounded, by up to 1/512 a pixel, and
+// the reference pixel of a primitive that reaches far beyond the screen may
+// lie thousands of pixels away from it (a wall beside the camera), so the
+// start value is chosen to make the plane exact at the anchor rather than at
+// the reference pixel: the rounding then adds up over the screen's width at
+// most.
+static inline bool packColor(const Plane &p, int anchor, int k,
+                             PartSmooth &out) {
+  const int32_t dx = (p.dx + (1 << 7)) >> 8;  // 8.16 -> 8.8
+  const int32_t dy = (p.dy + (1 << 7)) >> 8;
+  // 8.16 at the anchor, back to the reference pixel by the rounded gradient,
+  // then 10.6 (the same as before for an anchor of 0). The rounding error of
+  // the gradient (+-128) times the anchor (+-32767) fits in 32 bits, but not
+  // its sum with any a0: the low 10 bits of a0 are added apart.
+  const int32_t drift = (p.dx - dx * 256) * anchor;
+  const int32_t c0 =
+      (p.a0 >> 10) + (((p.a0 & 1023) + drift + (1 << 9)) >> 10);
+  out.c0[k] = (int16_t)c0;
+  out.dx[k] = (int16_t)dx;
+  out.dy[k] = (int16_t)dy;
+  // All three within -2^15 .. 2^15 - 1
+  return (((uint32_t)c0 + 0x8000u) | ((uint32_t)dx + 0x8000u) |
+          ((uint32_t)dy + 0x8000u)) <= 0xFFFFu;
 }
 
 #if SHAPOGFX3D_COMPACT_Z || SHAPOGFX3D_COMPACT_TEX
 // Gradients in 16 bits with a shift (compact records): the smallest shift
 // (0..15) that brings a gradient of magnitude m into 16 bits, the gradient
 // rounded at that shift, and the value at the reference pixel that makes the
-// rounded plane exact at the anchor (see storePrimitive()), so that the
+// rounded plane exact at the anchor (see anchorOffset()), so that the
 // rounding, at most 2^-16 of the larger gradient per pixel, adds up over the
 // screen at most and not over the distance of a reference pixel far beyond
 // it.
@@ -2834,8 +2851,7 @@ static inline int32_t anchoredValue(const Plane &p, int16_t dx, int sh,
 }
 #endif
 
-// The depth plane (8.24) in the record format. `anchor`: see
-// storePrimitive().
+// The depth plane (8.24) in the record format. `anchor`: see anchorOffset().
 static inline void packDepth(const Plane &p, int anchor, PartZ &out) {
   (void)anchor;
 #if SHAPOGFX3D_DEPTH_BITS == 16
@@ -2876,48 +2892,57 @@ static inline void packDepth(const Plane &p, int anchor, PartZ &out) {
 }
 
 #if SHAPOGFX3D_TEXTURE
-// The texture planes in the record format. `anchor`: see storePrimitive().
-// (always inline: left to itself, GCC stops inlining this per-triangle step
-// when other functions of this file grow)
-__attribute__((always_inline)) static inline void packTex(const PlaneSet &ps, int anchor, PartTex &out) {
-  out.tex = ps.tex;
-  out.log2s = ps.log2s;
+// The texture planes p[TEX_PLANES] in the record format. `anchor`: see
+// anchorOffset(). (always inline: left to itself, GCC stops inlining this
+// per-triangle step when other functions of this file grow)
+__attribute__((always_inline)) static inline void packTex(const Plane *p,
+                                                          const TexInfo &tex,
+                                                          int anchor,
+                                                          PartTex &out) {
+  out.tex = tex.tex;
+  out.log2s = tex.log2s;
 #if SHAPOGFX3D_COMPACT_TEX
-  out.log2wh = (uint8_t)(ps.log2w | (ps.log2h << 4));  // sizes below 2^16
+  out.log2wh = (uint8_t)(tex.log2w | (tex.log2h << 4));  // sizes below 2^16
   int sh[3] = {0, 0, 0};
   for (int k = 0; k < TEX_PLANES; k++) {
-    const Plane &p = ps.p[A_T0 + k];
-    sh[k] = gradShift(std::max(absU(p.dx), absU(p.dy)));
+    sh[k] = gradShift(std::max(absU(p[k].dx), absU(p[k].dy)));
   }
   out.shUV = (uint8_t)(sh[0] | (sh[1] << 4));
   out.shW = (uint8_t)sh[2];
   for (int k = 0; k < TEX_PLANES; k++) {
-    const Plane &p = ps.p[A_T0 + k];
-    out.dx[k] = gradRound(p.dx, sh[k]);
-    out.dy[k] = gradRound(p.dy, sh[k]);
-    out.a0[k] = anchoredValue(p, out.dx[k], sh[k], anchor);
+    out.dx[k] = gradRound(p[k].dx, sh[k]);
+    out.dy[k] = gradRound(p[k].dy, sh[k]);
+    out.a0[k] = anchoredValue(p[k], out.dx[k], sh[k], anchor);
   }
 #else
   (void)anchor;
-  out.log2w = ps.log2w;
-  out.log2h = ps.log2h;
-  for (int k = 0; k < TEX_PLANES; k++) out.p[k] = ps.p[A_T0 + k];
+  out.log2w = tex.log2w;
+  out.log2h = tex.log2h;
+  for (int k = 0; k < TEX_PLANES; k++) out.p[k] = p[k];
 #endif
 }
 #endif
 
-// Write the record of a primitive whose header and planes are complete. A
-// smooth primitive whose color gradients do not fit the record is stored
-// flat, in the color of its first vertex.
+// Write the record of a primitive whose header and planes are complete: lines
+// and points, and the triangles of the fixed-point build. A smooth primitive
+// whose color gradients do not fit the record is stored flat, in the color of
+// its first vertex.
+//
+// The triangles of the float build do not come through here:
+// Graphics3D::setupTriangle() writes the same records in place. A change to
+// what a record holds, or to how a value gets into it, has to be made in both.
+// The pack*() functions above are shared.
 void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
                                 bool smooth, bool textured) {
   PartSmooth sm = {};
-  // The anchor of the planes stored with rounded gradients: the reference
-  // column, or the nearest column of the screen when it lies beyond (yMin is
-  // a row of the screen already)
-  const int anchor =
-      std::max(0, std::min((int)screenW_ - 1, refColumn(h))) - refColumn(h);
-  const bool flattened = smooth && !packSmooth(ps, anchor, sm);
+  const int anchor = anchorOffset(refColumn(h), screenW_);
+  bool fits = true;
+  if (smooth) {
+    for (int k = 0; k < 3; k++) {
+      fits = packColor(ps.p[A_R + k], anchor, k, sm) && fits;
+    }
+  }
+  const bool flattened = smooth && !fits;
   if (flattened) smooth = false;
   const bool depth = !(h.layer & LayerId::NO_DEPTH);
   uint8_t *rec = allocRecord(TRI_REC_SIZE[recIndex(depth, smooth, textured)]);
@@ -2939,7 +2964,7 @@ void Graphics3D::storePrimitive(const TriHead &h, const PlaneSet &ps,
       t.g = ps.fg;
       t.b = ps.fb;
     }
-    if constexpr (R::TEXTURED) packTex(ps, anchor, t);
+    if constexpr (R::TEXTURED) packTex(ps.p + A_T0, ps.tex, anchor, t);
   });
   triCount_++;
 }
@@ -2991,25 +3016,21 @@ static void setupHeaders(PrimSetup &prim) {
   prim.rasterFn[0] = (uint8_t)(fn + 1);
   prim.rasterFn[1] = (uint8_t)fn;
   prim.alpha64 = materialAlpha64(mat);
-  prim.log2w = prim.log2h = 0;
-  prim.log2s = TEX_NO_INTERP;
-  if (prim.tex) textureSizes(prim.tex, prim.log2w, prim.log2h, prim.log2s);
+  TexInfo &ti = prim.texInfo;
+  ti = {prim.tex, 0, 0, TEX_NO_INTERP};
+  if (prim.tex) textureSizes(prim.tex, ti.log2w, ti.log2h, ti.log2s);
 }
 
-// Header fields of a triangle other than its geometry, sort key and layer,
-// and the texture of its planes. `smooth`: the vertex colors differ.
-static inline void triangleHeader(TriHead &h, PlaneSet &ps,
-                                  const PrimSetup &prim, bool smooth) {
+// Header fields of a triangle other than its geometry, sort key and layer.
+// `smooth`: the vertex colors differ.
+static inline void triangleHeader(TriHead &h, const PrimSetup &prim,
+                                  bool smooth) {
   h.flags = prim.flags[smooth];
   h.rasterFn = prim.rasterFn[smooth];
   h.alpha64 = prim.alpha64;
 #if SHAPOGFX3D_SHADER
   h.shader = prim.shader;
 #endif
-  ps.tex = prim.tex;
-  ps.log2w = prim.log2w;
-  ps.log2h = prim.log2h;
-  ps.log2s = prim.log2s;
 }
 
 #if SHAPOGFX3D_UNLIT
@@ -3046,31 +3067,53 @@ static inline int16_t referenceColumn(int32_t x) {
 // two triangles sharing an edge compute the same x on every row whatever row
 // each starts it from, and no pixel center falls between them.
 static inline int32_t edgeX(int32_t xs, int32_t ys, int32_t s, int row) {
-  const int64_t oy = (((int64_t)row << FP_SHIFT) + FP_HALF) - ys;
-  return clampFix(xs + (mulFit(s, oy) >> FP_SHIFT), SCREEN_MAX);
+  if constexpr (COORD_BITS <= 12) {
+    // The guard band is 2^13 px, so the offset fits 32 bits. The result does
+    // too for the rows of the edge (its ends are within the guard band); for
+    // other rows, where triangleEdges() asks for an edge that has none, it
+    // wraps, and nothing reads it.
+    const int32_t oy = ((row << FP_SHIFT) + FP_HALF) - ys;
+    const int32_t dx = (int32_t)(arch::mul64(s, oy) >> FP_SHIFT);
+    const int32_t x = (int32_t)((uint32_t)xs + (uint32_t)dx);
+    return x < -SCREEN_MAX ? -SCREEN_MAX : (x > SCREEN_MAX ? SCREEN_MAX : x);
+  } else {
+    const int64_t oy = (((int64_t)row << FP_SHIFT) + FP_HALF) - ys;
+    return clampFix(xs + (mulFit(s, oy) >> FP_SHIFT), SCREEN_MAX);
+  }
 }
 
-// Rows, edges and reference column of a triangle whose vertices (16.16 px,
-// within the guard band) are sorted by y, given the slopes of its edges
-// top->middle, middle->bottom and top->bottom (16.16 px per row, 0 where
-// horizontal). False when it covers no pixel row of the screen.
-__attribute__((noinline)) static bool triangleGeometry(const int32_t *x,
-                                                       const int32_t *y,
-                                                       const int32_t *slopes,
-                                                       int screenH,
-                                                       TriHead &h) {
+// The rows of a triangle whose vertices lie at y0 <= y1 <= y2 (16.16 px,
+// within the guard band): the first and the last whose centers it covers, on
+// the screen, and the first of the edge below the middle vertex. False when
+// there is none.
+static inline bool triangleRows(int32_t y0, int32_t y1, int32_t y2,
+                                int screenH, TriHead &h) {
   // Rows whose centers the triangle covers: ceil(y - 0.5) .. floor(y - 0.5)
   auto ceilRow = [](int32_t v) -> int {
     return (v - FP_HALF + 0xFFFF) >> FP_SHIFT;
   };
-  const int yMin = std::max(ceilRow(y[0]), 0);
-  const int yMax = std::min((int)((y[2] - FP_HALF) >> FP_SHIFT), screenH - 1);
+  const int yMin = std::max(ceilRow(y0), 0);
+  const int yMax = std::min((int)((y2 - FP_HALF) >> FP_SHIFT), screenH - 1);
   if (yMin > yMax) return false;
-  const int yMid = std::max(yMin, std::min(yMax + 1, ceilRow(y[1])));
   h.yMin = (coord_t)yMin;
   h.yMax = (coord_t)yMax;
-  h.yMid = (coord_t)yMid;
+  h.yMid = (coord_t)std::max(yMin, std::min(yMax + 1, ceilRow(y1)));
+  return true;
+}
 
+// Edges and reference column of a triangle whose rows are set, from its
+// vertices sorted by y and the slopes of its edges top->middle,
+// middle->bottom and top->bottom (16.16 px per row, 0 where horizontal).
+// Adds its bit to h.flags. In the fixed-point build a function of its own, like
+// the other steps of that setup (see makeSolver()): inline it would keep its
+// 64-bit temporaries on the stack under the deeper calls.
+#if SHAPOGFX3D_FIXED_POINT
+__attribute__((noinline)) static void triangleEdges(
+#else
+__attribute__((always_inline)) static inline void triangleEdges(
+#endif
+    const int32_t *x, const int32_t *y, const int32_t *slopes, TriHead &h) {
+  const int yMin = h.yMin, yMid = h.yMid;
 #if SHAPOGFX3D_COMPACT_RECORDS >= 2
   // The slopes rounded to 16 significant bits first, and the edges from
   // those. An edge depends on its end points only and starts on the same
@@ -3095,17 +3138,18 @@ __attribute__((noinline)) static bool triangleGeometry(const int32_t *x,
 #else
   TriGeo &g = h.geo.tri;
   for (int k = 0; k < 3; k++) g.slope[k] = slopes[k];
-  g.x[0] = edgeX(x[0], y[0], g.slope[0], yMin);
-  g.x[1] = edgeX(x[1], y[1], g.slope[1], yMid);
-  g.x[2] = edgeX(x[0], y[0], g.slope[2], yMin);
-  h.xa = referenceColumn(g.x[2]);
-  const int32_t longSlope = g.slope[2];
+  g.x[0] = edgeX(x[0], y[0], slopes[0], yMin);
+  g.x[1] = edgeX(x[1], y[1], slopes[1], yMid);
+  const int32_t x2 = edgeX(x[0], y[0], slopes[2], yMin);
+  g.x[2] = x2;
+  h.xa = referenceColumn(x2);
+  const int32_t longSlope = slopes[2];
 #endif
-  // The long edge is on the left when the middle vertex lies to its right
-  if (x[0] + (mulFit(longSlope, (int64_t)y[1] - y[0]) >> FP_SHIFT) < x[1]) {
-    h.flags |= TriFlags::LEFT_LONG;
-  }
-  return true;
+  // The long edge is on the left when the middle vertex lies to its right.
+  // (Its x in the row of the middle vertex: within the guard band)
+  const int64_t d = COORD_BITS <= 12 ? arch::mul64(longSlope, y[1] - y[0])
+                                     : mulFit(longSlope, (int64_t)y[1] - y[0]);
+  if (x[0] + (d >> FP_SHIFT) < x[1]) h.flags |= TriFlags::LEFT_LONG;
 }
 
 // What the setup of every triangle around a projected vertex needs, computed
@@ -3127,15 +3171,27 @@ static constexpr float GUARD = (float)(SCREEN_MAX >> FP_SHIFT) - 2.0f;
 
 static inline void finishVertex(const CachedVertex &v, int screenW, int rowBegin,
                                 int rowEnd, float depthBias) {
-  const float x = v.sv.sx, y = v.sv.sy;
-  const bool inside = std::fabs(x) <= GUARD && std::fabs(y) <= GUARD;
-  v.outside = (uint8_t)((x < 0.0f ? Outside::LEFT : 0) |
-                        (x > (float)screenW ? Outside::RIGHT : 0) |
-                        (y < (float)rowBegin ? Outside::ABOVE : 0) |
-                        (y > (float)rowEnd ? Outside::BELOW : 0) |
-                        (inside ? 0 : Outside::GUARD_BAND));
-  v.x = fixF(x, FIX_ONE, SCREEN_MAX);
-  v.y = fixF(y, FIX_ONE, SCREEN_MAX);
+  // Saturated far outside; a triangle with a vertex beyond the guard band is
+  // clipped, from the float position
+  const int32_t x = roundSat(v.sv.sx * FIX_ONE);
+  const int32_t y = roundSat(v.sv.sy * FIX_ONE);
+  int outside = 0;
+  if ((uint32_t)x > (uint32_t)(screenW << FP_SHIFT)) {
+    outside = x < 0 ? Outside::LEFT : Outside::RIGHT;
+  }
+  if (y < rowBegin * (1 << FP_SHIFT)) {
+    outside |= Outside::ABOVE;
+  } else if (y > rowEnd * (1 << FP_SHIFT)) {
+    outside |= Outside::BELOW;
+  }
+  // (what is beyond the guard band is beyond the screen)
+  constexpr uint32_t G = (uint32_t)GUARD << FP_SHIFT;
+  if (outside && ((uint32_t)x + G > 2 * G || (uint32_t)y + G > 2 * G)) {
+    outside |= Outside::GUARD_BAND;
+  }
+  v.outside = (uint8_t)outside;
+  v.x = x;
+  v.y = y;
   v.attrZ = clampf(v.sv.z + depthBias, -120.0f, 120.0f) * Z_ONE;
 }
 #endif
@@ -3148,80 +3204,285 @@ static inline uint8_t outsideOf(const CachedVertex &a, const CachedVertex &b,
                                 int rowBegin, int rowEnd,
                                 float depthBias) {
   if ((a.outside | b.outside | c.outside) & Outside::UNKNOWN) {
-    for (const CachedVertex *v : {&a, &b, &c}) {
-      if (v->outside & Outside::UNKNOWN)
-        finishVertex(*v, screenW, rowBegin, rowEnd, depthBias);
-    }
+    if (a.outside & Outside::UNKNOWN)
+      finishVertex(a, screenW, rowBegin, rowEnd, depthBias);
+    if (b.outside & Outside::UNKNOWN)
+      finishVertex(b, screenW, rowBegin, rowEnd, depthBias);
+    if (c.outside & Outside::UNKNOWN)
+      finishVertex(c, screenW, rowBegin, rowEnd, depthBias);
   }
   return (uint8_t)((a.outside & b.outside & c.outside & Outside::SCREEN) |
                    ((a.outside | b.outside | c.outside) & Outside::GUARD_BAND));
 }
 
+// Whether a triangle needs interpolated colors: only where those of its
+// vertices differ; the record of a flat one holds one color, that of the
+// first vertex as passed in, instead of three planes
+static inline bool isSmooth(const CachedVertex &a, const CachedVertex &b,
+                            const CachedVertex &c) {
+#if SHAPOGFX3D_GOURAUD
+  return !(a.sv.r == b.sv.r && a.sv.r == c.sv.r && a.sv.g == b.sv.g &&
+           a.sv.g == c.sv.g && a.sv.b == b.sv.b && a.sv.b == c.sv.b);
+#else
+  (void)a, (void)b, (void)c;
+  return false;
+#endif
+}
+
 #if !SHAPOGFX3D_FIXED_POINT
 
+// The float setup of a triangle: Graphics3D::setupTriangle() computes its
+// record in place, in the triangle buffer.
+//
+// There is one implementation of the arithmetic, a template over the kind of
+// vertex it reads: the CachedVertex of the vertex stage (nearly every
+// triangle), or the ClippedVertex of a piece of a triangle that was clipped to
+// the guard band. The setup reads a vertex only through the functions below
+// (posX() .. texPlaneValues()), one of each for either kind, which must return
+// the same quantity in the same unit. To add an attribute to the records:
+//
+//   1. its part of the record (TriRec) and its pack*() function,
+//   2. an accessor here for both kinds of vertex,
+//   3. the member of ClippedVertex, filled in at the corners and interpolated
+//      in emitClipped() -- forgetting this shows only in triangles that reach
+//      thousands of pixels beyond the screen,
+//   4. its planes in setupTriangle(),
+//   5. storePrimitive() and the fixed-point setup below, which make the same
+//      records for lines and points and for the build without an FPU.
+//
+// testClippedAttributes() in test/gfx3d_test.cpp compares the two kinds of
+// vertex, and has to know a new attribute as well.
 namespace detail {
-// A vertex of the float setup: screen position in pixels and in 16.16, and
-// the attributes that are linear in screen space, in the record formats (A_*).
-// Only those the triangle needs are set, except for clipping.
-struct SetupVertex {
-  float x, y;
-  int32_t fx, fy;
-  float a[A_COUNT];
+struct ClippedVertex {
+  float x, y;      // px
+  int32_t fx, fy;  // the same, 16.16
+  float z;         // as CachedVertex::attrZ
+  float rgb[3];    // 0..255
+#if SHAPOGFX3D_TEXTURE
+  float tex[TEX_PLANES];  // as texAttributes() returns them
+#endif
 };
 }  // namespace detail
 
+// Position on the screen in pixels, and in 16.16 (what the edges start from)
+static inline float posX(const CachedVertex &v) { return v.sv.sx; }
+static inline float posX(const ClippedVertex &v) { return v.x; }
+static inline float posY(const CachedVertex &v) { return v.sv.sy; }
+static inline float posY(const ClippedVertex &v) { return v.y; }
+static inline int32_t fixX(const CachedVertex &v) { return v.x; }
+static inline int32_t fixX(const ClippedVertex &v) { return v.fx; }
+static inline int32_t fixY(const CachedVertex &v) { return v.y; }
+static inline int32_t fixY(const ClippedVertex &v) { return v.fy; }
+// Depth in the record format (8.24), biased
+static inline float depthAttr(const CachedVertex &v) { return v.attrZ; }
+static inline float depthAttr(const ClippedVertex &v) { return v.z; }
+// Color channel k, 0..255
+static inline float colorAttr(const CachedVertex &v, int k) {
+  return k == 0 ? v.sv.r : (k == 1 ? v.sv.g : v.sv.b);
+}
+static inline float colorAttr(const ClippedVertex &v, int k) {
+  return v.rgb[k];
+}
+
+#if SHAPOGFX3D_TEXTURE
+// The texture attributes of the three vertices of a triangle in the record
+// format, linear in screen space: out[k][i] is that of plane k at vertex v[i].
+// They depend on all three vertices (the wrapping and the scale of 1/w), but
+// not on their order.
+__attribute__((always_inline)) static inline void texAttributes(
+    const CachedVertex *const *v, const PrimSetup &prim,
+    float (*out)[3]) {
+  // Wrap texture coordinates per triangle to keep them small (subtract the
+  // texture period below the minimum from all three vertices; relative
+  // values are unchanged). Sizes are powers of two.
+  float s[3], t[3];
+  for (int i = 0; i < 3; i++) {
+    s[i] = clampf(v[i]->sv.u, -30000.0f, 30000.0f);
+    t[i] = clampf(v[i]->sv.v, -30000.0f, 30000.0f);
+  }
+  if (!SHAPOGFX3D_SHADER || prim.tex) {  // (a shader's own values stay)
+    const int wPot = 1 << prim.texInfo.log2w;
+    const int hPot = 1 << prim.texInfo.log2h;
+    const float sOff =
+        (float)(floorCoord(std::min({s[0], s[1], s[2]})) & ~(wPot - 1));
+    const float tOff =
+        (float)(floorCoord(std::min({t[0], t[1], t[2]})) & ~(hPot - 1));
+    for (int i = 0; i < 3; i++) {
+      s[i] = clampf(s[i] - sOff, 0.0f, 30000.0f);
+      t[i] = clampf(t[i] - tOff, 0.0f, 30000.0f);
+    }
+  }
+#if SHAPOGFX3D_PERSPECTIVE >= 1
+  // (u/w, v/w, 1/w) are linear in screen space. 1/w is scaled so that its
+  // largest vertex value lies in [2^IW_NORM, 2^(IW_NORM + 1)).
+  const int k = IW_NORM - floatExponent(std::max(
+                              {v[0]->sv.invW, v[1]->sv.invW, v[2]->sv.invW}));
+  const float scale = pow2f(k / 2) * pow2f(k - k / 2);
+  for (int i = 0; i < 3; i++) {
+    const float iw = v[i]->sv.invW * scale;
+    out[0][i] = s[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
+    out[1][i] = t[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
+    out[2][i] = iw;
+  }
+#else
+  for (int i = 0; i < 3; i++) {
+    out[0][i] = s[i] * FIX_ONE;
+    out[1][i] = t[i] * FIX_ONE;
+  }
+#endif
+}
+
+// The same for either kind of vertex: a clipped one carries them along (those
+// of the whole triangle, which its pieces have to share)
+__attribute__((always_inline)) static inline void texPlaneValues(
+    const CachedVertex *const *v, const PrimSetup &prim, float (*out)[3]) {
+  texAttributes(v, prim, out);
+}
+__attribute__((always_inline)) static inline void texPlaneValues(
+    const ClippedVertex *const *v, const PrimSetup &, float (*out)[3]) {
+  for (int k = 0; k < TEX_PLANES; k++) {
+    for (int i = 0; i < 3; i++) out[k][i] = v[i]->tex[k];
+  }
+}
+#endif
+
 // Planes through the attributes of three setup vertices, evaluated at the
-// reference pixel
+// reference pixel, times `scale` (a power of two, so it does not matter where
+// in the calculation it goes)
 struct PlaneSolver {
   float x10, y10, x20, y20, invDet;
   float rx, ry;  // center of the reference pixel minus vertex 0
-  Plane operator()(float a0, float a1, float a2) const {
+  __attribute__((always_inline)) Plane operator()(float a0, float a1, float a2,
+                                                  float scale = 1.0f) const {
     const float d1 = a1 - a0, d2 = a2 - a0;
-    const float dx = (d1 * y20 - d2 * y10) * invDet;
-    const float dy = (d2 * x10 - d1 * x20) * invDet;
+    const float dx = (d1 * y20 - d2 * y10) * (invDet * scale);
+    const float dy = (d2 * x10 - d1 * x20) * (invDet * scale);
     constexpr float LIM = (float)GRAD_LIMIT;
     if (!(std::fabs(dx) < LIM) || !(std::fabs(dy) < LIM)) {
-      return {fixF((a0 + a1 + a2) * (1.0f / 3.0f), 1.0f, INT32_MAX), 0, 0};
+      return {roundSat((a0 + a1 + a2) * scale * (1.0f / 3.0f)), 0, 0};
     }
-    return {fixF(a0 + dx * rx + dy * ry, 1.0f, INT32_MAX),
-            fixF(dx, 1.0f, GRAD_LIMIT), fixF(dy, 1.0f, GRAD_LIMIT)};
+    return {roundSat(a0 * scale + dx * rx + dy * ry), roundSat(dx),
+            roundSat(dy)};
   }
 };
 
-// Geometry and planes of the triangle p0 p1 p2 (any order; within the guard
-// band). False when it covers no pixel row of the screen.
-__attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
-                                                    const SetupVertex *p1,
-                                                    const SetupVertex *p2,
-                                                    int screenH, uint32_t attrs,
-                                                    TriHead &h, PlaneSet &ps) {
-  if (p1->y < p0->y) std::swap(p0, p1);
-  if (p2->y < p1->y) std::swap(p1, p2);
-  if (p1->y < p0->y) std::swap(p0, p1);
-  const float x10 = p1->x - p0->x, y10 = p1->y - p0->y;
-  const float x20 = p2->x - p0->x, y20 = p2->y - p0->y;
-  const float det = x10 * y20 - x20 * y10;
-  if (!(det != 0.0f)) return false;  // a sliver left by clipping
-  const int32_t x[3] = {p0->fx, p1->fx, p2->fx};
-  const int32_t y[3] = {p0->fy, p1->fy, p2->fy};
-  auto slope = [](const SetupVertex *a, const SetupVertex *b) {
-    return b->y > a->y ? fixF((b->x - a->x) / (b->y - a->y), FIX_ONE, SLOPE_MAX)
-                       : 0;
-  };
-  const int32_t slopes[3] = {slope(p0, p1), slope(p1, p2), slope(p0, p2)};
-  if (!triangleGeometry(x, y, slopes, screenH, h)) return false;
+// Compute the record of the triangle a b c (within the guard band) in the
+// triangle buffer; nothing is stored when it covers no pixel row of the
+// screen. `first` is the vertex that gives a flat triangle its color, `sortKey`
+// the key of the whole triangle: both are the same for all pieces of a clipped
+// one.
+//
+// The record is not visible before triCount_ is increased at the end, so an
+// early return has only to put recTop_ back. Out of line, once per kind of
+// vertex: the layout of the record (depth, smooth, textured) is decided at run
+// time, which costs a few branches where eight variants would take 8 times the
+// code. The parts lie where TriRec has them (RecLayoutCheck).
+template <typename V>
+__attribute__((noinline)) void Graphics3D::setupTriangle(
+    const V &a, const V &b, const V &c, const CachedVertex &first,
+    int16_t sortKey, const PrimSetup &prim, bool smooth) {
+  // By y. Two triangles sharing an edge see its ends in the same order and
+  // get the same slope from them, bit for bit: the edge is watertight.
+  const V *p[3] = {&a, &b, &c};
+  if (posY(*p[1]) < posY(*p[0])) std::swap(p[0], p[1]);
+  if (posY(*p[2]) < posY(*p[1])) std::swap(p[1], p[2]);
+  if (posY(*p[1]) < posY(*p[0])) std::swap(p[0], p[1]);
+  const V &v0 = *p[0], &v1 = *p[1], &v2 = *p[2];
 
+  // Everything that can end the setup without a record comes before the
+  // divisions
+  TriHead rows;
+  if (!triangleRows(fixY(v0), fixY(v1), fixY(v2), screenH_, rows)) return;
+  const float x10 = posX(v1) - posX(v0), y10 = posY(v1) - posY(v0);
+  const float x20 = posX(v2) - posX(v0), y20 = posY(v2) - posY(v0);
+  const float det = x10 * y20 - x20 * y10;
+  if (!(det != 0.0f)) return;  // a sliver left by clipping
+
+  const uint8_t layer = layerByte();
+  const bool depth = !(layer & LayerId::NO_DEPTH);
+  const bool textured = prim.textured;
+  uint8_t *const oldTop = recTop_;
+  uint8_t *const rec =
+      allocRecord(TRI_REC_SIZE[recIndex(depth, smooth, textured)]);
+  if (!rec) {  // buffer overflow: drop for this frame
+    triDropped_++;
+    return;
+  }
+
+  // The header
+  TriHead &h = *::new (rec) TriHead;
+  h.yMin = rows.yMin;
+  h.yMax = rows.yMax;
+  h.yMid = rows.yMid;
+  h.sortKey = sortKey;
+  h.layer = layer;
+  triangleHeader(h, prim, smooth);
+  static_assert(SLOPE_MAX == INT32_MAX, "roundSat() limits the slopes");
+  auto slope = [](float dx, float dy) {
+    return dy > 0.0f ? roundSat(arch::divf(dx, dy) * FIX_ONE) : 0;
+  };
+  const int32_t x[3] = {fixX(v0), fixX(v1), fixX(v2)};
+  const int32_t y[3] = {fixY(v0), fixY(v1), fixY(v2)};
+  const int32_t slopes[3] = {
+      slope(x10, y10), slope(posX(v2) - posX(v1), posY(v2) - posY(v1)),
+      slope(x20, y20)};
+  triangleEdges(x, y, slopes, h);
+
+  // The planes
+  const int ref = refColumn(h);
+  const int anchor = anchorOffset(ref, screenW_);
   const PlaneSolver solve = {x10,
                              y10,
                              x20,
                              y20,
-                             1.0f / det,
-                             (float)refColumn(h) + 0.5f - p0->x,
-                             (float)h.yMin + 0.5f - p0->y};
-  for (int k = 0; k < A_COUNT; k++) {
-    if (attrs & (1u << k)) ps.p[k] = solve(p0->a[k], p1->a[k], p2->a[k]);
+                             arch::divf(1.0f, det),
+                             (float)ref + 0.5f - posX(v0),
+                             (float)rows.yMin + 0.5f - posY(v0)};
+  if (depth) {
+    packDepth(solve(depthAttr(v0), depthAttr(v1), depthAttr(v2)), anchor,
+              *::new (rec + sizeof(TriHead)) PartZ);
   }
-  return true;
+  uint8_t *const color = rec + colorPartOffset(depth);
+#if SHAPOGFX3D_GOURAUD
+  if (smooth) {
+    PartSmooth &out = *::new (color) PartSmooth;
+    // Written out for the three channels: GCC keeps a loop over them, with
+    // the selection of the member in it (170 cycles more on an ESP32-S3)
+    const auto channel = [&](int k) __attribute__((always_inline)) {
+      const Plane plane = solve(colorAttr(v0, k), colorAttr(v1, k),
+                                colorAttr(v2, k), FIX_ONE);  // 8.16
+      return packColor(plane, anchor, k, out);
+    };
+    const bool fitsR = channel(0), fitsG = channel(1), fitsB = channel(2);
+    if (!(fitsR && fitsG && fitsB)) {
+      // A gradient too steep for the record: the triangle is a sliver, and
+      // is stored flat instead. That record is a smaller one, so start over.
+      recTop_ = oldTop;
+      setupTriangle(a, b, c, first, sortKey, prim, false);
+      return;
+    }
+  } else
+#endif
+  {
+    PartFlat &out = *::new (color) PartFlat;
+    out.r = color8(first.sv.r);
+    out.g = color8(first.sv.g);
+    out.b = color8(first.sv.b);
+  }
+#if SHAPOGFX3D_TEXTURE
+  if (textured) {
+    float t[TEX_PLANES][3];
+    texPlaneValues(p, prim, t);
+    Plane planes[TEX_PLANES];
+    for (int k = 0; k < TEX_PLANES; k++) {
+      planes[k] = solve(t[k][0], t[k][1], t[k][2]);
+    }
+    const int at =
+        smooth ? texPartOffset<true>(depth) : texPartOffset<false>(depth);
+    packTex(planes, prim.texInfo, anchor, *::new (rec + at) PartTex);
+  }
+#endif
+  triCount_++;
 }
 
 // A vertex of a triangle clipped to the guard band: its position and its
@@ -3252,6 +3513,60 @@ static int clipPolygon(const ClipVertex *in, int n, ClipVertex *out, int axis,
   return m;
 }
 
+// A triangle with a vertex beyond the guard band: clip it to the band in
+// screen space, where every stored attribute is linear, and store the pieces.
+// Out of line, so that its buffers take stack only when they are used.
+__attribute__((noinline)) void Graphics3D::emitClipped(
+    const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
+    int16_t sortKey, const PrimSetup &prim, bool smooth) {
+  // 3 vertices + one per clip plane
+  ClipVertex bufA[7], bufB[7];
+  bufA[0] = {a.sv.sx, a.sv.sy, 0.0f, 0.0f};
+  bufA[1] = {b.sv.sx, b.sv.sy, 1.0f, 0.0f};
+  bufA[2] = {c.sv.sx, c.sv.sy, 0.0f, 1.0f};
+  int n = 3;
+  n = clipPolygon(bufA, n, bufB, 0, 1.0f, GUARD);
+  n = clipPolygon(bufB, n, bufA, 0, -1.0f, GUARD);
+  n = clipPolygon(bufA, n, bufB, 1, 1.0f, GUARD);
+  n = clipPolygon(bufB, n, bufA, 1, -1.0f, GUARD);
+  if (n < 3) return;
+
+#if SHAPOGFX3D_TEXTURE
+  const CachedVertex *const corners[3] = {&a, &b, &c};
+  float tex[TEX_PLANES][3];
+  if (prim.textured) texAttributes(corners, prim, tex);
+#endif
+  // Every member of ClippedVertex, from the values at the corners
+  auto vertexAt = [&](const ClipVertex &cv, ClippedVertex &out) {
+    auto mix = [&cv](float v0, float v1, float v2) {
+      return v0 + (v1 - v0) * cv.w1 + (v2 - v0) * cv.w2;
+    };
+    out.x = cv.x;
+    out.y = cv.y;
+    out.fx = fixF(cv.x, FIX_ONE, SCREEN_MAX);
+    out.fy = fixF(cv.y, FIX_ONE, SCREEN_MAX);
+    out.z = mix(depthAttr(a), depthAttr(b), depthAttr(c));
+    for (int k = 0; k < 3; k++) {
+      out.rgb[k] = mix(colorAttr(a, k), colorAttr(b, k), colorAttr(c, k));
+    }
+#if SHAPOGFX3D_TEXTURE
+    if (prim.textured) {
+      for (int k = 0; k < TEX_PLANES; k++) {
+        out.tex[k] = mix(tex[k][0], tex[k][1], tex[k][2]);
+      }
+    }
+#endif
+  };
+  // As a fan
+  ClippedVertex p[3];
+  vertexAt(bufA[0], p[0]);
+  for (int i = 1; i + 1 < n; i++) {
+    vertexAt(bufA[i], p[1]);
+    vertexAt(bufA[i + 1], p[2]);
+    setupTriangle(p[0], p[1], p[2], a, sortKey, prim, smooth);
+  }
+}
+
 void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
                               const CachedVertex &c, const PrimSetup &prim) {
   if (!a.ok || !b.ok || !c.ok) return;
@@ -3262,162 +3577,31 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   if (area2 == 0.0f) return;
   if (area2 > 0.0f && !(prim.mat->flags & MaterialFlags::DOUBLE_SIDED)) return;
 
-  // Wholly beside, above or below the screen: no record. triangleGeometry()
-  // drops what covers no row of it, but a triangle beside it would be stored
-  // and walked for spans that are all empty
+  // Wholly beside, above or below the screen: no record. triangleRows() drops
+  // what covers no row of it, but a triangle beside it would be stored and
+  // walked for spans that are all empty
   const uint8_t outside =
       outsideOf(a, b, c, screenW_, rowBegin_, rowEnd_, depthBias_);
   if (outside & Outside::SCREEN) return;
 
-  // A vertex beyond the guard band takes the clipping variant
-  if (!(outside & Outside::GUARD_BAND)) {
-    emitTriangleSetup<false>(a, b, c, prim);
+  const int16_t sortKey =
+      sortKeyOf((a.viewZ + b.viewZ + c.viewZ) * (1.0f / 3.0f));
+  const bool smooth = isSmooth(a, b, c);
+  if (outside & Outside::GUARD_BAND) {
+    emitClipped(a, b, c, sortKey, prim, smooth);
   } else {
-    emitTriangleSetup<true>(a, b, c, prim);
-  }
-}
-
-// The setup of a triangle that passed culling. Two out-of-line variants, so
-// that the clip buffers of the rare CLIP one take stack only when used and
-// never on top of the other's frame.
-template <bool CLIP>
-__attribute__((noinline)) void Graphics3D::emitTriangleSetup(
-    const CachedVertex &a, const CachedVertex &b, const CachedVertex &c,
-    const PrimSetup &prim) {
-  // Interpolated color only where the three vertex colors differ; the record
-  // of a flat triangle holds one color instead of three planes
-#if SHAPOGFX3D_GOURAUD
-  const bool smooth =
-      !(a.sv.r == b.sv.r && a.sv.r == c.sv.r && a.sv.g == b.sv.g &&
-        a.sv.g == c.sv.g && a.sv.b == b.sv.b && a.sv.b == c.sv.b);
-#else
-  const bool smooth = false;  // flat shading: the first vertex as passed in
-#endif
-  [[maybe_unused]] const Texture *const tex = prim.tex;
-  const bool textured = prim.textured;
-
-  TriHead h;
-  PlaneSet ps;
-  triangleHeader(h, ps, prim, smooth);
-  h.sortKey = sortKeyOf((a.viewZ + b.viewZ + c.viewZ) * (1.0f / 3.0f));
-  h.layer = layerByte();
-  const bool depth = !(h.layer & LayerId::NO_DEPTH);
-
-  // Flat: the color of the first vertex as passed in
-  ps.fr = color8(a.sv.r);
-  ps.fg = color8(a.sv.g);
-  ps.fb = color8(a.sv.b);
-
-  const CachedVertex *cv[3] = {&a, &b, &c};
-  SetupVertex sv[3];
-  for (int i = 0; i < 3; i++) {
-    const ShadedVertex &v = cv[i]->sv;
-    sv[i].x = v.sx;
-    sv[i].y = v.sy;
-    sv[i].fx = cv[i]->x;
-    sv[i].fy = cv[i]->y;
-    sv[i].a[A_Z] = cv[i]->attrZ;
-    if (CLIP || smooth) {
-      sv[i].a[A_R] = v.r * FIX_ONE;
-      sv[i].a[A_G] = v.g * FIX_ONE;
-      sv[i].a[A_B] = v.b * FIX_ONE;
-    }
-    if (CLIP) {  // (which interpolates all of them)
-      for (int k = A_T0; k < A_COUNT; k++) sv[i].a[k] = 0.0f;
-    }
-  }
-#if SHAPOGFX3D_TEXTURE
-  if (textured) {
-    // Wrap texture coordinates per triangle to keep them small (subtract the
-    // texture period below the minimum from all three vertices; relative
-    // values are unchanged). Sizes are powers of two.
-    float u[3], v[3];
-    for (int i = 0; i < 3; i++) {
-      u[i] = clampf(cv[i]->sv.u, -30000.0f, 30000.0f);
-      v[i] = clampf(cv[i]->sv.v, -30000.0f, 30000.0f);
-    }
-    const int wPot = 1 << ps.log2w;
-    const int hPot = 1 << ps.log2h;
-    const float uOff =
-        (float)(floorCoord(std::min({u[0], u[1], u[2]})) & ~(wPot - 1));
-    const float vOff =
-        (float)(floorCoord(std::min({v[0], v[1], v[2]})) & ~(hPot - 1));
-    if (!SHAPOGFX3D_SHADER || tex) {  // (a shader's own values stay as they are)
-      for (int i = 0; i < 3; i++) {
-        u[i] = clampf(u[i] - uOff, 0.0f, 30000.0f);
-        v[i] = clampf(v[i] - vOff, 0.0f, 30000.0f);
-      }
-    }
-#if SHAPOGFX3D_PERSPECTIVE >= 1
-    // (u/w, v/w, 1/w) are linear in screen space. 1/w is scaled so that its
-    // largest vertex value lies in [2^IW_NORM, 2^(IW_NORM + 1)).
-    const int k = IW_NORM - floatExponent(std::max({a.sv.invW, b.sv.invW, c.sv.invW}));
-    const float scale = pow2f(k / 2) * pow2f(k - k / 2);
-    for (int i = 0; i < 3; i++) {
-      const float iw = cv[i]->sv.invW * scale;
-      sv[i].a[A_T0] = u[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
-      sv[i].a[A_T1] = v[i] * iw * (FIX_ONE / (float)(1u << UW_SHIFT));
-      sv[i].a[A_T2] = iw;
-    }
-#else
-    for (int i = 0; i < 3; i++) {
-      sv[i].a[A_T0] = u[i] * FIX_ONE;
-      sv[i].a[A_T1] = v[i] * FIX_ONE;
-    }
-#endif
-  }
-#endif  // SHAPOGFX3D_TEXTURE
-
-  const uint32_t attrs = attrMask(depth, smooth, textured);
-  if constexpr (!CLIP) {
-    if (setupTriangle(&sv[0], &sv[1], &sv[2], screenH_, attrs, h, ps)) {
-      storePrimitive(h, ps, smooth, textured);
-    }
-  } else {
-    // Clip to the guard band in screen space, where every stored attribute
-    // is linear, and store the pieces
-    // 3 vertices + one per clip plane; the fan's setup vertices reuse the
-    // second buffer once the clipping is done
-    ClipVertex bufA[7];
-    union {
-      ClipVertex bufB[7];
-      SetupVertex p[3];
-    } u;
-    ClipVertex *const bufB = u.bufB;
-    bufA[0] = {sv[0].x, sv[0].y, 0.0f, 0.0f};
-    bufA[1] = {sv[1].x, sv[1].y, 1.0f, 0.0f};
-    bufA[2] = {sv[2].x, sv[2].y, 0.0f, 1.0f};
-    int n = 3;
-    n = clipPolygon(bufA, n, bufB, 0, 1.0f, GUARD);
-    n = clipPolygon(bufB, n, bufA, 0, -1.0f, GUARD);
-    n = clipPolygon(bufA, n, bufB, 1, 1.0f, GUARD);
-    n = clipPolygon(bufB, n, bufA, 1, -1.0f, GUARD);
-    // Fan triangles, their attributes from the weights
-    auto vertexAt = [&](const ClipVertex &cv, SetupVertex &out) {
-      out.x = cv.x;
-      out.y = cv.y;
-      out.fx = fixF(cv.x, FIX_ONE, SCREEN_MAX);
-      out.fy = fixF(cv.y, FIX_ONE, SCREEN_MAX);
-      for (int k = 0; k < A_COUNT; k++) {
-        out.a[k] = sv[0].a[k] + (sv[1].a[k] - sv[0].a[k]) * cv.w1 +
-                   (sv[2].a[k] - sv[0].a[k]) * cv.w2;
-      }
-    };
-    SetupVertex *const p = u.p;
-    vertexAt(bufA[0], p[0]);
-    const uint8_t flags = h.flags;  // setupTriangle() adds geometry flags
-    for (int i = 1; i + 1 < n; i++) {
-      vertexAt(bufA[i], p[1]);
-      vertexAt(bufA[i + 1], p[2]);
-      h.flags = flags;
-      if (setupTriangle(&p[0], &p[1], &p[2], screenH_, attrs, h, ps)) {
-        storePrimitive(h, ps, smooth, textured);
-      }
-    }
+    setupTriangle(a, b, c, a, sortKey, prim, smooth);
   }
 }
 
 #else  // SHAPOGFX3D_FIXED_POINT
+
+// The setup in fixed point. It follows the steps of the float one above
+// (Graphics3D::setupTriangle()) and makes the same records, but through a
+// TriHead and a PlaneSet on the stack and storePrimitive(): on the cores
+// without an FPU it is the arithmetic that costs, and the stack is small. A
+// change to the meaning of an attribute, or to what is culled or stored flat,
+// belongs in both.
 
 namespace detail {
 // A vertex of the fixed-point setup: screen position (16.16 px) and the
@@ -3488,20 +3672,19 @@ __attribute__((noinline)) static void edgeSlopes(const int32_t *x,
 
 // Geometry and planes of the triangle p0 p1 p2 (any order). False when it
 // covers no pixel row of the screen.
-__attribute__((noinline)) static bool setupTriangle(const SetupVertex *p0,
-                                                    const SetupVertex *p1,
-                                                    const SetupVertex *p2,
-                                                    int screenH, uint32_t attrs,
-                                                    TriHead &h, PlaneSet &ps) {
+__attribute__((noinline)) static bool setupTriangleQ(
+    const SetupVertex *p0, const SetupVertex *p1, const SetupVertex *p2,
+    int screenH, uint32_t attrs, TriHead &h, PlaneSet &ps) {
   if (p1->y < p0->y) std::swap(p0, p1);
   if (p2->y < p1->y) std::swap(p1, p2);
   if (p1->y < p0->y) std::swap(p0, p1);
   const int32_t x[3] = {p0->x, p1->x, p2->x}, y[3] = {p0->y, p1->y, p2->y};
+  if (!triangleRows(y[0], y[1], y[2], screenH, h)) return false;
   PlaneSolver solve;
   if (!makeSolver(x, y, solve)) return false;
   int32_t slopes[3];
   edgeSlopes(x, y, slopes);
-  if (!triangleGeometry(x, y, slopes, screenH, h)) return false;
+  triangleEdges(x, y, slopes, h);
   solve.rx = ((int64_t)refColumn(h) * (1 << FP_SHIFT) + FP_HALF) - x[0];
   solve.ry = (((int64_t)h.yMin << FP_SHIFT) + FP_HALF) - y[0];
   for (int k = 0; k < A_COUNT; k++) {
@@ -3528,21 +3711,14 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
   // Wholly beside, above or below the screen: no record (see the float build)
   if (outsideOf(a, b, c, screenW_, rowBegin_, rowEnd_, depthBias_)) return;
 
-    // Interpolated color only where the three vertex colors differ; the record
-    // of a flat triangle holds one color instead of three planes
-#if SHAPOGFX3D_GOURAUD
-  const bool smooth =
-      !(a.sv.r == b.sv.r && a.sv.r == c.sv.r && a.sv.g == b.sv.g &&
-        a.sv.g == c.sv.g && a.sv.b == b.sv.b && a.sv.b == c.sv.b);
-#else
-  const bool smooth = false;  // flat shading: the first vertex as passed in
-#endif
+  const bool smooth = isSmooth(a, b, c);
   [[maybe_unused]] const Texture *const tex = prim.tex;
   const bool textured = prim.textured;
 
   TriHead h;
   PlaneSet ps;
-  triangleHeader(h, ps, prim, smooth);
+  triangleHeader(h, prim, smooth);
+  ps.tex = prim.texInfo;
   // The average in 32 bits (a 64-bit division is a slow library call on a
   // core without an FPU): a quarter of the sum, divided by 3, times 4
   h.sortKey =
@@ -3579,8 +3755,8 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
     // Wrap texture coordinates per triangle to keep them small (subtract the
     // texture period below the minimum from all three vertices; relative
     // values are unchanged). Sizes are powers of two.
-    const int wPot = 1 << ps.log2w;
-    const int hPot = 1 << ps.log2h;
+    const int wPot = 1 << ps.tex.log2w;
+    const int hPot = 1 << ps.tex.log2h;
     const int32_t uOff =
         (std::min({u[0], u[1], u[2]}) >> FP_SHIFT) & ~(wPot - 1);
     const int32_t vOff =
@@ -3617,8 +3793,8 @@ void Graphics3D::emitTriangle(const CachedVertex &a, const CachedVertex &b,
 #endif  // SHAPOGFX3D_TEXTURE
 
   // The vertex stage has clamped the screen coordinates to the guard band
-  if (setupTriangle(&sv[0], &sv[1], &sv[2], screenH_,
-                    attrMask(depth, smooth, textured), h, ps)) {
+  if (setupTriangleQ(&sv[0], &sv[1], &sv[2], screenH_,
+                     attrMask(depth, smooth, textured), h, ps)) {
     storePrimitive(h, ps, smooth, textured);
   }
 }

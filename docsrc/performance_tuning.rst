@@ -144,6 +144,9 @@ The application's own code is slow
     (+2 % of a scene build). Separate members (``x, y, z``) stay in registers.
   - Three or four words are passed in registers by value, but through memory by ``const &`` (7 instructions per call).
   - ``std::max({a, b, c})`` on a wrapper type cost 8 instructions more than on its raw integers; compare the raw values in hot code.
+- **Float divisions on the ESP32 and the ESP32-S3.** GCC calls a function (``__divsf3()``, in the ROM of the ESP32-S3) for each ``/`` on a ``float``: some 25 instructions,
+  the call, and saving the FPU registers in use around it. Multiply by a reciprocal computed once where a divisor repeats, and keep divisions out of inner loops.
+  Writing the same instructions inline (``src/gfx3d/arch/fpu.hpp``) took 3 to 5% off building a scene on the CoreS3, about 90 cycles for the four divisions of a triangle, with identical results.
 
 The code does not fit
 --------------------------------------------------------------------------------
@@ -314,6 +317,17 @@ and a 1-pixel line costs as much as a quad.
   Flat faces with normals of their own share vertices only within a face, so all vertices of a face turned away from the viewer are wasted. Computing the new values
   for every vertex, instead of when the first triangle that faces the viewer needs them, made such a scene 3-4% slower to build (depth3d)
   and saved at most 3% more in SgfxBench.
+- **Update to 1.36.1.** The setup of a triangle writes its record in place instead of preparing it on the stack, multiplies 32-bit instead of 64-bit numbers for the edges,
+  and on the ESP32 and the ESP32-S3 divides inline (see "Float divisions" under "The application's own code is slow" above); the pictures are the same bit for bit.
+  Building the 512 triangles of SgfxBench takes 26 to 34% less time with flat triangles, 29 to 36% less with Gouraud shading and 20 to 22% less with textures:
+  CoreS3 3.68 → 2.44, 4.78 → 3.06 and 5.51 → 4.30 ms, CYD 4.08 → 2.73, 5.28 → 3.40 and 6.09 → 4.73 ms, RP2350 2.85 → 2.11, 3.67 → 2.61 and 4.02 → 3.19 ms,
+  CoreP4X 1.75 → 1.21, 2.36 → 1.55 and 2.68 → 2.14 ms. The update of demo3d on the CoreS3 became 15 to 20% shorter (+1.0 to +1.6 fps).
+  Without an FPU little changes (0.8% fewer instructions).
+  Measured before the change (CoreS3, flat triangles of a grid of 768): of about 2,100 cycles a triangle the vertices took 27%, the three slopes 18%, the depth plane 12%,
+  finishing the vertices, the edges and the copies of the vertices 10% each, writing the record 8%, sorting 3%.
+  Tried on the CoreS3 without a gain: the code of the setup in IRAM (at most 1% with flat triangles, slower with Gouraud shading), and dropping triangles
+  that cover no pixel center before their slopes are computed (2 to 3% slower in models where such triangles are rare).
+  Rounding by ``round.s`` and an approximate reciprocal would save another 4 to 8% of the build, but change pixels here and there; they are left out.
 - **Put the triangles in the order of the vertex cache.** The cache is direct-mapped, so vertices whose numbers share the low bits evict each other.
   ``gltf2cpp`` orders triangles and vertices for it since 1.30.0 ("Vertex Order" in :doc:`tools/gltf2cpp`): convert older headers again.
   A skinned horse of 939 triangles needed 727 vertices computed instead of 1883; in a demo with several such horses on the CoreP4X,
@@ -344,7 +358,7 @@ and a 1-pixel line costs as much as a quad.
   Putting the code of ``putMetaballs()`` into RAM on the RP2350 gained only 2% of the update (8.2 → 8.0 ms).
 - **Cores without an FPU:** ``SHAPOGFX3D_FIXED_POINT=1`` (see above). ``putMetaballs()`` calculates in ``float`` even then.
 - **Know the cost per triangle on the ESP32-P4** (float): in a character bust (an application, 480 x 480) the setup of a visible triangle into its record
-  took about 2,900 cycles, a culled one about 270, and a float vertex shader of some 40 lines about 590 per vertex. Each fur shell (see below) repeats all three.
+  took about 2,900 cycles before 1.36.1, a culled one about 270, and a float vertex shader of some 40 lines about 590 per vertex. Each fur shell (see below) repeats all three.
 
 render() is slow: many small or hidden spans
 --------------------------------------------------------------------------------

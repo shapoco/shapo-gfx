@@ -1053,16 +1053,20 @@ class Graphics3D {
   // where the entries can grow to; the borrower sets recFloor_ to the end of
   // what it uses, and back to nullptr when it is done.
   size_t beginScratch(uint8_t *&mem) const;
-  // Store a primitive whose header and planes are complete (see PlaneSet)
+  // Store a primitive whose header and planes are complete (see PlaneSet):
+  // lines, points and the triangles of the fixed-point build
   void storePrimitive(const detail::TriHead &h, const detail::PlaneSet &ps,
                       bool smooth, bool textured);
-  // Float setup of a culled-in triangle; CLIP: it reaches beyond the guard
-  // band and is clipped to it
-  template <bool CLIP>
-  void emitTriangleSetup(const detail::CachedVertex &a,
-                         const detail::CachedVertex &b,
-                         const detail::CachedVertex &c,
-                         const detail::PrimSetup &prim);
+  // Float setup of a triangle that passed culling into its record (V: a
+  // CachedVertex, or the vertex of a piece of a clipped triangle), and of one
+  // that reaches beyond the guard band, clipped to it
+  template <typename V>
+  void setupTriangle(const V &a, const V &b, const V &c,
+                     const detail::CachedVertex &first, int16_t sortKey,
+                     const detail::PrimSetup &prim, bool smooth);
+  void emitClipped(const detail::CachedVertex &a, const detail::CachedVertex &b,
+                   const detail::CachedVertex &c, int16_t sortKey,
+                   const detail::PrimSetup &prim, bool smooth);
   uint8_t layerByte();  // id of the current layer, opening one if needed
   void unlitVertex(const Vertex &in, const detail::PrimSetup &ps,
                    detail::UnlitVertex &out) const;

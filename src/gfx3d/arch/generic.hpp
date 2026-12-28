@@ -17,6 +17,17 @@ static inline int32_t mulShiftU16(int32_t a, uint32_t b, int sh) {
   return (int32_t)(((int64_t)a * (int64_t)b) >> sh);
 }
 
+// n / d. The setup relies on equal operands giving equal quotients, whichever
+// triangle they come from: that keeps shared edges watertight.
+static inline float divf(float n, float d) { return n / d; }
+
+// v converted towards zero, a value out of range to the nearest that fits (or
+// up to 2^7 below it). A NaN gives some value.
+static inline int32_t truncSat(float v) {
+  constexpr float LIM = 2147483520.0f;  // the largest float below 2^31
+  return (int32_t)(v < LIM ? (v > -LIM ? v : -LIM) : LIM);
+}
+
 // Red and green of an untextured, smoothly shaded RGB565 span: r and g are
 // 8.16 (0..255) stepped by dr and dg per pixel, next() returns
 // (r5 << 11) | (g6 << 5) of the current pixel and steps to the next one

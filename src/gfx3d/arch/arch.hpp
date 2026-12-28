@@ -40,6 +40,7 @@
 #endif
 
 #include "generic.hpp"
+#include "fpu.hpp"
 #if SHAPOGFX_ARCH_SPLIT_MUL64
 #include "split_mul.hpp"
 #endif
@@ -55,6 +56,16 @@ using split::mulShiftU16;
 #else
 using generic::mul64;
 using generic::mulShiftU16;
+#endif
+#ifdef SHAPOGFX3D_ARCH_HAS_DIVF
+using fpu::divf;
+#else
+using generic::divf;
+#endif
+#ifdef SHAPOGFX3D_ARCH_HAS_TRUNC_SAT
+using fpu::truncSat;
+#else
+using generic::truncSat;
 #endif
 #if defined(SHAPOGFX_ARCH_RP2) && SHAPOGFX3D_RP2_INTERP
 using rp2::GouraudRG;
