@@ -15,6 +15,7 @@ Finding the Bottleneck
 - **Measure on the device**, with the camera held on the scenes that matter and a few frames each.
   Instruction counts on a PC do not show flash cache misses, which often dominate on microcontrollers.
 - **3D: compare with SgfxBench**, which gives the triangle and pixel rates of four boards for a simple scene ("Benchmark" in :doc:`samples`).
+  Compare with the triangles nearest in size: on the CoreS3, flat ones reach 41, 70 and 103 thousand per second at 600, 150 and 38 pixels each.
   A scene far below them is likely held back by something other than the renderer's basic speed.
 - **3D: check** ``getStats()`` **first.** Dropped triangles (``triDropped``) and spans (``spanDropped``) mean the arena is too small,
   not that the renderer is slow ("Checking Statistics" in :doc:`gfx3d/graphics3d`).
@@ -412,6 +413,8 @@ render() is slow: many small or hidden spans
 - **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
   and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.
 - **ESP32-S3: place the arena in internal RAM**, not PSRAM: the span lists are walked for every row. grassland3d on the CoreS3 keeps its two 96 KB arenas there.
+  The cost grows with the scene: in SgfxBench it is up to 3% with 512 triangles, but 2048 flat ones, whose arena (about 150 KB) exceeds the 64 KB data cache,
+  run at 52 thousand triangles per second from PSRAM and 103 from internal RAM.
   Allocate them before the strip buffers: after four 10 KB strip buffers the second 96 KB block no longer fit in one piece
   (123 KB were free in total), fell back to PSRAM without an error, and the frame rate dropped from 22-32 to 21-31 fps (4-5%).
   On the ESP32-P4 with its 256 KB L2 cache, arenas in PSRAM were as fast as in internal RAM.

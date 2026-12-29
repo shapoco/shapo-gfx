@@ -334,8 +334,8 @@ Benchmark
 ================================================================================
 
 `SgfxBench <https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench>`__ (``bench/sgfxbench`` of sgfx-examples) measures the 3D renderer on a board:
-the triangle throughput of the whole device, and the fill rate, triangle setup rate and scan conversion rate of one core.
-It compares flat and Gouraud shading, a span shader (a brick wall) and textures, with the arena in SRAM or PSRAM and the texture in SRAM or flash.
+the triangle throughput of the whole device for three sizes of triangles, and the fill rate, triangle setup rate and scan conversion rate of one core.
+It compares flat and Gouraud shading, textures and a span shader (a brick wall), with the arena in SRAM or PSRAM and the texture in SRAM or flash.
 It runs on the M5Stack CoreP4X, M5Stack CoreS3, Cheap Yellow Display and Waveshare RP2350-Touch-LCD-2; its ``README.md`` has the results and explains how they are measured.
 
 Making a new program
