@@ -77,6 +77,8 @@ Drawing is slow on an RP2040 / RP2350 with code and data in flash
   with only the span loops in RAM, and in 55 to 75 ms with all of ``gfx3d.cpp`` (63 KB more, paid for by a smaller arena and strip ring); 4.6-7.7 → 6.9-10.8 fps
   (measured with float shaders; 11 to 16 fps since they compute in ``scalar``, see below).
   The XIP cache hit 93-98% of its reads before and 98-99% after.
+  From flash the speed also depends on where the linker puts the code: the same scene build took 9.3 ms in one version and 15.7 ms in the next,
+  whose build code was the same (an example of sgfx-arduino on the RP2350, everything in flash).
   ``PICO_FLOAT_IN_RAM=1`` (the SDK's soft float wrappers, for float shaders) added about 3% more.
 - **Copy small, often read textures and meshes to RAM.** Everything in flash is read through the 16 KB XIP cache;
   in demo3d, a texture read for every pixel took a quarter of the frame until the scenes' data moved to RAM (:doc:`samples`).
