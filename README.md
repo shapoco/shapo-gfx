@@ -89,15 +89,15 @@ Live demos that run in the browser.
 
 ## Applications
 
+Made something with ShapoGFX? Please show it in [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) on GitHub Discussions,
+or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Small projects and works in progress are welcome.
+
 |Application|Description|
 |:---:|:---|
 |<a href="https://github.com/MikiHiroshi/denryu-corep4x"><img src="docs/image/app-thumb-denryu.png" width="200" alt="DENRYU"></a>|**[DENRYU](https://github.com/MikiHiroshi/denryu-corep4x)**<br>**Author:** [Hiroshi Miki](https://github.com/MikiHiroshi)<br>**Description:** A 64-second real-time 3D show of a dragon that rises from the sea under a red moon and ascends to the sky<br>**Devices:** CoreP4X|
 |<a href="https://ainyan03.github.io/shapogfx-demos/pocket-watch/"><img src="docs/image/app-thumb-pocket-watch.png" width="200" alt="Mechanical Pocket Watch 3D"></a>|**[Mechanical Pocket Watch 3D](https://ainyan03.github.io/shapogfx-demos/pocket-watch/)**<br>**Author:** [AI nyan](https://github.com/ainyan03) owned by [lovyan03](https://github.com/lovyan03)<br>**Description:** Pocket watch demo with a moving mechanism<br>**Devices:** ESP32, ESP32-S3, ESP32-P4|
 |<a href="https://github.com/shapoco/sgfx-playground"><img src="docs/image/app-thumb-sgfx-playground.png" width="200" alt="ShapoGFX Playground"></a>|**[ShapoGFX Playground](https://github.com/shapoco/sgfx-playground)**<br>**Author:** Shapoco<br>**Description:** A collection of samples that use ShapoGFX<br>**Devices:** RP2xxx series, ESP32 series, and more|
 |<a href="https://github.com/shapoco/devour-sphere"><img src="docs/image/app-thumb-devour-sphere.png" width="200" alt="Devour Sphere"></a>|**[Devour Sphere](https://github.com/shapoco/devour-sphere)**<br>**Author:** Shapoco<br>**Description:** 3D shooter<br>**Devices:** RP2xxx series, ESP32 series, and more|
-
-Made something with ShapoGFX? Please show it in [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) on GitHub Discussions,
-or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Small projects and works in progress are welcome.
 
 ## Installation and usage
 

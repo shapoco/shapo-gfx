@@ -83,15 +83,15 @@ C++ コードに変換してインポートできるため、
 
 ## アプリケーション例
 
+ShapoGFX で何か作ったら、GitHub Discussions の [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) でぜひ見せてください。
+X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。小さな作品や作りかけのものも歓迎します。
+
 |アプリケーション|説明|
 |:---:|:---|
 |<a href="https://github.com/MikiHiroshi/denryu-corep4x"><img src="docs/image/app-thumb-denryu.png" width="200" alt="DENRYU"></a>|**[DENRYU](https://github.com/MikiHiroshi/denryu-corep4x)**<br>**作者:** [Hiroshi Miki](https://github.com/MikiHiroshi)<br>**説明:** 赤い月の海から現れた龍が天へ昇る、64 秒のリアルタイム 3D ショー<br>**対応デバイス:** CoreP4X|
 |<a href="https://ainyan03.github.io/shapogfx-demos/pocket-watch/"><img src="docs/image/app-thumb-pocket-watch.png" width="200" alt="Mechanical Pocket Watch 3D"></a>|**[Mechanical Pocket Watch 3D](https://ainyan03.github.io/shapogfx-demos/pocket-watch/)**<br>**作者:** [AI nyan](https://github.com/ainyan03) owned by [lovyan03](https://github.com/lovyan03)<br>**説明:** 可動ギミック付き懐中時計デモ<br>**対応デバイス:** ESP32, ESP32-S3, ESP32-P4|
 |<a href="https://github.com/shapoco/sgfx-playground"><img src="docs/image/app-thumb-sgfx-playground.png" width="200" alt="ShapoGFX Playground"></a>|**[ShapoGFX Playground](https://github.com/shapoco/sgfx-playground)**<br>**作者:** Shapoco<br>**説明:** ShapoGFX を使ったサンプル集<br>**対応デバイス:** RP2xxx シリーズ, ESP32 シリーズ, 他|
 |<a href="https://github.com/shapoco/devour-sphere"><img src="docs/image/app-thumb-devour-sphere.png" width="200" alt="Devour Sphere"></a>|**[Devour Sphere](https://github.com/shapoco/devour-sphere)**<br>**作者:** Shapoco<br>**説明:** 3D シューティングゲーム<br>**対応デバイス:** RP2xxx シリーズ, ESP32 シリーズ, 他|
-
-ShapoGFX で何か作ったら、GitHub Discussions の [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) でぜひ見せてください。
-X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。小さな作品や作りかけのものも歓迎します。
 
 ## インストール・使用方法
 
