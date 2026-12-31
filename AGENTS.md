@@ -205,7 +205,7 @@ shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D
   SRAM or PSRAM works and one in the LP SRAM (`0x5010xxxx`) faults; ESP-IDF hands
   that memory out as internal heap once the rest is used up, so create drawing tasks
   early or give them a stack from `MALLOC_CAP_INTERNAL` (`xTaskCreateStatic()`).
-  The library is built with ESP-IDF 5.5.4 (5.5.1 was reported to reject the P4's
+  The library is built with ESP-IDF 6.1.1 (5.5.1 was reported to reject the P4's
   PIE instructions). Details: "ESP-IDF version and the memory of drawing tasks" in
   `docsrc/intro/getting_started.rst`.
 - A full-screen frame buffer is usually not needed and often does not fit.

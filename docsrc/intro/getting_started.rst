@@ -127,16 +127,16 @@ assembler of the ESP-IDF in use must know.
 ESP-IDF version
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The library is built and run with ESP-IDF 5.5.4. ESP-IDF 5.5.1 was reported to reject the
+The library is built and run with ESP-IDF 6.1.1, and also builds with 5.5.7. ESP-IDF 5.5.1 was reported to reject the
 ESP32-P4's instructions; with an older ESP-IDF set ``CONFIG_SHAPOGFX_PIE=n``.
 
 ESP32-P4 chip revision
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ESP-IDF 5.5 releases differ in the chip revision they build for by default
+ESP-IDF releases differ in the chip revision they build for by default
 (``CONFIG_ESP32P4_REV_MIN_*``). An image for revisions below v3 does not start on a v3 chip (the CoreP4X has
 v3.2): the screen stays dark and the USB serial port does not come up. Check which revision the board has
-(``esptool.py chip_id`` prints it) and set the minimum in ``sdkconfig.defaults``.
+(``esptool chip-id`` prints it) and set the minimum in ``sdkconfig.defaults``.
 
 Stack of a task that draws
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -125,7 +125,7 @@ up. Give a task that draws a stack from `MALLOC_CAP_INTERNAL` allocated early
 (`xTaskCreateStatic()`), or turn that option off; `SHAPOGFX_PIE` 0 avoids the
 extension altogether. The ESP32-S3 has not been checked the same way (its RTC FAST
 memory is added to the heap under the same option). The assembler must know the
-extension: the kernels were built with ESP-IDF 5.5.4, and ESP-IDF 5.5.1 was reported
+extension: the kernels are built with ESP-IDF 6.1.1 (before: 5.5.4), and ESP-IDF 5.5.1 was reported
 to reject the P4's instructions; with an older ESP-IDF set `SHAPOGFX_PIE` 0.
 
 ## Platform notes
