@@ -91,7 +91,8 @@ long; an application rarely needs it.
    buffer that is sent to the panel while the next one is drawn. The drawing code is
    therefore called several times per frame, each time clipped to other rows. It must
    draw the same picture every time: compute everything that changes in the update, and
-   only read it while drawing.
+   only read it while drawing. (A slit scan, which shows other rows at another moment,
+   breaks this rule on purpose: see the recipes.)
 2. **2D:** point a `Graphics2D` at the strip (`setTarget()`), translate by `-y` of the
    strip, and issue the drawing calls in screen coordinates. Clipping does the rest.
 3. **3D:** `beginScene()` ... `endScene()` once per frame builds the scene (all vertex
@@ -124,6 +125,7 @@ transparency from a key color.
 | Drops, slime or liquid metal that flows together (metaballs) | Fill an array of `Metaball` (radius 0: element not in use) and call `putMetaballs()` in every frame, early in the scene: it works in the free part of the triangle buffer and makes its mesh coarser where that is small |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
 | A 3D scene with more triangles than the arena holds (`Stats::triDropped` > 0) and no fast memory to enlarge it | Build and render it in bands with `setBuildRows()`, repeating the scene's calls per band; convert large meshes with `bin/gltf2cpp --clusters 32` ("Example: Building in Bands" in `docsrc/gfx3d/graphics3d.rst`) |
+| Rows of the screen that show different moments (slit scan, a figure twisted by time), or a camera that changes down the screen | Build a scene of its own for every few rows with `setBuildRows()`, posed as a function of the time of those rows; no past frame is stored ("Example: A Different Scene in Every Band" in `docsrc/gfx3d/graphics3d.rst`) |
 | A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
 | What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |
 | 2D over 3D | In each strip: `render()` first, then the `Graphics2D` calls |

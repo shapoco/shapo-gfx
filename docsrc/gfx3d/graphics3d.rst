@@ -397,6 +397,43 @@ from an atomic counter. The renderers share only constant data. More bands than 
 A depth map is drawn again for every band; with two renderers each needs a map of its own. ``putMetaballs()`` chooses its cell size by the free
 memory, so in a small arena its surface may differ from band to band.
 
+.. _different-scene-per-band:
+
+Example: A Different Scene in Every Band
+================================================================================
+
+The bands of a frame normally show the same scene, but nothing requires it: each band is a complete scene of its own, and no band knows
+about the others. If the scene is built for another moment in every band, the picture becomes a slit scan, in which the top of the screen
+shows the present and the bottom the past. With a frame buffer this takes a history of past frames; here it takes only an animation that can be computed for any time.
+
+.. code-block:: cpp
+
+   constexpr int BAND_H = 8;
+   constexpr float SECONDS_PER_ROW = 2.0f / H;     // the bottom of the screen is 2 seconds behind
+
+   void drawSlitScan(g3::Graphics3D &g3d, float now) {
+     for (int y = 0; y < H; y += BAND_H) {
+       const float t = now - SECONDS_PER_ROW * (y + BAND_H * 0.5f);  // the moment of the band's middle row
+       g3d.setBuildRows(y, BAND_H);
+       buildScene(g3d, t);                         // everything that moves, posed for the time t
+       g3d.beginRender();
+       g3d.render(0, y, W, BAND_H, fb, 0, y);
+       g3d.endRender();
+     }
+   }
+
+This draws into a frame buffer, but it works the same with strip buffers, as each band is rendered once and only needs the rows it covers.
+The scene must be a function of ``t`` alone: no state may be advanced while drawing, because the bands of one frame go back in time and
+two cores may build them in any order. ``now`` is read once per frame.
+
+Within a band all rows show the same moment, so a moving edge has a step at every boundary between two bands. Shorter bands make the steps smaller, and one row per
+band is exact, but every band costs a whole ``buildScene()``. Skip what cannot reach the rows of the band before computing its
+vertices, and remember that at another moment an object may be elsewhere on the screen. Where that is not enough, compute the vertices yourself
+and move each along its velocity to the moment of the row it lies on, so that the bands join smoothly.
+
+The same loop gives other effects when something else depends on the row: the camera's angle, a light, or the state of a model that changes its shape
+down the screen.
+
 Example: Streaming Strips
 ================================================================================
 

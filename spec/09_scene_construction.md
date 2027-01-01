@@ -89,6 +89,11 @@ Rows outside the band lack triangles and must not be rendered. Exceptions and co
   band; where that is short the bands may not fit together.
 - `getStats()` tells about the band last built.
 
+Nothing is carried over from one band to the next, so an application may also build a
+different scene in each, such as the moment that belongs to those rows (a slit scan). The
+bands are then not the picture of one scene, and it is up to the application how they fit
+together.
+
 ## Shapes
 
 The shape functions generate geometry on the fly and feed it to `putPrimitive()`:
