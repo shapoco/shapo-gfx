@@ -55,16 +55,12 @@ Vertex / VertexBuffer
 A ``VertexBuffer`` can hold either 36-byte ``Vertex`` or 16-byte ``PackedVertex`` elements.
 Packed vertex coordinates have the precision of the primitive's bounding box divided into 65534 steps, and normals are
 unit length within about 1% error; both are well finer than the resolution of the output format.
-Decoding happens only once per vertex (absorbed by the vertex cache), so the benefit is in flash usage.
+Decoding costs little; the benefit is in flash usage.
 ``bin/gltf2cpp --vertex-format packed`` outputs this format
 (:doc:`../tools/gltf2cpp`).
 
-Whichever format a ``VertexBuffer`` points to, it carries ``packed``, ``fixed``, the scale and offset, ``tangents`` and ``weights``,
-so it is 48 bytes on a 32-bit target (8 bytes for just a pointer and a count).
-Buffers using ``Vertex`` pay these extra 40 bytes,
-and packed vertices save 20 bytes per vertex.
-With 2 or more vertices per primitive packing is smaller,
-but the gain is small for models with many primitives of only a few vertices.
+Packed vertices save 20 bytes per vertex.
+The ``VertexBuffer`` itself is 48 bytes on a 32-bit target with either format, so the saving is small in models with many primitives of only a few vertices.
 
 A buffer with ``weights`` is a skinned one: with ``SHAPOGFX3D_SKIN`` its vertices are moved by the joint matrices
 of ``setSkin()`` as they are fetched (see "Skinning" below and :doc:`rig`). Without the option, or without matrices,
@@ -101,7 +97,7 @@ Material
      const Texture *normalMap = nullptr;  // tangent-space normal map (optional). For custom shaders only
    };
 
-``alphaCutoff`` / ``wrap`` / ``shininess`` occupy what used to be padding, and the renderer does not read them
+``alphaCutoff`` / ``wrap`` / ``shininess`` are reserved members, which the renderer does not read
 ("Reserved for Future Extensions" in :doc:`scene`).
 
 ``normalMap`` is glTF's ``normalTexture`` (x along the tangent, y along the bitangent, z out of the surface,
@@ -141,8 +137,6 @@ For points and lines, see "Points and Lines" in :doc:`concepts`.
      const MeshCluster *clusters = nullptr;  // TRIANGLES only; nullptr: none
      uint16_t clusterCount = 0;
    };
-
-``flags`` occupies what used to be padding, and ``indexCount`` was moved next to it. The struct is 24 bytes on a 32-bit target.
 
 .. _mesh-clusters:
 
@@ -257,15 +251,11 @@ Matrix j takes a vertex from the bind pose of the mesh to the space of the curre
 world transform times its inverse bind matrix, which ``rig::Instance::put()`` sets for you. At most ``SHAPOGFX3D_SKIN_JOINTS``
 (64 by default, 1 to 256) matrices are used.
 
-The vertices are moved when they are fetched, before the vertex stage, so the vertex cache keeps the result and lighting,
-vertex shaders and depth maps all see the moved vertex. Each position and normal is transformed by the weighted sum of the
-upper 3 x 4 of its joints' matrices, and the normal is made unit length again. A weight on a joint at or beyond ``count``
-is dropped and the others are scaled up to make up for it. The fixed-point vertex stage does the same with Q18 matrices,
-which it converts into the arena at the first skinned primitive after ``setSkin()`` (48 bytes per joint).
+Lighting, vertex shaders and depth maps all see the moved vertex. A weight on a joint at or beyond ``count``
+is dropped and the others are scaled up to make up for it. A build with ``SHAPOGFX3D_FIXED_POINT`` takes 48 bytes of the arena per joint.
 
 The array is read by ``putPrimitive()`` only, so it needs to stay valid until the primitives are put, not until ``render()``.
-It is not saved by ``pushState()``; ``beginScene()`` clears it. The cost is per vertex fetched, not per pixel: in the float
-build about 12 multiply-adds per joint for the blend and 18 for the transform, plus a normalization.
+It is not saved by ``pushState()``; ``beginScene()`` clears it. The cost is per vertex, not per pixel.
 
 Lights and Background
 --------------------------------------------------------------------------------
@@ -322,6 +312,16 @@ Example: Band Rendering and Statistics
      lcd.writeAsync(0, y, band);
    }
    g3d.endRender();
+
+Checking Statistics
+--------------------------------------------------------------------------------
+
+.. code-block:: cpp
+
+   g3::Stats st = g3d.getStats();
+   if (st.triDropped || st.spanDropped) {
+     // arena too small: enlarge it or simplify the scene
+   }
 
 Example: Dual Core
 ================================================================================
@@ -474,13 +474,3 @@ instead of two tall ones, sent to the panel in order while the cores draw on. Ea
 
 ``user`` is passed to the hooks. What an underlay draws shows where no primitive covers it only with ``disableClear()``.
 The picture is the same as that of ``render()``.
-
-Checking Statistics
---------------------------------------------------------------------------------
-
-.. code-block:: cpp
-
-   g3::Stats st = g3d.getStats();
-   if (st.triDropped || st.spanDropped) {
-     // arena too small: enlarge it or simplify the scene
-   }

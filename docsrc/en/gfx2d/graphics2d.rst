@@ -13,7 +13,7 @@ Overview
 - All colors are ``Color`` (ARGB8888). How a color is applied is determined by the state's blend mode and opacity (``setBlend()``);
   with the default (``ALPHA``, 255), an alpha of 255 overwrites, 0 draws nothing, and anything in between blends.
 - Coordinates pass through the state's transform matrix (``setTransform()`` etc.) and are then clipped by the clip rectangle (the whole target surface by default).
-- No memory is allocated. ``pushState()`` and some transformed shapes use the arena passed to ``init()``.
+- No memory is allocated dynamically. ``pushState()`` and some transformed shapes use the arena passed to ``init()``.
   Without an arena, everything except ``pushState()`` can still be drawn.
 
 .. code-block:: cpp
@@ -48,8 +48,7 @@ Memory and state
 
 Scratch memory is used for polygons with more than 12 edges (24 bytes per edge), for subdividing the corners of rotated rounded rectangles finely,
 and for the edge and coverage buffers of vector drawing (:doc:`vg`).
-When it runs short, polygons recompute all edges from the vertices on every row (slower but with the same result), rounded rectangles approximate each corner with 4 segments,
-and paths are drawn with coarser curves or in parts.
+When it runs short, polygons are drawn more slowly (with the same result), and the corners of rotated rounded rectangles and the curves of paths become coarser.
 
 Target surface and clip
 ================================================================================
@@ -83,12 +82,11 @@ Perspective transforms are not possible.
    "``bool fromTarget(const vec2f &p, vec2f &out) const``", "Target pixel coordinates to drawing-function coordinates. Returns false if the transform matrix is not invertible (``out`` is unchanged)"
    "``TransformKind transformKind() const``", "Kind of matrix: ``IDENTITY`` / ``TRANSLATE`` (translation only) / ``SCALE`` (scaling, mirroring and translation) / ``AFFINE`` (includes rotation or shear)"
 
-The kind of matrix is determined once when it changes, and drawing functions choose their code path by it.
+The kind of matrix determines how things are drawn.
 
-- ``IDENTITY`` / ``TRANSLATE`` draw with the same code as without a transform matrix (just adding an integer offset to integer coordinates).
-  Fractional translation is rounded to pixels.
-- ``SCALE`` draws rectangles, ellipses and images still axis-aligned, as rectangles with corners rounded to pixels.
-- ``AFFINE`` draws rectangles as polygons, ellipses as general ellipses and images as affine mappings.
+- ``IDENTITY`` / ``TRANSLATE``: as fast as without a transform matrix. Fractional translation is rounded to pixels.
+- ``SCALE``: rectangles, ellipses and images stay axis-aligned, with their corners rounded to pixels.
+- ``AFFINE``: rotation and shear apply to rectangles, ellipses, images and text alike.
 - Sine components below 1e-6 left over from rotations by multiples of π are ignored (a 180° rotation is treated as ``SCALE``).
 
 Coordinate conventions:
@@ -154,8 +152,6 @@ Ellipses and circles
 ================================================================================
 
 An ellipse is inscribed in the given rectangle. Its outline is a closed 1-pixel-wide line consistent with the fill.
-Axis-aligned ellipses (up to translation and scaling) compute each row's width with an integer square root (on cores with an FPU,
-``SHAPOGFX2D_FPU_SQRT`` seeds it with ``sqrtf()`` and corrects to the same integer).
 
 .. csv-table::
    :header: "Member", "Description"
@@ -219,8 +215,7 @@ Overlaying ``fillRing(r, t)`` and ``fillEllipse()`` of the inner rectangle match
 - As in ``fillSector()``, angles are parametric angles of the outer ellipse. The cuts are straight lines from the center, so
   ring sectors sharing an angle neither overlap nor leave gaps. ``fillRingSector()`` matches
   ``fillSector()`` minus the inner ellipse.
-- With ``setAntialias(true)``, it is filled as an even-odd path of the outer and inner ellipses (a sector is one loop tracing the outer arc, the cut and the inner arc in reverse).
-  Without an arena the hole remains, but curves become coarser.
+- With ``setAntialias(true)`` and no arena, the curves become coarser.
 
 .. code-block:: cpp
 
@@ -250,13 +245,11 @@ Lines and polygons
    "``void fillPolygon(const vec2i *points, int count, Color)`` / ``vec2f`` version", "Filled polygon (even-odd rule, up to 32 intersections per scanline)"
    "``void fillTriangle(x0, y0, x1, y1, x2, y2, Color)`` / ``fillTriangle(const vec2f &, const vec2f &, const vec2f &, Color)`` / ``drawTriangle(...)``", "Filled / outlined triangle"
 
-- Line segments are walked along the major axis in 16.16 fixed point, and parts outside the clip range are cut off before walking. Consecutive pixels on the same row are filled together as a span.
 - Polygon vertices refer to pixels just like line segment endpoints, and edges pass through the centers of the vertex pixels
   (with a transform matrix, the center of the pixel that the transformed vertex center lands in, as in ``drawLine()``).
   Pixels whose centers are inside are filled (on an edge, only on the left and top edges), so the fill does not stick out of
   the outline drawn by ``drawPolygon()`` with the same vertices. A polygon whose vertices are the rectangle corners ``(x, y)``-``(x + w, y + h)`` fills the pixels of ``Rect{x, y, w, h}``.
-- Each edge does one division on its first row and is then walked exactly with an integer DDA, so an edge shared by two polygons lands on the same columns in both,
-  with no gap or overlap.
+- An edge shared by two polygons lands on the same columns in both, with no gap or overlap.
 
 Images
 ================================================================================
@@ -282,30 +275,24 @@ The blend mode, opacity and color key come from the state, and position and size
 - Given ``polygon``, only the part of ``src`` inside the convex polygon is drawn. The vertices are x, y pairs in image pixel coordinates
   with the top left of ``src`` as the origin (texel corners; winding direction does not matter), 3 to ``IMAGE_POLYGON_MAX`` (16) of them.
   A target pixel is drawn when the source point corresponding to its center is inside both ``src`` and the polygon (edges included).
-  It is always drawn by the affine mapping path regardless of the transform matrix (also effective with ``SHAPOGFX2D_TRANSFORM=0``). With fewer than 3 vertices
+  It works with any kind of transform matrix (also with ``SHAPOGFX2D_TRANSFORM=0``). With fewer than 3 vertices
   there is no polygon (same as the call above); with too many vertices or a polygon of zero area, nothing is drawn.
-  For sprites with a lot of transparent margin, the margin pixels also cost scanning and alpha tests, so drawing with a polygon around the opaque part
-  is faster by that much (``rig`` draws its parts this way; the polygons are made by dbones2cpp).
+  For sprites with a lot of transparent margin, the margin pixels cost time too, so drawing with a polygon around the opaque part
+  is faster by that much.
 
-The code path depends on how much processing is needed.
+The speed depends on how much processing is needed. The cost per pixel grows in this order:
 
-.. csv-table::
-   :header: "Condition", "Processing"
+1. Translation only, copy within the same 16-bit format (``NONE``, or ``ALPHA`` 255 for an image without alpha)
+2. Translation only, no color key (format conversion, blending of ARGB4444 sprites, etc.)
+3. Scaling (``dst`` given, or a ``SCALE`` transform matrix), or with a color key
+4. Rotation or shear (``AFFINE``)
 
-   "Translation only, copy within the same 16-bit format (``NONE``, or ``ALPHA`` 255 for an image without alpha)", "``memcpy`` per row"
-   "Translation only, no color key", "Row loops per format pair (conversion, ARGB4444 sprite blending, same-format blending with opacity). Anything else (additive, etc.) goes through ``Color`` in units of 64 pixels"
-   "Scaling (``dst`` given, or a ``SCALE`` transform matrix), or with a color key", "Integer DDA per axis. When enlarging, each source pixel writes its run of target pixels with ``fill()`` (copy, copy with color key, ARGB4444 sprite)"
-   "Rotation / shear (``AFFINE``)", "Affine mapping. The inverse transform is computed once (in integers on cores without an FPU, via ``SHAPOGFX2D_FIXED_POINT``), each row is exactly cropped in 16.16 fixed point to the range that stays inside the image, and then each pixel steps ``u += du``, ``v += dv`` (no per-pixel range check)"
+With a transform matrix, note the following.
 
-- With a ``SCALE`` transform matrix, the image corners are rounded to pixels by the same rule as areas and drawn as scaling into that rectangle.
+- With a ``SCALE`` matrix, the image corners are rounded to pixels by the same rule as areas and the image is scaled into that rectangle.
   It covers the same pixels as ``fillRect()`` under the same transform.
-- With affine mapping, images wider or taller than 16384 pixels and transforms that shrink by more than 1/4096 draw nothing
-  (a limit to keep the fixed-point values in 32 bits).
-- A polygon narrows the row range further. Each edge is a half-plane in source coordinates and on one row it is a linear bound on the column,
-  so at call time each edge's (bound column on the first row, change per row) is computed, and each row costs one multiply-add and
-  two roundings per edge (float; the rectangle cropping guarantees nothing goes outside the image).
-- On RP2040 / RP2350, ``SHAPOGFX2D_RP2_INTERP`` (enabled by default) makes affine mapping of 16-bit images with a power-of-two stride
-  (ARGB4444 / RGB565 sprites of width 16 / 32 / 64, etc.) look up pixels with the SIO interpolator ``interp0``.
+- With an ``AFFINE`` matrix, images wider or taller than 16384 pixels and transforms that shrink to less than 1/4096 draw nothing.
+- On RP2040 / RP2350, drawing a rotated or sheared 16-bit image may use the SIO interpolator ``interp0`` (``SHAPOGFX2D_RP2_INTERP``, enabled by default).
   ``interp0`` is saved and restored during the call, so do not use ``interp0`` from interrupt handlers in the meantime.
 
 .. code-block:: cpp
@@ -359,9 +346,8 @@ are opaque. Where the image is transparent, nothing is written regardless of the
 Intended for uses such as flashing a damaged character white or casting a shadow.
 
 The overloads are the same as ``drawImage()`` (including the polygon version), and the transform matrix, blend mode, opacity, color key,
-clip and anti-aliasing all apply just as in ``drawImage()``. The code paths are shared too:
-the color is converted into blend form only once per opacity level, and each pixel just looks up its level, so
-it is about as fast as ``drawImage()`` of an ARGB4444 sprite (one shift and one branch per transparent pixel).
+clip and anti-aliasing all apply just as in ``drawImage()``.
+It is about as fast as ``drawImage()`` of an ARGB4444 sprite.
 
 .. code-block:: cpp
 
@@ -379,7 +365,7 @@ Text
 .. csv-table::
    :header: "Member", "Description"
 
-   "``void setFont(Font font)`` / ``Font font() const``", "Sets the font (either ``&gfxFont`` or ``&lvFont`` can be passed; computes the ascent and line box height). Passing an unusable LVGL font results in no font"
+   "``void setFont(Font font)`` / ``Font font() const``", "Sets the font (either ``&gfxFont`` or ``&lvFont`` can be passed). Passing an unusable LVGL font results in no font"
    "``static size_t glyphScratchBytes(Font font)``", "Scratch memory needed to expand the largest glyph of an LVGL font (0 for GFXfont). A guide for the argument of ``arenaBytes()``"
    "``static size_t glyphScratchBytes(Font font, int outlineWidth, int shadowX = 0, int shadowY = 0)``", "The same for text with an outline and a shadow drawn under a scale or rotation (the effect of a glyph is expanded into the arena, for GFXfonts too)"
    "``void setTextColor(Color fg, Color bg = Colors::TRANSPARENT)``", "Foreground and background colors. If the background is not ``TRANSPARENT``, glyph boxes are filled with it"
@@ -430,8 +416,7 @@ Metrics are in the units of the coordinates passed to drawing functions (before 
 Use ``deviceCharMetrics()`` / ``deviceTextMetrics()`` only when you need the size on the target surface
 (they involve float arithmetic such as square roots to find the lengths of the transform matrix's axes).
 
-The cursor is **the top left of the line box**. For a GFXfont, ``setFont()`` finds the maximum height above the baseline (ascent) and
-the box height over all glyphs (for LVGL fonts, directly from ``line_height`` and ``base_line``), and glyphs are placed relative to the baseline.
+The cursor is **the top left of the line box**. The line box is tall enough for every glyph of the font (for LVGL fonts, the font's own ``line_height``).
 With this convention, passing the same ``y`` after switching fonts aligns the tops. Scaling and rotation are done with the transform matrix (there is no integer scale setting).
 
 Strings are interpreted as UTF-8 (built with ``SHAPOGFX2D_UNICODE=0``, one byte is one character). Bytes invalid as UTF-8 are
@@ -451,7 +436,7 @@ which costs as many glyph passes as offsets and blends a translucent rim several
 - ``drawString()`` draws the whole string one layer at a time: the shadows, then the outlines, then the glyphs. An outline therefore never covers the next glyph.
 - The outline does not touch the glyph's opaque pixels, and an antialiased glyph's edge is blended over it. The shadow is not drawn under the glyph or the opaque outline.
 - Untransformed text needs no memory. Under a scale or rotation each glyph's effect is expanded into the arena; size it with
-  ``glyphScratchBytes(font, width, dx, dy)``. Without the room, the glyph is drawn at every offset instead.
+  ``glyphScratchBytes(font, width, dx, dy)``. Without the room, the glyph is drawn at every offset instead, which is slower.
 - A string that lies wholly outside the clip rows (with the effects' margins) only moves the cursor, so a label drawn into every strip of a frame costs little in the other strips.
 
 .. code-block:: cpp
@@ -483,11 +468,10 @@ Vector graphics
 For ``fillPath()`` / ``strokePath()`` / ``drawPath()`` / ``strokePolyline()``, which fill paths (lines and Bézier curves) with brushes (solid colors and gradients)
 and stroke them with a given width, ``drawPicture()``, which draws pictures converted from SVG,
 and the brush, stroke and anti-aliasing state (``setFillBrush()``, ``setStrokeStyle()``,
-``setAntialias()``, etc.), see :doc:`vg`. With ``setAntialias(true)``, area fills
-(``fillRect()``, ``fillEllipse()``, ``fillRoundRect()``, ``fillPolygon()`` and the circles and triangles based on them)
-and lines and outlines (the ``drawLine()`` family, ``drawEllipse()`` / ``drawArc()`` / ``drawRoundRect()``, the frame of ``drawRect()``,
-``fillSector()``, ``fillRing()`` / ``fillRingSector()``) are also anti-aliased by the same rasterizer; transformed text and bitmaps
-get smooth edges from 2×2 sampling, and transformed images are drawn with bilinear interpolation and outline coverage.
+``setAntialias()``, etc.), see :doc:`vg`.
+
+``setAntialias(true)`` affects not only vector drawing but the drawing functions of this page too:
+fills, lines and outlines become smooth, and so do scaled or rotated text, bitmaps and images ("Anti-aliasing" in :doc:`vg`).
 
 GraphicsState2D / TextState
 ================================================================================
@@ -525,17 +509,3 @@ GraphicsState2D / TextState
 
 ``pushState()`` pushes this whole struct onto the arena (112 bytes per level on 32-bit targets, about 1.8 KB for the default 16 levels).
 A clip rectangle passed to ``setState()`` is intersected with the target surface, and the matrix kind is determined again.
-
-Implementation notes
-================================================================================
-
-- Drawing functions branch on the format once per call (or per row), and the pixel loops are specialized
-  per format with templates.
-- The blending branches for shapes are concentrated in one place, the function that fills one row's span (opaque fill is the first branch).
-  The color and blending are converted to the target's native value and weight only once per call.
-- Ellipses and rounded rectangles are represented by per-row horizontal ranges, and outlines are drawn as "the parts not covered by both adjacent rows + endpoints".
-  Axis-aligned ellipses use an integer square root (once per row); rotated ellipses solve a quadratic in float (one square root per row).
-- Rotated rounded rectangles are filled as convex polygons with the corners approximated by chords, and the outline is drawn from that polygon's per-row ranges.
-- Arcs and sectors represent each side of the angle range as a half-plane with its direction vector rounded once to integers, and clip each row of the ellipse with two integer divisions.
-- Text and bitmaps are drawn as 1-bit masks with the same scaling and affine walking as images, and runs of equal bits become spans.
-  Opaque text without a transform matrix is written directly pixel by pixel.

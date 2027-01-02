@@ -9,3 +9,13 @@
   margin: 0 0.35em;
 }
 .wy-side-nav-search .project-links a:hover { opacity: 1; text-decoration: underline; }
+
+/* Tables fit the width of the page: the theme keeps every cell on one line */
+.wy-table-responsive table td,
+.wy-table-responsive table th {
+  white-space: normal;
+}
+.rst-content .wy-table-responsive table td code.literal {
+  white-space: normal;
+  overflow-wrap: break-word;
+}

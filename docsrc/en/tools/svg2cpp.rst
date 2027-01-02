@@ -72,14 +72,14 @@ Styles
 svg2cpp understands presentation attributes, the ``style`` attribute, ``<style>`` (type, class, id, ``*``, comma, and descendant selectors;
 specificity and last-wins; other selectors are dropped with a warning), inheritance, ``currentColor`` (``SHAPE_*_CURRENT_COLOR`` flags),
 CSS color notations in general, units (px, pt, mm, cm, in, pc, %), ``fill-rule``, ``stroke-linecap`` / ``linejoin`` /
-``miterlimit``, static ``stroke-dasharray`` / ``dashoffset`` (the path is cut along its length into a subpath per dash),
-and ``visibility`` / ``display``. A group's ``opacity`` is applied to the brushes of its descendants (an approximation that differs from SVG
+``miterlimit``, static ``stroke-dasharray`` / ``dashoffset``,
+and ``visibility`` / ``display``. A group's ``opacity`` is applied to each of its descendants (an approximation that differs from SVG
 where they overlap; noted in the header comment).
 
 Text
 --------------------------------------------------------------------------------
 
-If the family is found via ``--font`` / ``--font-dir``, it is outlined with fontTools, and one ``text`` element
+If the family is found via ``--font`` / ``--font-dir``, it is outlined, and one ``text`` element
 becomes one path (``x`` / ``y`` lists, ``dx`` / ``dy``, ``text-anchor``, ``letter-spacing``, the ``kern``
 table). If not found, it becomes a ``vg::Text`` (drawn with the ``--text-font`` bitmap font) with a warning.
 
@@ -100,50 +100,50 @@ run under a parent takes the parent's name, e.g. ``root``). Bone names are the e
 Transforms
 --------------------------------------------------------------------------------
 
-An element's static ``transform`` becomes one bone (``<id>_base`` when animated bones follow). Any affine matrix is
-decomposed exactly into the rig's rotation, skew, and scale (the scale is kept within the Q12 range; a warning is issued if exceeded).
+An element's static ``transform`` becomes one bone (``<id>_base`` when animated bones follow). Any affine transform
+can be used, but a scale beyond the range of ``scale16_t`` (about ±8) is limited to it with a warning.
 
-Each ``animateTransform`` adds one bone whose bind pose is the identity matrix, with the values themselves as keys
-(an ``additive="sum"`` chain is represented as is; ``replace`` uses one static term of the same type as the base value and
-drops the others with a warning): ``_translate``, ``_scale``, ``_pivot`` + ``_rotate`` (+ ``_unpivot``) for rotation with a center,
-``_skewX`` / ``_skewY`` (approximated by ROTATE + SCALE keys). ``animateMotion`` becomes a ``_motion`` bone,
-sampled per frame along the path (``keyPoints`` / ``keyTimes`` / ``calcMode``; straight segments are merged into one key),
-and ``rotate`` auto / auto-reverse / angle become ROTATE keys. The last bone in the chain carries the element's name.
+Each ``animateTransform`` becomes one bone.
+An ``additive="sum"`` chain is represented as is; ``replace`` uses one static term of the same type as the base value and
+drops the others with a warning. The bones are named after the element's id followed by: ``_translate``, ``_scale``, ``_pivot`` + ``_rotate`` (+ ``_unpivot``) for rotation with a center,
+``_skewX`` / ``_skewY`` (approximated). ``animateMotion`` becomes a ``_motion`` bone
+(``keyPoints`` / ``keyTimes`` / ``calcMode``, and ``rotate`` auto / auto-reverse / angle are supported). The last bone in the chain carries the element's name.
 
 Attributes
 --------------------------------------------------------------------------------
 
-Animations of ``x`` / ``y`` / ``cx`` / ``cy`` become TRANSLATE keys on a position bone (``<id>_pos``, or ``<id>`` if there is no other bone),
-and ``r`` / ``rx`` / ``ry`` / ``width`` / ``height`` become SCALE keys relative to the base size
-(with a warning, since the stroke is scaled too).
+The following attributes can be animated.
 
-``opacity`` (including ``fill-opacity`` / ``stroke-opacity`` reaching shapes) becomes ALPHA keys; ``fill`` / ``stroke`` / ``color``
-colors put ``SHAPE_*_CURRENT_COLOR`` on the shapes and use the slot's COLOR timeline (one color per slot);
-``stroke-width`` puts ``SHAPE_STROKE_CURRENT_WIDTH`` on the shapes and uses the slot's STROKE_WIDTH timeline
-(one per slot; if a size animation of the same element has become the bone's scale, the keys are divided by that scale, sampled per frame,
-and straight segments are merged, so that the drawn width matches the SVG);
-``visibility`` / ``display`` become ATTACHMENT keys (0 / -1).
+- ``x`` / ``y`` / ``cx`` / ``cy``: the translation of a position bone (``<id>_pos``, or ``<id>`` if there is no other bone).
+- ``r`` / ``rx`` / ``ry`` / ``width`` / ``height``: the scale of a bone. The stroke is scaled too, so a warning is printed.
+- ``opacity`` (including ``fill-opacity`` / ``stroke-opacity`` reaching shapes): the opacity of the slot.
+- ``fill`` / ``stroke`` / ``color``: the color of the slot. Each slot has one color that can be animated.
+- ``stroke-width``: the stroke width of the slot (one per slot). When the size of the same element changes too, the drawn width still matches the SVG.
+- ``visibility`` / ``display``: showing and hiding the attachment (0 / -1).
+
+The application can override them with ``setColor()`` and ``setStrokeWidth()`` (:doc:`../gfx2d/rig`).
 
 Timing
 --------------------------------------------------------------------------------
 
-svg2cpp reads ``begin`` (offset only; event triggers are dropped with a warning), ``dur``, ``repeatCount`` / ``repeatDur``,
-``fill`` (``remove`` returns to the base value with a STEP key at the end frame), ``calcMode`` (discrete as STEP keys, linear,
-paced, spline with ``keySplines`` as 17-point curve tables), ``keyTimes``, ``values`` / ``from`` / ``to`` / ``by``
-and ``additive``. ``end``, ``min`` / ``max``, ``accumulate``, and animations of ``d`` / ``points`` / ``transform``
+The following attributes are supported.
+
+- ``begin`` (offset only; animations started by an event are dropped with a warning)
+- ``dur``, ``repeatCount`` / ``repeatDur``, ``fill``
+- ``calcMode`` (discrete, linear, paced, spline), ``keyTimes``, ``keySplines``
+- ``values`` / ``from`` / ``to`` / ``by``, ``additive``
+
+``end``, ``min`` / ``max``, ``accumulate``, and animations of ``d`` / ``points`` / ``transform``
 (by ``animate``) / line endpoints are dropped with a warning.
 
-Keys are rounded to ``--fps`` frames (within half a frame), each timeline starts at the base value at frame 0, and repetitions are
-expanded to the ``--duration`` length. Rotations are split so that the interval between keys is at most 1/4 turn, so that shortest-path interpolation does not break.
+Key times are rounded to ``--fps`` frames (within half a frame). Repetitions are
+expanded to the ``--duration`` length, so a longer animation has more data.
 
 Images, clips and features
 --------------------------------------------------------------------------------
 
 Images directly under an element that becomes a bone, or images that are animated, become IMAGE attachments with a dedicated texture.
-A slot's clip is the rectangle of the innermost ``clip-path``, in the coordinate system of that element's bone.
-
-The armature's ``features`` are ``FEATURE_SLOT_COLOR`` (plus ``FEATURE_STROKE_WIDTH`` if there are stroke width
-animations), and the header requires ``rig::FORMAT_VERSION >= 3``.
+A slot's clip is the rectangle of the innermost ``clip-path``.
 
 Output Structure
 ================================================================================
@@ -160,7 +160,7 @@ Output Structure
    "``bones``, ``slots``, ``armature``", "Bones, slots, ``rig::Armature``"
    "``anim_<name>``, ``animations[]``, ``ANIMATION_COUNT``", "``rig::Animation`` (key arrays, timelines, and curve tables precede it) and its pointer array"
 
-Constants ``OP_MOVE`` to ``OP_CLOSE`` are defined in the namespace and used in the op sequences. Names that cannot be identifiers are replaced
+Constants ``OP_MOVE`` to ``OP_CLOSE`` are defined in the namespace and used in the op sequences. Characters that cannot be in identifiers are replaced
 with ``_`` (the ``name`` strings stay as the SVG ids). The comment at the top contains the input file, the options used, a note on group
 opacity, and a list of warnings.
 

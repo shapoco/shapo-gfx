@@ -114,8 +114,9 @@ struct Picture { const Shape *shapes; uint16_t shapeCount, features; RectF bound
   bytes per pixel of the path's width, in the scratch memory or, up to 128 pixels, on
   the stack; without room the path is drawn without antialiasing) and painted in runs
   of equal coverage for a solid brush, per pixel for a gradient. Not with the `NONE`
-  blend mode, which copies. The other calls (rectangles, polygons, images, text) are
-  not antialiased.
+  blend mode, which copies. How the other calls
+  (rectangles, polygons, lines, outlines, text, images) are antialiased is described
+  in [Graphics2D](04_graphics2d.md#semantics).
 - **Pictures**: `drawPicture()` draws the shapes in order, each under
   `transform of the state x Shape::transform`, with its own brushes and stroke style
   (a shape whose `fill` has no alpha and no gradient is not filled, one whose `stroke`

@@ -561,7 +561,9 @@ class Graphics2D {
   Untransformed (or translated) text computes the rows of the effect a row at a time
   within the clip rectangle, without memory: a 1-bit glyph (GFXfont, 1-bit LVGL font)
   up to 64 - 2 x (width + |shadowX|) pixels wide as 64-bit row masks, dilated with
-  shifts and ORs and drawn as a 1-bit mask in chunks of 32 rows; an 8-bit glyph (LVGL,
+  shifts and ORs and drawn as a 1-bit mask in chunks of 32 rows (computing its rim as
+  8-bit coverage was slower than drawing the text at offsets on the RP2350, and one mask
+  per row instead of per 32 took 4.85 instead of 4.17 ms on the CYD); an 8-bit glyph (LVGL,
   2 bits per pixel and more) as bytes, up to 128 pixels wide with the margins. Under
   a `SCALE` or `AFFINE` transform the effect of a glyph is written into the scratch
   memory as 8-bit coverage inside a one-pixel transparent border (`(box_w + 2 r + 2

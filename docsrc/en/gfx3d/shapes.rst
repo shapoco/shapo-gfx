@@ -2,7 +2,7 @@ Basic Shapes
 ################################################################################
 
 ``Graphics3D`` has functions that draw basic shapes directly. All are drawn with the current material,
-generating vertices on the spot each time and passing them to ``putPrimitive()``.
+and the vertices are computed in every call.
 
 They suit simple geometric objects. For people, animals and other organic shapes, a model made in a tool such as Blender and
 converted from glTF is recommended instead ("Characters: Model Them in a 3D Tool" in :doc:`../tools/gltf2cpp`).
@@ -100,19 +100,17 @@ can fall between the samples and disappear.
 Memory: Put Them Early in the Scene
 --------------------------------------------------------------------------------
 
-The function needs working memory for two slices of samples and the vertices between them. It borrows the part of the
-**triangle buffer** that is still free and gives it back when it returns, so it needs no memory of its own and no compile-time option.
-Its triangles go to the same buffer.
+The function uses the part of the **triangle buffer** that is still free as temporary working memory, so it needs no memory of its own
+and no compile-time option. Its triangles go to the same buffer.
 
 **Call it early in the scene, before the buffer fills up.** The order in which opaque primitives are put does not
 matter for hiding (translucent ones are blended in the order of :doc:`concepts`), but it decides how much room the metaballs find.
 
-Where the free part is too small for ``cellSize``, the cells are made larger in steps of 19% until the surface fits: it gets
+Where the free part is too small for ``cellSize``, the cells are made larger until the surface fits: it gets
 coarser, but has no holes. The function returns the cell size it used, so a program can tell. It returns 0 when it put nothing:
 no element in use has a positive strength, or there is no room even for the coarsest surface. The latter also counts in ``Stats::triDropped``.
 
-The estimate of the room is a careful one: when the cells are made larger, about half of the free part stays unused by the triangles.
-Primitives put afterwards can use it.
+When the cells are made larger, the triangles do not take all of the free part: about half of it stays for the primitives put afterwards.
 
 Materials
 --------------------------------------------------------------------------------
@@ -132,18 +130,11 @@ whole update about 8 ms on the CoreP4X, 11 ms on the RP2350, 17 ms on the CoreS3
 The function calculates in ``float`` in every build, also with ``SHAPOGFX3D_FIXED_POINT=1``: it works on a core without an FPU
 (RP2040), but slowly.
 
-Implementation and Cost
+Triangle Counts and Cost
 ================================================================================
 
-Parametric surfaces (plane, sphere, cylinder, cone, torus) are submitted per latitude band as ``TRIANGLE_STRIP``,
-split into chunks of up to 16 segments. Vertices are generated only into a stack buffer for 34 vertices (about 1.1 KB), and
-no memory proportional to the shape's size is used. Trigonometric functions are evaluated by building a table of just the segment count
-per call before computing the vertices, so regenerating shapes every frame is not much different from drawing prebuilt meshes
-(at most, vertices on chunk boundaries are shaded twice).
-
-The icosphere subdivides each face of an icosahedron and submits each face as row-by-row strips.
-UVs use the equirectangular projection; when a face straddles the longitude-0 seam, u is made continuous (texture coordinates wrap automatically),
-and pole vertices are given the u of the face center.
+None of the functions needs working memory in proportion to the size of the shape (they use about 1.1 KB of stack).
+Generating a shape anew in every frame is not much slower than drawing a prebuilt mesh.
 
 Triangle count estimates:
 

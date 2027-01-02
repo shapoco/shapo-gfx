@@ -57,7 +57,7 @@ its bind pose.
 Data Structures
 ================================================================================
 
-In ``gfx3d.hpp`` (``MODEL_FORMAT_VERSION`` 4 appended ``VertexBuffer::weights`` and ``Node::skin``):
+In ``gfx3d.hpp``:
 
 .. code-block:: cpp
 
@@ -136,24 +136,22 @@ Interpolation
 --------------------------------------------------------------------------------
 
 LINEAR mixes positions and scales linearly and rotations along the shorter way (normalized linear interpolation of the
-quaternions). STEP holds a key until the next. glTF's CUBICSPLINE is resampled into LINEAR keys by gltf2cpp. A key is
-found by a binary search in ``times``.
+quaternions). STEP holds a key until the next. glTF's CUBICSPLINE is resampled into LINEAR keys by gltf2cpp.
 
 Scenes
 --------------------------------------------------------------------------------
 
 An animation refers to nodes by their index in ``Scene::nodes``, so it only makes sense on the scene it was made for.
-``signature`` ties the two: it is the FNV-1a 32 hash of the names of ``Scene::nodes`` in order, each followed by a zero
-byte. ``pose()`` and ``blend()`` of an animation whose signature is not 0 and differs from the scene's return false and
+``signature`` ties the two: it is computed from the names of ``Scene::nodes`` and their order, and ``sceneSignature(scene)``
+gives that of a scene. ``pose()`` and ``blend()`` of an animation whose signature is not 0 and differs from the scene's return false and
 change nothing. A channel of a node given as a matrix (``Node::trs`` is nullptr) is ignored, and such a node keeps its
 matrix. ``WEIGHTS`` channels (morph targets) are ignored too.
 
 rig::Instance
 ================================================================================
 
-``rig::Instance`` is a small handle on memory the application provides. The memory holds, per node, its local transform
-(``NodeTRS``), its world transform and its parent; per joint of each skin, its matrix; and the order of the nodes
-reachable from the roots, parents first. ``bytes(scene)`` tells how much is needed: per node 104 bytes plus 5, per joint
+``rig::Instance`` is a small handle on memory the application provides. The memory holds the
+transforms of the nodes and the joint matrices. ``bytes(scene)`` tells how much is needed: per node 104 bytes plus 5, per joint
 64, and some alignment. The cat of the rig3d sample (23 nodes, 21 joints) takes 3.9 KB. Copies of an ``Instance`` share
 the memory.
 
@@ -189,16 +187,14 @@ Bending a Pose by Code
 
 Between posing and ``update()`` the local transforms can be changed. ``rotate()`` turns a node in its own space, so
 what the node carries turns with it: a head looking at something, or a body bent along a curve. The rig3d sample bends
-its cat's spine, neck and tail about the world's vertical axis while it turns, reading that axis in each bone's space
-from row 1 of the bone's world matrix in the bind pose.
+its cat's spine, neck and tail this way while it turns.
 
 Drawing
 --------------------------------------------------------------------------------
 
 ``put()`` draws each mesh under its node's world transform, times the current matrix of ``g``. A skinned mesh
-(``Node::skin``) is drawn by ``setSkin(joints(skin), jointCount)`` and ``putMesh()`` under the current matrix itself: as
-in glTF, the node's own transform does not apply to a skinned mesh, because its joints place it. ``put()`` clears the
-skin after each skinned mesh. To draw the meshes some other way, read ``world()`` and ``joints()`` and call
+(``Node::skin``) is drawn under the current matrix alone: as in glTF, the node's own transform does not apply to it,
+because its joints place it. No skin is set when ``put()`` returns. To draw the meshes some other way, read ``world()`` and ``joints()`` and call
 ``setSkin()`` yourself.
 
 ``put()``, ``world()`` and ``joints()`` only read the instance, so one pose may be drawn by several ``Graphics3D``

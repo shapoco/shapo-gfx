@@ -68,8 +68,9 @@ Data Structures
    struct StrokeStyle { float width; LineCap cap; LineJoin join; uint8_t pad[2]; float miterLimit; };
 
    enum class ShapeKind : uint8_t { PATH, IMAGE, TEXT };
-   enum ShapeFlags : uint8_t { SHAPE_FILL_CURRENT_COLOR = 1, SHAPE_STROKE_CURRENT_COLOR = 2 };
-   struct Text { const char *text; const GFXfont *font; float x, y; };   // (x, y) is the baseline
+   enum ShapeFlags : uint8_t { SHAPE_FILL_CURRENT_COLOR = 1, SHAPE_STROKE_CURRENT_COLOR = 2,
+                              SHAPE_STROKE_CURRENT_WIDTH = 4 };
+   struct Text { const char *text; Font font; float x, y; };   // (x, y) is the baseline
    struct Shape {
      ShapeKind kind; uint8_t flags, pad[2];
      const void *data;          // const Path * / const Texture * / const Text * depending on kind
@@ -115,15 +116,15 @@ the RGB of the brush color is replaced by the color passed to ``drawPicture()`` 
 (α and gradients are kept). For shapes with ``SHAPE_STROKE_CURRENT_WIDTH``, the stroke width is replaced by the
 width passed to ``drawPicture()`` (the slot stroke width in rig, which can be animated). ``clip`` is applied as the ``Graphics2D`` clip rectangle, so
 under rotation it becomes the bounding rectangle. ``IMAGE`` places the texture at ``(0, 0)-(width, height)`` in shape space
-(``drawImage()`` through the transform matrix, nearest-neighbor sampling), with the α of ``fill.color`` as opacity.
-``TEXT`` draws ``text`` in ``fill.color`` with the bitmap font ``font`` (the context's font if nullptr)
+(as ``drawImage()`` through the transform matrix does), with the α of ``fill.color`` as opacity.
+``TEXT`` draws ``text`` in ``fill.color`` with the bitmap font ``font`` (a GFXfont or an LVGL font; the context's font if nullptr)
 (the baseline at ``(x, y)``).
 
 Format version
 --------------------------------------------------------------------------------
 
-``FORMAT_VERSION`` and ``Picture::features`` are reserved on the same principle as in rig: generated headers initialize positionally,
-and members are only added at the end. Pictures with bits set that are not in ``SUPPORTED_FEATURES`` are not drawn.
+Headers generated earlier keep compiling when a newer version adds members to the structs.
+Pictures whose ``Picture::features`` has bits that are not in ``SUPPORTED_FEATURES`` (features this version does not support) are not drawn.
 
 PathBuilder
 ================================================================================
@@ -152,7 +153,7 @@ Brushes, stroke style and the anti-aliasing flag are part of the state, and are 
 .. csv-table::
    :header: "Member", "Description"
 
-   "``void setAntialias(bool)`` / ``bool antialias() const``", "Anti-aliasing (default false). Affects vector drawing and area fills (see below)"
+   "``void setAntialias(bool)`` / ``bool antialias() const``", "Anti-aliasing (default false). Affects vector drawing and the other drawing functions (see below)"
    "``void setFillBrush(const vg::Brush &)`` / ``setFillColor(Color)`` / ``fillBrush()``", "Fill brush (default opaque white)"
    "``void setStrokeBrush(const vg::Brush &)`` / ``setStrokeColor(Color)`` / ``strokeBrush()``", "Stroke brush"
    "``void setStrokeStyle(const vg::StrokeStyle &)`` / ``setStrokeWidth(float)`` / ``strokeStyle()``", "Stroke style (default width 1, BUTT, MITER, 4)"
@@ -162,92 +163,65 @@ Brushes, stroke style and the anti-aliasing flag are part of the state, and are 
    "``void strokePolyline(const vec2f *, int n, bool closed = false)``", "Stroke a polyline as a path of lines (split above 64 points)"
    "``void drawPicture(const vg::Picture &, Color currentColor = BLACK, float currentStrokeWidth = 1)``", "Draw the picture's shapes with their own brushes. The state is unchanged afterwards"
 
-All of these follow the transform matrix, clip rectangle, blend mode and opacity. Existing functions with a ``Color`` argument such as ``fillRect()``
-do not use brushes, but when anti-aliasing is ON, area fills
-(``fillRect()``, ``fillEllipse()`` and circles, ``fillRoundRect()``, ``fillPolygon()`` and triangles) are drawn as paths of the same shape by
-this rasterizer and anti-aliased (integer rectangles with only a translation are excluded since they cover whole pixels;
-polygon vertices are at pixel centers, up to 64 vertices, even-odd). Lines and outlines are covered too: ``drawLine()`` / ``drawPolyline()`` /
-``drawPolygon()`` first map the points to the target with the transform matrix (so they stay 1 pixel wide when scaled), then draw them as
-Wu-algorithm thin lines (along the major axis, each column fills the 2 pixels the line straddles, weighted by position; a few instructions per pixel,
-no per-row processing. At a vertex, the next segment fills its first column's pixels only by the amount exceeding the weight left by the previous segment, so
-vertices are neither painted twice nor made lighter). Axis-parallel lines produce the same pixels as without AA. ``drawEllipse()`` / ``drawCircle()`` / ``drawArc()`` / ``drawRoundRect()`` draw the outline of the shape
-moved half a pixel inward with the same thin lines (so it stays inside the fill), ``fillSector()`` uses a sector path (arcs are
-the cubic Béziers of ``PathBuilder::arc()``), ``fillRing()`` an even-odd path of the outer and inner ellipses, ``fillRingSector()``
-a single loop of the outer arc, the cut edges and the reversed inner arc, and ``drawRect()`` an even-odd path of the outer and inner rectangles
-(integer frames with only a translation are drawn as before).
-Text and bitmaps under a transform matrix (scaling, rotation) sample the mask at 4 points in a 2×2 grid per pixel, and blend
-the foreground with α = lit bits / 4 and the background with α = unlit bits / 4 (5 levels; at integer scales the 4 points fall on
-the same source pixel, so nothing changes; untransformed text is already exact and unchanged). Images under a transform matrix (or clipped
-by a polygon) are drawn one pixel at a time for pixels whose center is inside the outline or within 0.71 pixels outside it, by bilinear interpolation with premultiplied α of the
-4 texels around the point under the center (transparent texels and key color texels get weight 0, so colors do not
-bleed; the 4 texels are not reloaded while the point stays in the same cell; the premultiplied computation is skipped if all are opaque).
-For pixels along the outline, α is multiplied by a coverage approximated from the edges (the product over edges of "signed distance of the center + 0.5" clamped to 0..1;
-exact along an edge, approximated by the product at corners). Neither the rasterizer nor buffers are used.
-The implementation is ``ImageAA`` in ``src/gfx2d/images.cpp`` (``row<F>()`` does the sampling, ``drawImageAA()`` is the entry point).
-Unscaled blits are unchanged. Bilinear costs about 10 ns per pixel on the host, 5 to 7 times a nearest-neighbor blit.
-
-How Drawing Works
---------------------------------------------------------------------------------
-
-Filling
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A curve is split into ``ceil(sqrt(1.5 L))`` segments (at most 64) for a transformed control polygon of length ``L`` pixels
-(error of about 1/10 pixel; the density is set by the coefficient in ``segmentsFor()`` in ``vg.cpp``). Edges are collected in the arena's scratch memory (16 + 2 bytes per edge; strokes use
-about 7 edges per segment), and with the same scan as polygons in ``shapes.cpp`` (columns of 1/16 pixel, filling pixels whose center
-is inside), intersections are sorted per row and joined according to the fill rule (up to 64 intersections per row).
-
-Stroking
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A stroke makes a quadrilateral per segment, a join polygon per corner and a cap per end, all as loops of the same orientation, and
-fills them at once with nonzero, so overlaps do not get darker even when translucent. Round joins and caps are 8-, 16- or 32-gons depending on the radius,
-and no trigonometric functions are used at runtime.
-
-When the edges do not fit
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When edges do not fit in memory, fill curves are subdivided more coarsely to match (the number of segments is proportional to the square root of the length, so
-coarseness grows with the square of the shortfall; stroke loops are convex and correct even when cut, so they are not coarsened). A loop that still does not fit is cut, and both parts are closed with a chord to the first point.
-This is exact for convex loops (all stroke loops are convex); for concave fills the chord may be visible.
-The path is drawn part by part in sequence, so with translucency the seams between parts may be visible.
-Without an arena, drawing works the same way with a 24-edge buffer on the stack.
+All of these follow the transform matrix, clip rectangle, blend mode and opacity.
+Functions with a ``Color`` argument such as ``fillRect()`` do not use brushes.
 
 Anti-aliasing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--------------------------------------------------------------------------------
 
-With ``setAntialias()`` (default OFF, ``SHAPOGFX2D_ANTIALIAS``), each pixel row is scanned as 4 sub-rows, and
-the number of inside 1/16 columns in each sub-row is summed into the pixel coverage (0..64). This is used directly as the blend
-weight (alpha64), so a half-covered pixel is blended with half of the color's α × opacity.
-Coverage is accumulated in a one-row difference array (2 bytes per pixel of path width; in scratch memory, or on the
-stack up to 128 pixels); runs of equal coverage are merged for solid colors, and gradients are filled per pixel.
-It has no effect with the ``NONE`` blend mode (overwrite). Area fills are anti-aliased via the same path as described above,
-while lines, outlines, images and text are not.
+With ``setAntialias(true)`` (default OFF), the pixels along an outline are blended by how much of them the shape covers.
+It affects not only vector drawing but the other drawing functions of ``Graphics2D`` too.
 
-Gradients
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. csv-table::
+   :header: "What", "With anti-aliasing"
 
-Gradients build a 64-color table per call and step the pixel position in Q16 integers (restarting from the exact value every 32 pixels,
-so errors do not accumulate). The radial distance is computed with ``isqrt32`` of Q12 components (saturating at 8 times
-the radius). There are no per-pixel floating-point operations.
+   "Paths, pictures", "Smooth outlines of fills and strokes"
+   "Fills: ``fillRect()``, ``fillEllipse()``, ``fillRoundRect()``, ``fillPolygon()``, ``fillSector()``, ``fillRing()``, etc.", "Same as above"
+   "Lines and outlines: ``drawLine()``, ``drawPolygon()``, ``drawEllipse()``, ``drawArc()``, ``drawRoundRect()``, ``drawRect()``, etc.", "Smooth lines. The width does not change, and outlines stay inside the fill"
+   "Scaled or rotated text and bitmaps", "Edges in 5 levels (bilinear interpolation for LVGL fonts of 2 bits or more)"
+   "Scaled or rotated images, and images clipped by a polygon", "Bilinear interpolation and smooth outlines. Transparent parts and the key color do not bleed"
+
+Anti-aliasing changes nothing in these cases:
+
+- Fills and lines with the ``NONE`` blend mode (overwrite)
+- Integer rectangles and frames, and horizontal and vertical lines, with only a translation (they are aligned to pixels already)
+- Text, bitmaps and images (not clipped by a polygon) without a transform or with only a translation
+- ``fillPolygon()`` with more than 64 vertices
+
+The vertices of lines and the overlapping segments of a stroke are not painted twice, even when translucent.
+
+Anti-aliasing has a cost: about 2 times for fills and lines, and 5 to 7 times for the bilinear interpolation of images (measured on a host PC).
+
+Memory
+--------------------------------------------------------------------------------
+
+Drawing a path uses the scratch memory of the arena.
+
+- 18 bytes per edge. A curve ``L`` pixels long after the transform is split into about ``sqrt(1.5 L)`` segments (at most 64). A stroke needs about 7 edges per segment.
+- With anti-aliasing, another 2 bytes per pixel of the path's width.
+
+Without enough memory paths are still drawn, but the quality drops:
+
+- The curves of fills become coarser.
+- If that is not enough, the path is drawn in parts. The cut may be visible in concave shapes, and the seams between the parts when translucent.
+- Without an arena, paths wider than 128 pixels are not anti-aliased.
+
+There can be at most 64 intersections per scanline.
 
 Compile-Time Options
 ================================================================================
 
-``SHAPOGFX2D_ANTIALIAS=0`` (default 1) removes the anti-aliasing code. Regardless of ``setAntialias()``, drawing is done
-the same way as polygons (``src/gfx2d`` only; public types do not change).
+``SHAPOGFX2D_ANTIALIAS=0`` (default 1) removes the anti-aliasing code. ``setAntialias()`` then has no effect.
 
 Code Size and Performance Guide
 ================================================================================
 
-The code of ``src/gfx2d/vg.cpp`` is 26.0 KB on Cortex-M33 and 31.4 KB on Cortex-M0+ (``-O2``; about 3 KB of it is
-anti-aliasing of lines, outlines, sectors and frames. Fills and lines reference it for anti-aliasing, so it is linked into any program that uses
-``Graphics2D``). Sampling of text and bitmaps and bilinear interpolation of images take 11.4 KB in ``images.cpp``
-(a sampler per source format), and the branches in each drawing function take about 1.5 KB in total in ``graphics2d.cpp`` / ``shapes.cpp``.
+The code of vector drawing is 26.0 KB on Cortex-M33 and 31.4 KB on Cortex-M0+ (``-O2``).
+Fills and lines reference it for anti-aliasing, so it is linked into any program that uses ``Graphics2D``.
+Anti-aliasing of text, bitmaps and images takes another 11.4 KB. ``SHAPOGFX2D_ANTIALIAS=0`` reduces this when it is not needed.
+
 A demorig frame with AA ON costs about 7 times as much as with it OFF in host measurements, almost all of it bilinear interpolation of the
-character (fills and thin lines cost about 2 times). When OFF, only a flag check per call remains. The per-pixel cost is the same as polygons; anti-aliasing adds
-edge stepping for 4 sub-rows and blending of outline pixels. A stroke costs the edges of one quadrilateral and one join polygon
-(3 to 4 vertices, 8 to 32 if round) per segment.
+character's images. The cost of a stroke grows with the number of segments, and with round joins and caps.
 
 Drawing complex illustrations every frame is not suited to embedded systems. For a static picture, it is cheaper to draw it once into a ``Surface``
 and use it with ``drawImage()``.

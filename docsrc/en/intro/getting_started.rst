@@ -121,8 +121,7 @@ You can also reference a cloned repository from ``idf_component.yml``.
 ESP-IDF version and the memory of drawing tasks (ESP32-S3 / ESP32-P4)
 --------------------------------------------------------------------------------
 
-``SHAPOGFX_PIE`` (on by default on these chips) puts the chip's SIMD instructions in inline assembly, which the
-assembler of the ESP-IDF in use must know.
+``SHAPOGFX_PIE`` (on by default on these chips) uses the chip's SIMD instructions, which the ESP-IDF in use must support.
 
 ESP-IDF version
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -141,8 +140,7 @@ v3.2): the screen stays dark and the USB serial port does not come up. Check whi
 Stack of a task that draws
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The PIE kernels keep 16-byte buffers on the calling task's stack. On the ESP32-P4
-a stack in internal SRAM or in PSRAM works, a stack in the LP SRAM (``0x5010xxxx``) faults. ESP-IDF hands out the
+With ``SHAPOGFX_PIE``, on the ESP32-P4 the stack of a drawing task matters: a stack in internal SRAM or in PSRAM works, a stack in the LP SRAM (``0x5010xxxx``) faults. ESP-IDF hands out the
 LP SRAM as internal heap once the rest is used up (``CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP``, on by default),
 so a drawing task created late with ``xTaskCreate()`` can end up there. Create drawing tasks early, give them a
 stack allocated with ``MALLOC_CAP_INTERNAL`` (``xTaskCreateStatic()``), or turn that option off
@@ -212,58 +210,148 @@ All compile-time options are plain macros.
 Compile-time options
 ================================================================================
 
-.. csv-table::
-   :header: "Macro", "Default", "Effect"
+All options are macros given to the compiler. Most of them affect only the library's own sources, so the application does not have to be compiled with
+the same values. The exceptions are marked with "same value everywhere": they must be the same in every translation unit that includes the headers.
+The CMake options and ESP-IDF pass these on to the code that uses the library.
 
-   "``SHAPOGFX_FORMAT_GRAY1`` / ``SHAPOGFX_FORMAT_RGB444`` / ``SHAPOGFX_FORMAT_ARGB4444`` / ``SHAPOGFX_FORMAT_RGB565_SWAPPED``", "1", "0 removes the code for that pixel format from both 2D and 3D. Surfaces / Textures in a disabled format are ignored"
-   "``SHAPOGFX_FORMAT_RGB565``", "0", "1 enables RGB565 in native byte order"
-   "``SHAPOGFX3D_CORRECT_PERSPECTIVE``", "1", "Perspective correction level for texture coordinates (affects only the compilation of ``gfx3d.cpp``)"
-   "``SHAPOGFX3D_PERSPECTIVE_STEP``", "16", "Interval at which level 2 computes texture coordinates exactly (pixels, power of two; ``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_GOURAUD_STEP``", "1 (4 on RP2040 / RP2350)", "Interval at which textured, Gouraud-interpolated spans update the vertex color multiplied into texels (pixels, power of two up to 16). 4 makes textured pixel processing slightly lighter, and the color becomes constant per 4 pixels (``gfx3d.cpp`` only)"
-   "``SHAPOGFX_COORD_BITS``", "11", "Number of bits for screen coordinates and Surface width and height (1 to 15). Surfaces larger than ``2^bits - 1`` pixels are rejected as 2D destinations, and 3D ``init()`` fails. Must be the same in all translation units"
-   "``SHAPOGFX3D_RP2_INTERP``", "1 on RP2, 0 otherwise", "On RP2040 / RP2350 (Pico SDK), uses the SIO interpolators (``interp0`` / ``interp1``) for 16-bit texel lookups and for stepping Gouraud-interpolated colors. Enabled by default when RP2 is detected (``PICO_RP2040`` / ``PICO_RP2350``) and ``hardware/interp.h`` is visible. Requires linking ``hardware_interp``. 0 disables it (``gfx3d.cpp`` only)"
-   "``SHAPOGFX2D_RP2_INTERP``", "1 on RP2, 0 otherwise", "On RP2040 / RP2350 (Pico SDK), uses the SIO interpolator (``interp0``) for pixel lookups in rotated or sheared ``drawImage()`` of 16-bit images whose stride is a power of two. Detection is the same as ``SHAPOGFX3D_RP2_INTERP``. Requires linking ``hardware_interp``. 0 disables it (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_FPU_SQRT``", "1 if there is an FPU, 0 otherwise", "The integer square root that gives the width of each row of an axis-aligned ellipse starts from the FPU's ``sqrtf()`` and is corrected to the exact floor (the result is the same as the pure integer square root, which cores without an FPU use). Determined by the compiler's FPU detection (``__ARM_FP``, ``__riscv_flen``, ESP32-S3 / P4, x86, AArch64, WebAssembly); can be overridden with 0 or 1 (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_FIXED_POINT``", "0 if there is an FPU, 1 otherwise", "1 performs the per-image setup of transformed ``drawImage()`` / ``drawSilhouette()`` (inverse matrix, bounding box, polygon boundary) and the matrix computations of ``rig::Instance`` in fixed-point instead of float. For cores without an FPU, where float becomes library calls (about 0.7x the instruction count for a rig-heavy frame on Cortex-M3). On cores with an FPU, float is shorter. Detection is the same as ``SHAPOGFX2D_FPU_SQRT``; can be overridden with 0 / 1. Pixels on texel boundaries may take the neighboring color (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_TRANSFORM``", "1", "0 removes the 2D transform matrix. ``setTransform()`` and the like do nothing, and the matrix is always identity (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_BLEND``", "1", "0 removes 2D blend modes (other than ``ALPHA``) and opacity. ``setBlend()`` does nothing (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_COLOR_KEY``", "1", "0 removes the color key of ``drawImage()``. ``setColorKey()`` does nothing (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_STACK_DEPTH``", "16", "Depth of the 2D state stack (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_RIG``", "1", "0 removes skeletal animation (``rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``src/gfx2d`` only)"
-   "``SHAPOGFX2D_ANTIALIAS``", "1", "0 removes antialiasing of vector drawing (``fillPath()`` etc.) and area fills. They are drawn the same way as polygons regardless of ``setAntialias()`` (``src/gfx2d`` only)"
-   "``SHAPOGFX_ARCH_SPLIT_MUL64``", "1 on Cortex-M0/M0+ and ESP8266, 0 otherwise", "1 builds 32x32→64-bit products from four 16x16-bit products instead of a library call (for cores whose multiplier yields only the low 32 bits; used in the fixed-point vertex stage, setup and perspective-correction division). The results are the same"
-   "``SHAPOGFX_PIE``", "1 on ESP32-S3 / ESP32-P4, 0 otherwise", "1 performs row processing for RGB565 / RGB565_SWAPPED targets with the chip's 128-bit SIMD (PIE, ``src/common/pie.hpp``): solid fill, blend and add, writes of Colors with alpha (gradients, antialiased edges, LVGL fonts), ARGB4444 sprites (unscaled, scaled and transformed), 1-bit masks (text, ``drawBitmap()``), and 3D 16-bit texture spans (opaque or blended by texel alpha; smooth-shaded color every 8 pixels, equivalent to ``SHAPOGFX3D_GOURAUD_STEP`` 8). The results are the same, at 1/3 to 1/7 the cycles per pixel. Cannot be used for drawing from interrupt handlers, and the drawing task's stack must not be in the ESP32-P4's LP SRAM (see ESP-IDF version and the memory of drawing tasks, above). ``CONFIG_SHAPOGFX_PIE`` in Kconfig"
-   "``SHAPOGFX_ARCH_WORD_LOADS``", "1 on ESP8266, 0 otherwise", "1 reads source-image pixels of scaled and transformed ``drawImage()`` / ``drawSilhouette()`` (GRAY1 and 16-bit formats) and the bits of ``drawBitmap()`` and text through the aligned 32-bit word containing them (for cores where 8 / 16-bit loads from constant data are slow; the ESP8266 emulates those for data in flash in an exception handler). Assumes little-endian. The results are the same"
-   "``SHAPOGFX3D_DEPTH_BITS``", "32", "Depth precision of records (32 or 16). 16 makes records with depth 4 bytes smaller (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_COMPACT_RECORDS``", "0", "Smaller primitive records (0, 1 or 2). 1 stores depth and texture-coordinate gradients in 16 bits, 2 also the edge slopes of the header; the triangle buffer of the demo scenes shrinks by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate (``gfx3d.cpp`` only, :doc:`../gfx3d/concepts`)"
-   "``SHAPOGFX3D_TEXTURE``", "1", "0 removes texture/environment mapping (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_GOURAUD``", "1", "0 gives flat shading (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_BLEND``", "1", "0 removes translucency and draws everything opaque (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS``", "1", "0 removes the line / point primitives (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_FIXED_POINT``", "0", "1 does the vertex stage and the primitive setup in fixed point, for cores without an FPU. The API stays float except for the numbers of a vertex shader (``scalar``), which become 16.16 fixed point: **an application with vertex shaders must be compiled with the same value** (CMake and ESP-IDF pass it on; a mismatch does not link; :doc:`../gfx3d/shader`)"
-   "``SHAPOGFX3D_ENV_MAP_DISC``", "0", "**Deprecated, to be removed.** 1 uses environment maps in the projection of version 1.31 and older (:ref:`env-map-migration`). The application must be compiled with the same value (CMake and ESP-IDF pass it on)"
-   "``SHAPOGFX3D_SHADER``", "0", "1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_FOG``", "0", "1 enables fog (:doc:`../gfx3d/depth`). With 0, ``enableFog()`` / ``enableFogExp()`` do nothing (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_DEPTH_OUTPUT``", "0", "1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_DEPTH_MAP``", "0", "1 enables depth maps drawn while the scene is built, for shadow maps (:doc:`../gfx3d/depth`). With 0, ``beginDepthMap()`` does nothing (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_INTERSECT``", "0", "1 cuts surfaces that pass through each other where they meet, at some cost in speed (""Intersecting Polygons"" in :doc:`../gfx3d/concepts`). With 0, the line where they meet is jagged (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_SKIN``", "0", "1 enables skinning: vertex buffers with ``VertexBuffer::weights`` are moved by the joint matrices of ``setSkin()`` (:doc:`../gfx3d/rig`). With 0, both are ignored and skinned meshes are drawn in their bind pose (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_SKIN_JOINTS``", "64", "Joint matrices of ``setSkin()`` that are used (1 to 256). The fixed-point build keeps their conversion in the arena, 48 bytes each (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_RIG``", "1", "0 removes keyframe animation of 3D scenes (``gfx3d/rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``rig.cpp`` only)"
-   "``SHAPOGFX3D_STACK_DEPTH``", "16", "Depth of the matrix stack (``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_VCACHE_SIZE``", "64", "Number of vertex cache entries (power of two; ``gfx3d.cpp`` only)"
-   "``SHAPOGFX3D_LAYER_MAX``", "8", "Number of layers a scene can have (1 to 128; ``gfx3d.cpp`` only)"
-
-Macros that affect only ``gfx3d.cpp`` / ``src/gfx2d`` don't change public types, so nothing breaks if they differ between translation units.
-When a 2D feature is disabled, its functions remain (they just do nothing), so the same application code compiles unchanged.
-Disabling features reduces their code and working memory, letting the same arena hold more shapes
+Disabling features reduces the code and the working memory. Their functions remain and do nothing, so the same application code compiles unchanged
 (see "Optional Features" in :doc:`../gfx3d/concepts`).
 
-Each 3D renderer output format adds about 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) of pixel loops.
-For this reason ``RGB565`` (native order) is disabled by default. If you use it with ``SHAPOGFX_FORMAT_RGB565=1`` and don't use ``RGB565_SWAPPED``, set ``SHAPOGFX_FORMAT_RGB565_SWAPPED=0``.
+Options for 2D and 3D
+--------------------------------------------------------------------------------
 
-The format macros and ``SHAPOGFX_COORD_BITS`` must have the same value in every translation unit that includes the headers
-(``SHAPOGFX_COORD_BITS`` given as a CMake option is propagated to the library's users as well).
+``SHAPOGFX_FORMAT_GRAY1`` / ``SHAPOGFX_FORMAT_RGB444`` / ``SHAPOGFX_FORMAT_ARGB4444`` / ``SHAPOGFX_FORMAT_RGB565_SWAPPED`` (default: 1)
+   0 removes the code for that pixel format. Surfaces and textures in a disabled format are ignored. Same value everywhere.
+
+``SHAPOGFX_FORMAT_RGB565`` (default: 0)
+   1 enables RGB565 in native byte order. Same value everywhere.
+   Each output format of the 3D renderer adds about 14 KB (Cortex-M33) / 20 KB (Cortex-M0+) of code, so set ``SHAPOGFX_FORMAT_RGB565_SWAPPED=0`` if you do not use ``RGB565_SWAPPED`` then.
+
+``SHAPOGFX_COORD_BITS`` (default: 11)
+   Number of bits for screen coordinates and the width and height of a Surface (1 to 15). Same value everywhere.
+   Surfaces larger than ``2^bits - 1`` pixels (2047 by default) are rejected as 2D destinations, and 3D ``init()`` fails.
+
+``SHAPOGFX_PIE`` (default: 1 on ESP32-S3 / ESP32-P4, 0 otherwise)
+   1 draws to RGB565 / RGB565_SWAPPED targets with the chip's SIMD instructions (PIE): fills, blends, ARGB4444 sprites, text and 3D textures, at 1/3 to 1/7 the cycles per pixel.
+   It cannot be used for drawing from interrupt handlers, and the stack of a drawing task must not be in the LP SRAM of the ESP32-P4
+   (see "ESP-IDF version and the memory of drawing tasks" above).
+
+Options for 2D
+--------------------------------------------------------------------------------
+
+``SHAPOGFX2D_TRANSFORM`` (default: 1)
+   0 removes the transform matrix. ``setTransform()`` and the like do nothing.
+
+``SHAPOGFX2D_BLEND`` (default: 1)
+   0 removes the blend modes other than ``ALPHA`` and the opacity. ``setBlend()`` does nothing.
+
+``SHAPOGFX2D_COLOR_KEY`` (default: 1)
+   0 removes the color key of ``drawImage()``. ``setColorKey()`` does nothing.
+
+``SHAPOGFX2D_ANTIALIAS`` (default: 1)
+   0 removes the antialiasing of vector drawing and area fills, whatever ``setAntialias()`` says.
+
+``SHAPOGFX2D_RIG`` (default: 1)
+   0 removes skeletal animation (``rig.hpp``). ``rig::Instance::init()`` returns false.
+
+``SHAPOGFX2D_LVGL_FONT`` / ``SHAPOGFX2D_LVGL_FONT_COMPRESSED`` / ``SHAPOGFX2D_TEXT_EFFECT`` / ``SHAPOGFX2D_UNICODE`` (default: 1)
+   Options for text, see :doc:`../gfx2d/fonts`.
+
+``SHAPOGFX2D_STACK_DEPTH`` (default: 16)
+   Depth of the state stack.
+
+``SHAPOGFX2D_FIXED_POINT`` (default: 0 if there is an FPU, 1 otherwise)
+   1 uses fixed point instead of float for the setup of transformed images and for the matrices of ``rig``. It is faster on cores without an FPU and slower with one. Pixels on texel boundaries may take the neighboring color.
+
+Features of the 3D renderer
+--------------------------------------------------------------------------------
+
+``SHAPOGFX3D_TEXTURE`` (default: 1)
+   0 removes texture and environment mapping.
+
+``SHAPOGFX3D_GOURAUD`` (default: 1)
+   0 gives flat shading.
+
+``SHAPOGFX3D_BLEND`` (default: 1)
+   0 removes translucency and draws everything opaque.
+
+``SHAPOGFX3D_LINES`` / ``SHAPOGFX3D_POINTS`` (default: 1)
+   0 removes the line / point primitives.
+
+``SHAPOGFX3D_RIG`` (default: 1)
+   0 removes keyframe animation (``gfx3d/rig.hpp``). ``rig::Instance::init()`` returns false.
+
+``SHAPOGFX3D_SHADER`` (default: 0)
+   1 enables custom shaders (:doc:`../gfx3d/shader`). With 0, ``Material::shader`` is ignored.
+
+``SHAPOGFX3D_FOG`` (default: 0)
+   1 enables fog (:doc:`../gfx3d/depth`).
+
+``SHAPOGFX3D_DEPTH_OUTPUT`` (default: 0)
+   1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored.
+
+``SHAPOGFX3D_DEPTH_MAP`` (default: 0)
+   1 enables depth maps for shadow maps (:doc:`../gfx3d/depth`). With 0, ``beginDepthMap()`` does nothing.
+
+``SHAPOGFX3D_INTERSECT`` (default: 0)
+   1 cuts surfaces that pass through each other where they meet, at some cost in speed ("Intersecting Polygons" in :doc:`../gfx3d/concepts`). With 0, the line where they meet is jagged.
+
+``SHAPOGFX3D_SKIN`` (default: 0)
+   1 enables skinning (:doc:`../gfx3d/rig`). With 0, skinned meshes are drawn in their bind pose.
+
+``SHAPOGFX3D_ENV_MAP_DISC`` (default: 0)
+   **Deprecated, to be removed.** 1 uses environment maps in the projection of version 1.31 and older (:ref:`env-map-migration`). Same value everywhere.
+
+Quality, speed and memory of the 3D renderer
+--------------------------------------------------------------------------------
+
+``SHAPOGFX3D_FIXED_POINT`` (default: 0)
+   1 does the vertex processing in fixed point, for cores without an FPU. The API stays float except for the numbers of a vertex shader (``scalar``), which become 16.16 fixed point.
+   **An application with vertex shaders must be compiled with the same value**; a mismatch does not link (:doc:`../gfx3d/shader`).
+
+``SHAPOGFX3D_CORRECT_PERSPECTIVE`` (default: 1)
+   Perspective correction level of texture coordinates, 0 to 2 ("Perspective Correction" in :doc:`../gfx3d/concepts`).
+
+``SHAPOGFX3D_PERSPECTIVE_STEP`` (default: 16)
+   Interval at which level 2 computes texture coordinates exactly (pixels, power of two).
+
+``SHAPOGFX3D_GOURAUD_STEP`` (default: 1, on RP2040 / RP2350 4)
+   Interval at which the vertex color multiplied into a texture is updated on smoothly shaded surfaces (pixels, power of two up to 16). A larger value makes textured pixels slightly faster and the color coarser.
+
+``SHAPOGFX3D_DEPTH_BITS`` (default: 32)
+   Depth precision (32 or 16). 16 saves 4 bytes per primitive with depth.
+
+``SHAPOGFX3D_COMPACT_RECORDS`` (default: 0)
+   1 or 2 makes the primitives in the arena smaller: in the demo scenes by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate (:doc:`../gfx3d/concepts`).
+
+``SHAPOGFX3D_SKIN_JOINTS`` (default: 64)
+   Number of joint matrices of ``setSkin()`` that are used (1 to 256). With ``SHAPOGFX3D_FIXED_POINT=1`` each takes 48 bytes of the arena.
+
+``SHAPOGFX3D_LAYER_MAX`` (default: 8)
+   Number of layers a scene can have (1 to 128).
+
+``SHAPOGFX3D_STACK_DEPTH`` (default: 16)
+   Depth of the matrix stack.
+
+``SHAPOGFX3D_VCACHE_SIZE`` (default: 64)
+   Number of vertex cache entries (power of two). It affects only the speed and the arena.
+
+Options chosen automatically
+--------------------------------------------------------------------------------
+
+These follow the target and rarely need to be set. The picture is practically the same either way. 0 or 1 overrides the detection.
+
+``SHAPOGFX2D_RP2_INTERP`` / ``SHAPOGFX3D_RP2_INTERP`` (default: 1 on RP2040 / RP2350 with the Pico SDK, 0 otherwise)
+   Use the interpolators of the chip for 16-bit images and textures. They require linking ``hardware_interp``. In 2D they serve rotated or sheared images whose stride is a power of two.
+
+``SHAPOGFX2D_FPU_SQRT`` (default: 1 if there is an FPU, 0 otherwise)
+   Uses the FPU for drawing ellipses.
+
+``SHAPOGFX_ARCH_SPLIT_MUL64`` (default: 1 on Cortex-M0/M0+ and ESP8266, 0 otherwise)
+   Faster 64-bit products on cores without an instruction for them.
+
+``SHAPOGFX_ARCH_WORD_LOADS`` (default: 1 on ESP8266, 0 otherwise)
+   Faster reading of images and fonts in flash, on cores where 8 / 16-bit loads from flash are slow.
 
 Version
 ================================================================================
@@ -291,16 +379,37 @@ The ``version`` in ``library.json`` has the same number, and each release is tag
 Platform-specific settings
 ================================================================================
 
-The library is architecture-independent, but the following settings suit each target
-(based on cross-compilation and verification on the host; not confirmed on real hardware).
+The library is architecture-independent, but the following settings suit each target. See :doc:`../performance_tuning` for their effect.
 
-.. csv-table::
-   :header: "Target", "Recommendation"
+RP2350 (Cortex-M33 + FPU)
+--------------------------------------------------------------------------------
 
-   "RP2350 (Cortex-M33 + FPU)", "Default float build. ``SHAPOGFX3D_RP2_INTERP`` and ``SHAPOGFX2D_RP2_INTERP`` are enabled by default when ``hardware_interp`` is available (the latter takes effect for rotating/scaling sprites whose stride is a power of two, e.g. 16 / 32 / 64 wide). Put the rasterization side in RAM with ``SHAPOGFX3D_HOT_ATTR`` and ``SHAPOGFX3D_HOT_INSTANTIATE=1``, and draw on 2 cores with ``Config::renderContexts = 2``. In RISC-V (Hazard3) mode there is no FPU, so use ``SHAPOGFX3D_FIXED_POINT=1``"
-   "RP2040 (Cortex-M0+, no FPU)", "``SHAPOGFX3D_FIXED_POINT=1``, rasterization side in RAM, 2-core drawing. Textures in XIP flash compete with code for the 16 KB cache, so copy small, frequently used textures to RAM. Disable unused 16-bit output formats (saves about 20 KB of code in RAM). If memory or speed is short, ``SHAPOGFX3D_DEPTH_BITS=16`` and ``SHAPOGFX3D_GOURAUD_STEP=4``"
-   "ESP32-S3 (Xtensa LX7 + FPU)", "Float build. Put the arena in internal SRAM, not PSRAM. Draw to ``RGB565`` and byte-swap on the ``esp_lcd`` side, and draw on 2 cores with 2 rendering contexts (from tasks pinned to each core). ``SHAPOGFX_PIE`` (enabled by default) vectorizes row processing for RGB565-family targets with SIMD"
-   "ESP32-P4 (RISC-V + FPU, 2 cores)", "Same as S3 (including ``SHAPOGFX_PIE``). Put the arena in internal memory (L2MEM). Large 2D transfers and fills can be offloaded to PPA / 2D-DMA by the application (not usable by the 3D renderer)"
+- Use the default float build. In RISC-V (Hazard3) mode there is no FPU, so use ``SHAPOGFX3D_FIXED_POINT=1``.
+- Put the rasterization side in RAM with ``SHAPOGFX3D_HOT_ATTR`` and ``SHAPOGFX3D_HOT_INSTANTIATE=1``.
+- Draw on 2 cores with ``Config::renderContexts = 2``.
+- Link ``hardware_interp`` to use the interpolators. In 2D they take effect for rotating and scaling sprites whose stride is a power of two (e.g. 16 / 32 / 64 wide).
+
+RP2040 (Cortex-M0+, no FPU)
+--------------------------------------------------------------------------------
+
+- Use ``SHAPOGFX3D_FIXED_POINT=1``, the rasterization side in RAM, and 2-core drawing.
+- Textures in flash compete with the code for the 16 KB cache, so copy small, frequently used textures to RAM.
+- Disable unused 16-bit output formats (saves about 20 KB of code in RAM).
+- If memory or speed is short, use ``SHAPOGFX3D_DEPTH_BITS=16`` and ``SHAPOGFX3D_GOURAUD_STEP=4``.
+
+ESP32-S3 (Xtensa LX7 + FPU)
+--------------------------------------------------------------------------------
+
+- Use the default float build with ``SHAPOGFX_PIE`` (enabled by default).
+- Put the arena in internal SRAM, not PSRAM.
+- Draw on 2 cores with 2 rendering contexts, from tasks pinned to each core.
+- Draw to ``RGB565`` if ``esp_lcd`` swaps the bytes.
+
+ESP32-P4 (RISC-V + FPU, 2 cores)
+--------------------------------------------------------------------------------
+
+- Use the same settings as for the ESP32-S3.
+- Large 2D transfers and fills can be offloaded to PPA / 2D-DMA by the application (not usable by the 3D renderer).
 
 Minimal sample: 2D
 ================================================================================
@@ -372,7 +481,7 @@ Minimal sample: 3D
      g3d.endRender();
    }
 
-Building the 3D scene (``beginScene()`` to ``endScene()``) does everything up to vertex processing, and ``render()`` rasterizes region by region.
+``render()`` draws the scene built between ``beginScene()`` and ``endScene()`` region by region.
 This is what allows transfer in bands without a frame buffer. See :doc:`../gfx3d/concepts` for details.
 
 Dependencies for the tools and documentation

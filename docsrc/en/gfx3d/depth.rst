@@ -3,8 +3,7 @@ Fog, Depth Output and Depth Maps
 
 Header: ``shapoco/gfx3d/gfx3d.hpp`` (``DepthMapWalker``: ``shapoco/gfx3d/shader.hpp``)
 
-The renderer has no depth buffer: it resolves the depth of each row from its spans.
-Three optional features use that depth anyway. Each is off by default and turned on
+The renderer has no depth buffer, but three optional features use the depth. Each is off by default and turned on
 by its option (CMake option, Kconfig symbol or macro of the same name, see
 :doc:`../intro/getting_started`):
 
@@ -33,8 +32,8 @@ Fog
    "``FogMode fogMode() const``", "``NONE``, ``LINEAR``, ``EXP`` or ``EXP2``"
 
 The distance ``d`` is measured along the view axis (as OpenGL's eye-plane distance),
-with a perspective or an orthographic projection. The settings are read by
-``beginRender()``. Layers with ``LayerFlags::NO_DEPTH`` and the background are not
+with a perspective or an orthographic projection. The settings at the time of
+``beginRender()`` are used. Layers with ``LayerFlags::NO_DEPTH`` and the background are not
 fogged, so set the clear color (or the sky drawn under the 3D picture) to the fog
 color. Translucent spans take the fog weighted by their opacity; additive spans fade
 instead of taking the color. Over a span shader's pixels the fog is blended after the
@@ -47,7 +46,7 @@ shader has drawn, unless the shader has ``ShaderFlags::NO_FOG``.
    g3d.enableFogExp(haze, 0.02f, true);  // nearly opaque at 100 units
 
 The cost is a division per 32 pixels of a span and a blend per pixel (an untextured
-span takes the fog in its colors, without a second pass).
+span needs no blend).
 
 Depth Output
 ================================================================================
@@ -99,11 +98,11 @@ Depth of field
                      const uint16_t *depth, int stride, void *work);
 
 Blurs what lies away from the distance in focus, in place, in an RGB565 or
-RGB565_SWAPPED picture. A coarse blur in two layers: the region is brought down to half
-the resolution and box-blurred there; each pixel is then blended from its own color
+RGB565_SWAPPED picture. The blur is a coarse one,
+made at half the resolution. Each pixel is blended from its own color
 towards the blurred one by ``aperture x (|d - focus| / d - zone)`` (0 to 1), ``d`` being
-its depth. Pixels of weight 0 are not written. Call ``prepare()`` after changing the
-fields (it fills the table of weights by depth).
+its depth. Call ``prepare()`` after changing the
+fields.
 
 The blur reads ``margin()`` rows above and below the region, given as row pointers so
 that they may lie apart from it: the region drawn straight into a strip, the margins

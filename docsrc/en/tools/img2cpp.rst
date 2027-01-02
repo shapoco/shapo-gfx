@@ -60,22 +60,18 @@ namespace and the include guard is ``SPRITE_HPP``):
 
    #endif
 
-- The data and the ``Texture`` are ``static const`` definitions: every translation unit that includes the header gets
-  a copy of its own, and the linker keeps each copy that is used. Include a header from one .cpp file only (and hand
-  out pointers to the ``Texture`` from there), or a large picture is stored in flash once per includer.
-- The memory layout matches the definitions in :doc:`../gfx2d/pixel`. ``rgb444`` is output as a byte array (``uint8_t``),
-  ``rgb565`` and ``argb4444`` as ``uint16_t`` values, and ``rgb565_swapped`` as byte-swapped ``uint16_t`` values,
-  so the layout matches the definition regardless of the target's byte order.
-  Arrays are aligned with ``alignas(4)`` for 16-bit access.
-- Quantization rounds to nearest (the library's runtime conversion truncates).
+- The data and the ``Texture`` are ``static const`` definitions. Include a header from one .cpp file only (and hand
+  out pointers to the ``Texture`` from there), or the picture is stored in flash once per translation unit that includes it.
+- The memory layout matches the definitions in :doc:`../gfx2d/pixel`, whatever the target's byte order.
+- Colors are rounded to nearest (the library's runtime conversion truncates, so the two can differ slightly).
 - Users just ``#include "sprite.hpp"`` and reference it as in ``g.drawImage(assets::sprite, x, y)``.
 
 Compressed Images
 ================================================================================
 
-``--compress`` writes the same pixels as a DEFLATE stream and a ``shapoco::gfx2d::CompressedTexture`` instead of a
+``--compress`` writes the pixels compressed and a ``shapoco::gfx2d::CompressedTexture`` instead of a
 ``Texture``. The picture takes less flash but has to be expanded into RAM before it can be drawn
-(``shapoco/gfx2d/compressed.hpp``, see "Compressed images" in :doc:`../gfx2d/surface`):
+(``shapoco/gfx2d/compressed.hpp``, see "Compressed images (optional)" in :doc:`../gfx2d/surface`):
 
 .. code-block:: sh
 
@@ -100,6 +96,5 @@ picture in question. Expanding takes time (a 480x480 picture: 50 to 260 ms on an
 Shared Module
 ================================================================================
 
-The image conversion code is in ``bin/shapogfx_imgconv.py`` and is shared with ``gltf2cpp``.
-It can also be used directly from Python: ``convert(image, fmt, dither, key_color)`` returns
+The conversion can also be used from Python by importing ``bin/shapogfx_imgconv.py``: ``convert(image, fmt, dither, key_color)`` returns
 ``(width, height, stride, data, elem_type)``.

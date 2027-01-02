@@ -426,3 +426,51 @@ was reworked); with every texture format it is about 24 KB on a Cortex-M33 (a
 rasterizer evaluates a span's attributes in one path whatever its layer, reaching
 the parts of the record through the fixed layout offsets rather than through one
 record type per layer, which had doubled that code).
+
+## Measured alternatives
+
+What was tried while the renderer was tuned, so that it is not studied again. The
+figures are single measurements (SgfxBench or demo3d on the boards named).
+
+Triangle setup (before 1.36.1, CoreS3, flat triangles of a grid of 768, about 2,100
+cycles each): the vertices took 27%, the three slopes 18%, the depth plane 12%,
+finishing the vertices, the edges and the copies of the vertices 10% each, writing the
+record 8%, sorting 3%.
+
+- The setup code in IRAM: at most 1% with flat triangles, slower with Gouraud shading.
+- Dropping triangles that cover no pixel center before their slopes are computed: 2 to
+  3% slower in models where such triangles are rare.
+- Rounding by `round.s` and an approximate reciprocal: 4 to 8% off the build, but
+  pixels change here and there; left out.
+- Computing the fixed-point position and the clip sides of every cached vertex at once
+  instead of when the first visible triangle needs them: 3 to 4% slower in a scene of
+  flat faces with normals of their own (depth3d), at most 3% faster in SgfxBench.
+
+Spans:
+
+- Sorting opaque triangles by their left edge instead of nearest first: 0.2 to 1.2%
+  instead of 0.5 to 2.5%; with the search hints there is little left to walk.
+- Cutting every opaque span out of the translucent spans before it in its row (until
+  1.27.0) instead of testing these against the final opaque spans: an opaque body under
+  two fur shells made a frame 18% slower instead of 8% faster (CoreP4X).
+- Smooth spans in pairs of pixels with a color each instead of blocks of 4 of one
+  color: at 300 pixels 5% faster on the CoreP4X, 5 to 14% slower on the CoreS3, the CYD
+  and the RP2350.
+- The word-wise blend and add rows in `Graphics2D`, whose fills mostly are short or
+  opaque: demo2d and demorig 1 to 5% slower on the RP2350 with the code in flash.
+- The code that splits crossing spans (`SHAPOGFX3D_INTERSECT`) is kept out of line: inlined
+  it cost the CoreS3 and the CYD up to one percentage point (the CoreP4X gained as much).
+- A texel copy loop in assembly on the CoreS3 and the CYD: 3 cycles less per texel, but
+  about 50 per span for the call. The portable loop that made the CoreP4X 2 cycles per
+  texel faster made these two 2 to 3 slower, hence a loop per architecture.
+
+Depth features (CoreP4X, 480 x 480):
+
+- Of the shadow lookup, most of the time is the setup per piece of 16 pixels (callgrind
+  on the PC: 4.8 M instructions a frame against 2.8 M for the texel lookups). Evaluating
+  the mapping once per piece and the tiles brought the shadows from 26 to 17 ms a frame,
+  3 ms of it by the tiles.
+- Depth of field: the first pixel of each 2 x 2 instead of the mean of two brought the
+  downsampling and the row blur from 6 to 4.3 ms. Weights of 32 steps instead of 64 would
+  save 1 to 2 ms more and were left out for the picture. Reading the depth two pixels at
+  a time gained nothing.

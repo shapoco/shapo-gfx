@@ -69,8 +69,8 @@ Reserved for Future Extensions
 --------------------------------------------------------------------------------
 
 The model structures have reserved members so that morph targets and additional material parameters
-can be added later. Generated headers use positional initialization, so since ``MODEL_FORMAT_VERSION`` 1
-members are **only ever appended at the end**. In headers generated before a member was added, that member is 0, and every added member
+can be added later. Since ``MODEL_FORMAT_VERSION`` 1
+members are **only ever appended at the end**, so headers generated earlier keep working. In headers generated before a member was added, that member is 0, and every added member
 means "0 = unused". gltf2cpp output does a ``static_assert`` on the required generation, so using a new generated header with an old library
 stops at compile time. The renderer does not read reserved members
 (``Material::shader``, added in generation 2, is not reserved; it is used by :doc:`shader`.
@@ -78,12 +78,8 @@ stops at compile time. The renderer does not read reserved members
 ``VertexBuffer::weights`` and ``Node::skin``, added in generation 4, are read by skinning and by :doc:`rig`.
 ``Primitive::clusters`` and ``clusterCount``, added in generation 5, are read by ``putPrimitive()``, :ref:`mesh-clusters`).
 
-- In what used to be padding (no cost): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
+- Reserved members: ``Material::alphaCutoff`` / ``wrap`` / ``shininess``,
   ``Primitive::flags``, ``Mesh::flags``, ``Node::flags``, ``Scene::nodeCount``.
 - ``Node::trs``: T / R / S before the transform is composed. An animation of :doc:`rig` moves these components. gltf2cpp outputs it for nodes
   given as TRS; it is nullptr for nodes given as a matrix, which are not animated.
 - ``Scene::nodes``: table of all nodes (glTF index order). glTF animation channels and skins refer to nodes by index through it.
-
-Morph targets are expected to be appended as arrays at the end when needed (``rig::Path::WEIGHTS`` is reserved for their channels).
-The padding in ``VertexBuffer`` and ``FixedVertex`` is in the middle; inserting members there would
-break the hand-written ``{count, vertices}`` form, so it is left as is (``VertexBuffer::tangents`` and ``weights`` are appended after ``bias``).

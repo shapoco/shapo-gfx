@@ -1,12 +1,12 @@
 StripQueue (streaming strips)
 ################################################################################
 
-``shapoco/gfx2d/strip_queue.hpp`` sends a frame to a panel that has its own memory (SPI or parallel) as a stream of short strips.
-Instead of two tall strip buffers that take turns, the application gives a ring of a few short ones (for example 8 strips of 8 rows),
-which leaves most of the RAM of the tall buffers to the application. Each core takes the next rows of the frame together with a free buffer,
-draws them and hands them back; the queue passes the strips to the transfer (DMA) in the order of their rows, whichever core finished first.
+``shapoco/gfx2d/strip_queue.hpp`` sends a frame to the display as a stream of short strips.
+It uses a ring of a few short buffers instead of a large frame buffer, so drawing and transfer still run in parallel while more memory is left to the application.
+Each core takes a free buffer for the next rows of the frame, draws into it and hands it back.
+The queue passes the strips to the transfer (DMA) in the order of their rows, whichever core finished first.
 
-The queue is header-only and knows no platform: the transfer is reached through a ``StripPort`` of four functions.
+The queue knows no platform: the transfer is done through four functions that the application provides (``StripPort``).
 It serves ``Graphics2D`` drawing directly, and ``Graphics3D`` through ``beginStream()`` (:doc:`../gfx3d/graphics3d`).
 
 Usage

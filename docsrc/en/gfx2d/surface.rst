@@ -103,11 +103,9 @@ every frame when it is drawn directly. Draw it once into an ARGB4444 surface ins
 
 **Clear to the color of the translucent layer, not to** ``TRANSPARENT``. ``ALPHA`` blending into an ARGB4444
 target interpolates the color as if the target pixel were opaque and accumulates the alpha
-(:doc:`graphics2d`, "Blend"), so a white panel at alpha 90 drawn into a surface cleared to transparent black is
-stored as grey and comes out darkened. Compared with drawing the same panel directly (a 200 × 80 test on the PC,
-largest difference of the three channels, 0 to 255): cleared to ``TRANSPARENT``, 59 on average over the plain
-part of the panel; cleared to the panel's color with alpha 0, 7 on average, up to 40 at antialiased edges of the
-outlined text. The rest of the difference is the 4-bit channels and alpha of ARGB4444: soft shadows and
+(:doc:`graphics2d`, "Blending and color key"), so a white panel at alpha 90 drawn into a surface cleared to transparent black is
+stored as grey and comes out darkened.
+Cleared correctly, the result differs little from drawing directly. The colors and alpha of ARGB4444 have only 4 bits each, so soft shadows and
 gradients band. When translucent parts of several colors lie over nothing opaque in the overlay, clear to the
 color of the largest; the others take on some of that color.
 

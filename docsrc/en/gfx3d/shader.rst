@@ -77,7 +77,7 @@ The Numbers of a Vertex Shader (``scalar``)
 A vertex shader computes in ``scalar`` and its vectors ``vec2s`` / ``vec3s`` (``shapoco/gfx3d/scalar.hpp``, included by ``shader.hpp``).
 In the default float build they are ``float``, ``vec2f`` and ``vec3f`` under other names, and ``VertexIn`` is ``Vertex``.
 With ``SHAPOGFX3D_FIXED_POINT=1`` ``scalar`` is a 16.16 fixed-point number (``gfx2d::fixed16q16``, ±32768 in steps of 1/65536),
-the same numbers the fixed-point vertex stage works in, so a shader runs without a single float library call on cores without an FPU.
+so a shader runs without the slow float library on cores without an FPU.
 Written as below, one source serves both builds.
 
 .. code-block:: cpp
@@ -98,14 +98,17 @@ Written as below, one source serves both builds.
 .. csv-table::
    :header: "", "Description"
 
-   "Constants", "``0.3_s``, ``2_s`` or ``scalar(0.3f)``; converted at compile time. A ``float`` does not convert by itself (``x * 0.5f`` is a compile error in a fixed-point build), a whole number does (``x * 2``, ``x > 0``)"
+   "Constants", "``0.3_s``, ``2_s`` or ``scalar(0.3f)`` (converted at compile time)"
    "Operators", "``+ - * /`` and comparisons of ``scalar``; ``+ -`` of vectors and vector × ``scalar``"
-   "Functions", "``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``, ``clamp()``, ``clamp01()``, ``absolute()``, ``squareRoot()``, ``inverseSqrt()``, ``floorInt()``, ``roundInt()``. Do not use ``abs()``, ``sqrt()`` or ``floor()``: the C library's would silently take a fixed-point number as an ``int``"
+   "Functions", "``dot()``, ``cross()``, ``length()``, ``normalize()``, ``lerp()``, ``clamp()``, ``clamp01()``, ``absolute()``, ``squareRoot()``, ``inverseSqrt()``, ``floorInt()``, ``roundInt()``"
    "Colors", "``byteToUnit(c)`` turns a channel (0 to 255) into 0 to 1; ``byteToUnit(c, k)`` also multiplies by ``k`` (below 128)"
-   "Conversions", "``toScalar()``, ``toVec2s()``, ``toVec3s()``, ``toFloat()``, ``toVec2f()``, ``toVec3f()``. These convert at run time (a library call each without an FPU): use them once per frame for the uniforms, not per vertex"
+   "Conversions", "``toScalar()``, ``toVec2s()``, ``toVec3s()``, ``toFloat()``, ``toVec2f()``, ``toVec3f()`` (convert at run time)"
 
 Things to keep in mind for the fixed-point build:
 
+- **Write constants with** ``_s``. A ``float`` does not convert by itself: ``x * 0.5f`` is a compile error in a fixed-point build. Whole numbers do
+  (``x * 2``, ``x > 0``).
+- **Do not use** ``abs()``, ``sqrt()`` **or** ``floor()``. Those of the C library silently take a fixed-point number as an ``int``.
 - **Mind the range.** Nothing but the division saturates, so a sum or a product beyond ±32768 wraps around.
   ``dot(v, v)`` overflows for a vector longer than 181; use ``length()`` and ``normalize()``, which take any vector.
   Reorder expressions whose intermediate results are large (``d / (d + 7000)`` of a distance up to 30000 → compute with ``d / 2``).
@@ -113,7 +116,7 @@ Things to keep in mind for the fixed-point build:
   ``shapoco::gfx2d::fixedOverflowCount``; run the scene with it and confirm the count stays 0.
 - **Precision.** A division and ``normalize()`` are good to about 14 to 15 bits, and 1/65536 is the smallest step: wrap a time in seconds that
   only grows (after 9 hours it leaves the range), and scale very small factors up before multiplying.
-- **Pass uniforms as** ``scalar`` / ``vec3s``. Convert the eye position, the time and the like once per frame (``toVec3s(eye)``).
+- **Pass uniforms as** ``scalar`` / ``vec3s``. Conversions such as ``toVec3s(eye)`` are slow without an FPU: do them once per frame, not per vertex.
   ``ctx.modelView`` and the material stay float in both builds.
 - **Build the application with the same** ``SHAPOGFX3D_FIXED_POINT`` **as the library.** CMake (``target_link_libraries(... shapogfx)``) and ESP-IDF pass
   it on; with PlatformIO / Arduino put it in the global build flags. A mismatch stops at link time
@@ -219,8 +222,7 @@ Triangle records become the same size as textured ones.
 
    When a span shader reads a fine pattern by these UVs (a table, a picture of its own, a procedural grid),
    pass them in a large unit: texels of the pattern or more, not repeats (multiply in the vertex shader, shift more in the span shader).
-   A triangle stores the per-pixel gradients of u/w and v/w as whole steps of a format 2 to 4 times as coarse as 16.16,
-   so up to one such step of error adds up per pixel across a triangle. With a small unit that is a texel or two over a large triangle,
-   and the pattern jumps from frame to frame as the view moves, most visibly with ``SHAPOGFX3D_FIXED_POINT=1``, whose triangle setup truncates the gradients.
-   demo3d's lace curtain passed 1.0 for a repeat of 128 texels (512 steps a texel) and trembled; at 64.0 a repeat it is still.
+   The interpolated UVs have a small error per pixel, which adds up across a triangle. With a small unit that is a texel or two over a large triangle,
+   and the pattern jumps from frame to frame as the view moves, most visibly with ``SHAPOGFX3D_FIXED_POINT=1``.
+   demo3d's lace curtain passed 1.0 for a repeat of 128 texels and trembled; at 64.0 a repeat it is still.
    The range stays ±30000. Textures are not affected: their UVs are in texels already.

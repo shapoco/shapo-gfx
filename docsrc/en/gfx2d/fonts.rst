@@ -119,18 +119,15 @@ LVGL font format
 
 LVGL bitmap fonts (``lv_font_t`` and ``lv_font_fmt_txt_dsc_t``: the ``--format lvgl`` output of `lv_font_conv
 <https://github.com/lvgl/lv_font_conv>`_ and the output of the `online converter at lvgl.io
-<https://lvgl.io/tools/fontconverter>`_) are read as is. The structs are defined in ``lvfont.h``
-(derived from LVGL v9, MIT license, see LICENSE), and the field names and meanings are the same as LVGL's, so generated .c files
-compile unmodified. LVGL itself is not required.
+<https://lvgl.io/tools/fontconverter>`_) are read as is. Generated .c files compile unmodified, and LVGL itself is not required.
+The structs are defined in ``lvfont.h`` (derived from LVGL v9, MIT license, see LICENSE).
 
 Supported:
 
-- Uncompressed glyphs at 1 / 2 / 4 / 8 bit/pixel and compressed glyphs at 2 / 3 / 4 bit/pixel (output without ``--no-compress``,
-  both with and without the XOR prefilter). Glyphs of 2 bits or more blend the text color by coverage (thresholded at 50% on GRAY1 targets).
+- Uncompressed glyphs at 1 / 2 / 4 / 8 bit/pixel and compressed glyphs at 2 / 3 / 4 bit/pixel (output without ``--no-compress``). Glyphs of 2 bits or more blend the text color for smooth edges (thresholded at 50% on GRAY1 targets).
 - The four character map types (FORMAT0 / SPARSE, tiny / full), class and pair kerning, ``fallback`` chains,
   ``--stride`` row alignment, ``LV_FONT_FMT_TXT_LARGE`` = 0 (default; glyphs up to 255×255 px).
-- Not supported: subpixel (``--lcd``) fonts, and passing in font objects compiled by LVGL itself
-  (the member order of ``lv_font_t`` differs; see below). Passing an unusable font to ``setFont()`` results in no font.
+- Not supported: subpixel (``--lcd``) fonts and font objects compiled for LVGL (see below). Passing an unusable font to ``setFont()`` results in no font.
 
 Macros (all enabled by default; also available as CMake options / ESP-IDF Kconfig):
 
@@ -138,7 +135,7 @@ Macros (all enabled by default; also available as CMake options / ESP-IDF Kconfi
    :header: "Macro", "Default", "Effect"
 
    "``SHAPOGFX2D_LVGL_FONT``", "1", "LVGL font support. When 0, LVGL fonts result in no font in ``setFont()``"
-   "``SHAPOGFX2D_LVGL_FONT_COMPRESSED``", "1", "Compressed font support (RLE decoder). When 0, compressed fonts cannot be used"
+   "``SHAPOGFX2D_LVGL_FONT_COMPRESSED``", "1", "Compressed font support. When 0, compressed fonts cannot be used"
    "``SHAPOGFX2D_TEXT_EFFECT``", "1", "Text outlines and shadows (``setTextOutline()``, ``setTextShadow()``). When 0, the settings are kept but not drawn"
    "``SHAPOGFX2D_UNICODE``", "1", "Interpret strings as UTF-8 (for all text drawing, not only LVGL). When 0, one byte is one character"
 
@@ -147,7 +144,7 @@ Memory
 
 LVGL font data is referenced directly in flash. Drawing uncompressed fonts without a transform matrix uses no extra
 memory. **Glyphs of compressed fonts, and scaled or rotated glyphs of 2 bits or more** are expanded before drawing into scratch memory
-of the arena as 8-bit coverage (``(box_w + 2) × (box_h + 2)`` bytes per glyph). If there is no arena, or it is too small,
+of the arena (``(box_w + 2) × (box_h + 2)`` bytes per glyph). If there is no arena, or it is too small,
 the glyph is not drawn and only the advance is applied. ``Graphics2D::glyphScratchBytes(&font)`` returns the requirement of the largest glyph,
 so pass an arena of at least ``Graphics2D::arenaBytes(glyphScratchBytes(&font))`` to ``init()``
 (the default 2048 bytes of scratch in ``arenaBytes()`` is enough for the bundled 16 px fonts and for 4-bit fonts of around 40 px).
@@ -155,8 +152,8 @@ so pass an arena of at least ``Graphics2D::arenaBytes(glyphScratchBytes(&font))`
 Bundled LVGL fonts
 --------------------------------------------------------------------------------
 
-Declared by ``shapoco/gfx2d/lvfonts.hpp`` as ``const lv_font_t`` in the ``shapoco::gfx2d`` namespace. Each font is
-a separate translation unit (``src/gfx2d/font/*.cpp``), so only the referenced ones are linked.
+Declared by ``shapoco/gfx2d/lvfonts.hpp`` as ``const lv_font_t`` in the ``shapoco::gfx2d`` namespace. Only the fonts
+you reference are linked.
 
 .. csv-table::
    :header: "Name", "Source font", "Size", "Notes"
@@ -181,9 +178,8 @@ a separate translation unit (``src/gfx2d/font/*.cpp``), so only the referenced o
    g.setFont(&g2::Unscii8);
    g.drawString(8, 32, "8x8 PIXEL FONT");
 
-The fonts are generated with ``assets/2d/lvfont/make_fonts.py`` (requires lv_font_conv and fontTools; the ShapoFont fonts are
-the LVGL-format files in ``lvgl/`` of the `ShapoFont repository <https://github.com/shapoco/shapofont>`_, wrapped in the namespace as is).
-License notices are in LICENSE.
+MameSansP and MameSeg7 are fonts of `ShapoFont <https://github.com/shapoco/shapofont>`_.
+License notices of the fonts are in LICENSE.
 
 Using your own fonts
 --------------------------------------------------------------------------------
@@ -259,8 +255,7 @@ Name cannot be used; commercial fonts often prohibit conversion).
 
 .. note::
 
-   The members of ``lv_font_t`` are ordered as in lv_font_conv's initializers (because C++ does not accept designated initializers
-   in an order different from the declaration order). Therefore the layout differs from LVGL's own ``lv_font_t``, and font objects
-   compiled by LVGL cannot be passed to ShapoGFX. Also, do not include ``lv_font_conv.h`` in the same translation unit as LVGL's ``lvgl.h``
+   The layout of ShapoGFX's ``lv_font_t`` differs from that of LVGL's own ``lv_font_t``, so font objects
+   compiled for LVGL cannot be passed to ShapoGFX. Also, do not include ``lv_font_conv.h`` in the same translation unit as LVGL's ``lvgl.h``
    (the macros conflict). In projects that coexist with LVGL, always generate fonts for ShapoGFX with
    ``--lv-include shapoco/gfx2d/lv_font_conv.h``.

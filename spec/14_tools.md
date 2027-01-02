@@ -27,7 +27,9 @@ target's byte order so that each format holds its definition on any CPU).
 (little-endian 16-bit pixels; zlib at `--compress-level`, 0 .. 9, default 9, where 0
 gives stored blocks) and a `static const gfx2d::CompressedTexture` instead of the
 `Texture` (see [Compressed images](03_basic_types.md#compressed-images-compressedhpp-inflatecpp)),
-and prints the two sizes.
+and prints the two sizes. A byte-oriented LZ (LZ4-like) left ten ray-traced 480 x 480
+backgrounds at 51 to 62% of their size where DEFLATE reached 18 to 42%, and PNG-style row
+filters before DEFLATE did not make them smaller.
 
 ## font2cpp
 

@@ -51,7 +51,7 @@ Coordinate System
 Lighting and Materials
 ================================================================================
 
-Gouraud shading is used. The following color is computed for each vertex and linearly interpolated within a span.
+The standard drawing uses Gouraud shading. The following color is computed for each vertex and linearly interpolated within a span.
 
 .. code-block:: text
 
@@ -65,16 +65,16 @@ Gouraud shading is used. The following color is computed for each vertex and lin
 - For environment mapping (``MaterialFlags::ENV_MAP``), see "Environment Mapping" below.
 - When built with ``SHAPOGFX3D_GOURAUD=0``, the color of the first vertex of a primitive is used for the whole primitive
   (flat shading). Smooth curved surfaces get one color per face.
-- Vertex normals must be unit vectors. If the 3x3 part of the current matrix is a product of rotation and uniform scale
-  (which is usually the case), the light direction is transformed into model space once per primitive, and the per-vertex
-  computation is a single dot product. With non-uniform scale or shear, and with environment mapping, normals are
-  transformed into view space and normalized as before.
+- Vertex normals must be unit vectors. Non-uniform scale or shear in the current matrix, and environment mapping, add work per vertex.
+
+The standard drawing has no per-pixel lighting. :doc:`Custom shaders <shader>` (they need ``SHAPOGFX3D_SHADER=1``) make Phong shading
+possible, and richer materials such as normal-mapped relief, water or fur.
 
 Environment Mapping
 ================================================================================
 
 A material with ``TEXTURE | ENV_MAP`` in ``flags`` becomes a mirror reflecting its surroundings. The texture holds
-the scenery in all directions of the world, and for each vertex the reflection vector of the view ray is computed and that direction is looked up
+the scenery in all directions of the world; each vertex shows the scenery in the direction its view ray is reflected to
 (``Vertex::uv`` is not used).
 
 **Map format**: The map is an ordinary equirectangular panorama (longitude and latitude), as three.js and Blender use it. The top edge is the
@@ -137,33 +137,27 @@ Translucency
 
 Triangles whose material ``blendMode`` is not ``NONE``, or whose texture is ``ARGB4444``, are treated as translucent.
 
-- Opaque spans are managed in a list sorted by x, and where they overlap, the farther part is removed.
-  Which one is in front is decided by the later layer if the layers differ, by the later-submitted one within a layer without depth,
-  and by depth comparison otherwise
-  (once per overlap, at its center; see `Intersecting Polygons`_).
-  Within a layer, per-triangle sorting is not relied on, so the front-to-back order between large and small polygons comes out correctly.
-- Translucent spans are managed in a back-to-front list, and are composited according to the blend mode after the opaque parts are drawn.
-  They are tested against the opaque spans once those of the row are final, so the parts behind opaque geometry are dropped
-  however the opaque and translucent primitives are interleaved in depth.
+- Where opaque parts overlap, the later layer is in front if the layers differ, the later-submitted one within a layer without depth,
+  and the nearer one by depth comparison otherwise (see also `Intersecting Polygons`_).
+  The front-to-back order between large and small polygons comes out correctly too.
+- Translucent parts are composited over the opaque ones from back to front, according to the blend mode.
+  The parts behind opaque geometry are not drawn, however the opaque and translucent primitives are interleaved in depth.
 - With ``ARGB4444`` textures, the texel alpha is multiplied into the opacity per pixel.
   Texels with alpha = 0 are not drawn, so sprite-like billboard polygons with cut-outs can be made.
 
 Intersecting Polygons
 ================================================================================
 
-By default the renderer does not split polygons that pass through each other. Where two spans of a layer overlap on a row,
-their depths are compared once, at the center of the overlap, and the nearer span is seen in all of it.
-The line where two surfaces meet therefore comes out jagged, with steps as long as the overlaps.
+By default the renderer does not split polygons that pass through each other. Which one is in front is decided only once per row
+for each overlap, so the line where two surfaces meet comes out jagged, with steps as long as the overlaps.
 
-Built with ``SHAPOGFX3D_INTERSECT=1`` (``CONFIG_SHAPOGFX3D_INTERSECT=y`` on ESP-IDF), the depths are compared at both ends of the overlap instead,
-and where the order changes in between, the spans are cut at the pixel where they cross.
-Both depths are linear along the row, so there is at most one such place per pair of spans.
+Built with ``SHAPOGFX3D_INTERSECT=1`` (``CONFIG_SHAPOGFX3D_INTERSECT=y`` on ESP-IDF), the surfaces are cut on each row at the pixel where they cross.
 Interpenetrating meshes then meet in a clean line, with the usual aliasing of an edge.
 
 - It applies between opaque spans, and between a translucent span and an opaque one: a sheet of glass or water is blended where it is in front and hidden where it is behind.
 - Two **translucent** primitives are not split against each other. They are composited in the order of their average depth.
 - Between layers, and inside a layer with ``LayerFlags::NO_DEPTH``, the order of submission still decides.
-- Nearly coplanar surfaces are not cut, but decided at the center as before. Move decals toward the viewer with ``setDepthBias()``.
+- Nearly coplanar surfaces are not cut. Move decals toward the viewer with ``setDepthBias()``.
 - The cut takes no extra memory per triangle, but each one may add a span or two to the row: check ``Stats::spanPeak``.
 
 The option costs a little rendering time in every scene, whether or not anything intersects
@@ -201,21 +195,21 @@ Layers
 
 A scene is a sequence of layers. **A layer opened later is always drawn in front of layers opened earlier**.
 Opening layers from back to front is the application's responsibility; within a layer, the order is decided by depth as usual.
-A scene that never calls ``beginLayer()`` is treated as a single layer and drawn as before.
+A scene that never calls ``beginLayer()`` is treated as a single layer, ordered by depth alone.
 
 - ``beginLayer(flags)`` closes the current layer and opens a new one.
   A layer is actually allocated only when its first primitive is submitted, so empty layers cost nothing.
   When the number of layers (``SHAPOGFX3D_LAYER_MAX``, default 8) is exhausted, the call is ignored and
   counted in ``Stats::layersDropped`` (subsequent primitives go into the current layer).
-- ``endLayer()`` closes the current layer. Subsequent primitives go into a new layer with default flags
-  (once ``SHAPOGFX3D_LAYER_MAX`` layers exist, they stay in the last layer, with its flags)
-  (which is still in front).
+- ``endLayer()`` closes the current layer. Subsequent primitives go into a new layer with default flags, still in front of everything before it.
+  Once ``SHAPOGFX3D_LAYER_MAX`` layers exist, they go into the last layer instead, with its flags.
 - A layer with ``LayerFlags::NO_DEPTH`` has no depth at all.
-  Submission order directly determines the front-to-back order (later ones are in front), the depth plane (12 bytes, 8 bytes with ``SHAPOGFX3D_DEPTH_BITS=16``) is omitted from the records,
-  and no sorting is done. Suitable for backgrounds already arranged from back to front.
+  Submission order directly determines the front-to-back order (later ones are in front).
+  Each triangle takes 12 bytes less memory (8 with ``SHAPOGFX3D_DEPTH_BITS=16``), and no time is spent on sorting.
+  Suitable for backgrounds already arranged from back to front.
   ``setDepthBias()`` has no effect in this layer.
 
-The order between layers is resolved when spans overlap, before any depth is compared. Separate layers therefore settle the order
+The order between layers does not depend on depth. Separate layers therefore settle the order
 of objects for which depth comparison gives the wrong one, such as a ground polygon extending far in depth and what stands on it.
 For surfaces that really pass through each other, see `Intersecting Polygons`_.
 
@@ -243,23 +237,22 @@ The texture coordinate interpolation method is selected with the compile-time op
    :header: "Level", "Behavior", "Cost"
 
    "0", "Affine interpolation everywhere (large polygons warp PS1-style)", "None"
-   "1 (default)", "Perspective-correct the first and last pixels of each drawn span, affine interpolation inside the span", "Per drawn span: 2 32-bit divisions and 4 32x16-bit multiplications (+ 2 divisions by the length); +12 bytes per triangle"
-   "2", "Full correction. Interpolates (u/w, v/w, 1/w), divides every ``SHAPOGFX3D_PERSPECTIVE_STEP`` (default 16) pixels and interpolates linearly in between", "1 division per 16 textured pixels; +12 bytes per triangle"
+   "1 (default)", "Perspective-correct the first and last pixels of each drawn span, affine interpolation inside the span", "2 to 4 divisions per drawn span; +12 bytes per triangle"
+   "2", "Full correction. Exact coordinates every ``SHAPOGFX3D_PERSPECTIVE_STEP`` (default 16) pixels, linear interpolation in between", "1 division per 16 textured pixels; +12 bytes per triangle"
 
 At level 1, distortion disappears completely on horizontal surfaces (floors, ceilings) seen from a camera without roll.
 On surfaces whose depth changes along the scanline (walls extending sideways), distortion remains inside spans,
 so subdivide them or use level 2.
 
-Spans that are opaque and flat (all vertex colors equal) with white color, and whose texture has the same format as the output (RGB565_SWAPPED for RGB565_SWAPPED output,
-RGB565 for RGB565 output), copy texels as is (skipping expansion and color multiplication). Things like unlit
-textured ground take this path (not used at correction level 2).
+Textured spans are drawn especially fast, by copying the texels as they are, when all of this holds:
+
+- Opaque, with all vertex colors white (unlit ground, for example)
+- The texture has the format of the output (RGB565_SWAPPED for RGB565_SWAPPED output, RGB565 for RGB565 output)
+- Correction level 0 or 1
 
 On RP2040 / RP2350, ``SHAPOGFX3D_RP2_INTERP`` (enabled by default when the Pico SDK's ``hardware_interp`` is available)
-offloads texel address calculation for RGB565_SWAPPED, RGB565 and ARGB4444 textures (with a power-of-two stride)
-to the SIO interpolator (``interp0``). For opaque, untextured, Gouraud-interpolated spans (RGB565_SWAPPED / RGB565 output),
-``interp1`` steps red and green and returns the red-green part of RGB565 in a single read.
-``render()`` saves and restores ``interp0`` and ``interp1`` of the calling core, so do not use them in interrupt handlers
-that run during ``render()``.
+draws with the SIO interpolators ``interp0`` and ``interp1``. ``render()`` saves and restores those of the calling core,
+so do not use them in interrupt handlers that run during ``render()``.
 
 Optional Features
 ================================================================================
@@ -282,11 +275,8 @@ so scene data written for the full feature set still compiles and renders as is.
    "``SHAPOGFX3D_INTERSECT`` (0 by default)", "The line where polygons pass through each other is jagged (`Intersecting Polygons`_)"
    "``SHAPOGFX3D_SKIN`` (0 by default)", "Skinned meshes stay in their bind pose (:doc:`rig`)"
 
-However, since primitives are stored in record formats that hold only the attributes they need,
-records are small even without removing features.
-For example, even in a full-featured build, the record of a primitive with uniform vertex color and no texture
-is the same size as in a build with both removed.
-Record sizes in bytes on a 32-bit target at the default perspective correction level (the record alone; each primitive also takes an entry of 8 bytes with one render context):
+Triangles are stored as records that hold only the attributes they need, so they are smaller by what they do not use even without removing features.
+Record sizes in bytes on a 32-bit target at the default perspective correction level (each primitive takes 8 more bytes with one render context):
 
 .. csv-table::
    :header: "Record", "Bytes", "Compact 1", "Compact 2", "Chosen when"
@@ -301,17 +291,11 @@ Values in parentheses are for ``SHAPOGFX3D_DEPTH_BITS=16``. 16-bit depth shrinks
 but the boundary of surfaces intersecting far away may shift slightly.
 
 The columns "Compact 1" and "Compact 2" are the sizes with ``SHAPOGFX3D_COMPACT_RECORDS``.
-Level 1 stores the gradients of the depth plane and of the texture coordinates as 16-bit values with a shift per plane
-(the depth plane becomes 8 bytes at either depth precision, the texture part 12 bytes smaller).
-Level 2 also stores the edge slopes of the header as 16-bit mantissas whose exponents sit in the low 5 bits of the edge x coordinates, making every record 8 bytes smaller.
+The option makes the records smaller at slightly less precision.
 Adjacent triangles still meet without gaps or overlaps, and the picture is practically the same (a pixel here and there where surfaces meet at nearly the same depth, or at line ends).
-In the demo scenes the triangle buffer shrinks by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate (the setup packs the records, and the spans unpack them).
-Interpolated colors are held as 8.8 gradients, so steep color changes exceeding 127 levels per pixel (such as a thin triangle seen edge-on)
-are drawn in the solid color of the first vertex.
+In the demo scenes the use of the triangle buffer shrinks by 7-13% at level 1 and 17-19% at level 2, for a 1-4% lower frame rate.
 
-Removing a feature removes the corresponding record format and its code from the build.
-A span is 16 bytes on 32-bit targets (x range, layer, pointers to the record and the next span), whatever the configuration.
-Colors and texture coordinates are computed from the record's planes when the span is drawn.
+Color changes steeper than 127 levels per pixel (such as a thin triangle seen edge-on) are not interpolated, but drawn in the solid color of the first vertex.
 
 Memory
 ================================================================================
@@ -329,21 +313,17 @@ The arena passed to ``init()`` is divided as follows (approximate, for 32-bit ta
    "Span pool", "``Config::spanCapacity`` x 16 bytes (if 0, the default is 1/4 of the remainder clamped to 32-512 spans; usually 512 = 8 KB)"
    "Triangle buffer", "All the rest"
 
-Since record sizes vary, the triangle buffer is a budget in bytes rather than a count.
-Records grow downward from the end of the region, and entries (record position, a scanline link per render context and the row range: 8 bytes each with one context) grow
-upward from the start; the buffer is full when they meet.
+Since the size of a triangle depends on its attributes, the triangle buffer is a budget in bytes rather than a count.
 Usage and total are available in ``Stats::triBytes`` / ``Stats::triBytesTotal``.
 For example, with a 128 KB arena at 480x320, the triangle buffer is about 111 KB with default settings,
-holding about 910 full records, or about 1410 typical records of lit meshes (depth + interpolated color).
-Note that records are referenced by 16-bit offsets, so the triangle buffer has an upper limit.
-``init()`` chooses the offset unit from the region size: 4 bytes up to 256 KB (records need no padding),
-8 bytes up to 512 KB (44 / 60 / 100 / 116-byte records grow by 4 bytes; with ``SHAPOGFX3D_COMPACT_RECORDS`` every record does), and 16 bytes up to 1 MB
-(any arena beyond that is unused).
+holding about 910 triangles with all attributes, or about 1410 typical triangles of lit meshes (depth + interpolated color).
+The triangle buffer is limited to 1 MB; any arena beyond that is unused.
+Above 256 KB record sizes are rounded up to a multiple of 8, above 512 KB to a multiple of 16.
 
 The span pool can be set explicitly with ``Config::spanCapacity``. Overflowing spans are not drawn and leave holes in the image,
 so use a value with a margin over ``Stats::spanPeak`` (the peak of the worst frame).
 Whatever you save goes directly to the triangle buffer.
-The two fixed parts can be reduced with the level/entry count macros. A smaller vertex cache does not change the rendered result;
+The matrix stack and the vertex cache can be reduced with the level/entry count macros. A smaller vertex cache does not change the rendered result;
 it only increases recomputation of shared vertices.
 Overflowing triangles and spans are discarded for that frame; usage, peaks and discard counts can be checked with ``getStats()``.
 The 2D API needs no memory other than the destination buffer.

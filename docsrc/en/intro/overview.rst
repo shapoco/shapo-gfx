@@ -51,7 +51,12 @@ For interfaces that send 16-bit units MSB first, using ``RGB565`` removes the by
 - Formats you don't need can be disabled with the compile-time macros ``SHAPOGFX_FORMAT_*`` to reduce code size
   (see :doc:`getting_started`).
 
-Main limitations
+Performance
+================================================================================
+
+See `SgfxBench <https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench>`__.
+
+Limitations
 ================================================================================
 
 These are the limitations you should know before using the library.
@@ -59,7 +64,7 @@ These are the limitations you should know before using the library.
 3D renderer
 --------------------------------------------------------------------------------
 
-- Texture width and height must be **powers of two** (coordinates are wrapped with a bit mask).
+- Texture width and height must be **powers of two**.
   Textures whose sizes are not powers of two repeat incorrectly.
 - The only output formats are ``RGB565_SWAPPED``, ``RGB565`` and ``RGB444``. ``render()`` to a ``Surface`` of any other format draws nothing.
 - Triangles that cross the near plane or lie in front of it are **discarded, not clipped**.
@@ -68,14 +73,13 @@ These are the limitations you should know before using the library.
   ``SHAPOGFX3D_INTERSECT=1`` cuts them where they meet, except two translucent ones ("Intersecting Polygons" in :doc:`../gfx3d/concepts`).
 - The state stack (``pushState()``) is 16 deep. Beyond that, ``pushState()`` returns false and
   ``putNode()`` skips that subtree.
-- The triangle buffer's capacity is determined by the arena size (primitives are held as variable-length records
-  carrying only the attributes each needs, so the budget is in bytes, not a count). The span pool is sized from the arena
+- The triangle buffer's capacity is determined by the arena size (the size of a primitive depends on the attributes it needs,
+  so the budget is in bytes, not a count). The span pool is sized from the arena
   by default but can be set with ``Config::spanCapacity``. Anything that overflows is not drawn in that frame
   (check usage, peak and the number discarded with ``getStats()``).
 - A primitive has at most 65535 vertices; indices are ``uint16_t``.
 - The alpha of vertex colors (``Vertex::color``) is ignored. Translucency is per material.
 - Lines are fixed at 1 px wide. Points are squares of 1 to 64 px set with ``setPointSize()``. Lighting and textures are not applied to lines and points.
-- Pixel processing is fixed-point, and colors are quantized by truncation (generally within 1 LSB of a float implementation).
 - Perspective correction of texture coordinates is "vertical only" by default. Large surfaces whose depth changes horizontally
   (such as walls extending sideways) keep affine distortion within a span. Full correction can be selected with a compile option.
 
@@ -97,15 +101,6 @@ Common
 - Macros such as ``SHAPOGFX_FORMAT_*`` must have the same value in every translation unit that includes the headers
   (giving them as global compiler definitions is the safest way).
 - The library itself does not use the heap. The only exception is ``OwnedSurface`` in the optional header ``surface_alloc.hpp``.
-
-Performance guide
-================================================================================
-
-One frame of the 480x320 demo scene (a torus, 4 cubes and a windmill model, including translucency, textures and an environment map):
-
-- WebAssembly on a desktop PC (Node.js, single thread): under 1 ms
-- RP2350 @ 312 MHz, single core: ``render()`` about 55 ms (15 to 18 fps).
-  Measured before pixel processing was converted to fixed-point, with perspective correction level 0.
 
 License
 ================================================================================

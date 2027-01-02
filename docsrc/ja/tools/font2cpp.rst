@@ -3,7 +3,7 @@ font2cpp: TrueType フォントの C++ コードへの変換
 
 ``bin/font2cpp`` は、TrueType / OpenType フォントを、アンチエイリアスされたビットマップフォント (LVGL フォント。:doc:`../gfx2d/fonts` を参照) の C++ ヘッダに変換します。
 フォントはサイズごとに 1 つ作られ、指定した文字だけを含みます。
-内部で `lv_font_conv <https://github.com/lvgl/lv_font_conv>`_ を実行し、ヘッダをそのままインクルードできるように出力を包みます。
+変換には `lv_font_conv <https://github.com/lvgl/lv_font_conv>`_ が使われ、そのままインクルードできるヘッダが出力されます。
 
 .. code-block:: sh
 

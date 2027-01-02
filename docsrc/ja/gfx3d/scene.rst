@@ -68,7 +68,7 @@
 --------------------------------------------------------------------------------
 
 モデルの構造体には、モーフターゲットや追加のマテリアルパラメータを後から加えられるように、予約メンバーがあります。
-生成されたヘッダは位置による初期化を使うため、``MODEL_FORMAT_VERSION`` 1 以降、メンバーは **必ず末尾にだけ追加** されます。
+``MODEL_FORMAT_VERSION`` 1 以降、メンバーは **必ず末尾にだけ追加** されるため、以前に生成したヘッダもそのまま使えます。
 メンバーが追加される前に生成されたヘッダでは、そのメンバーは 0 になります。追加されたメンバーは、どれも「0 = 未使用」を意味します。
 gltf2cpp の出力は必要な世代を ``static_assert`` で確認するため、新しい生成ヘッダを古いライブラリと組み合わせると、コンパイル時に止まります。
 レンダラは予約メンバーを読みません。
@@ -78,9 +78,6 @@ gltf2cpp の出力は必要な世代を ``static_assert`` で確認するため�
 世代 4 で追加された ``VertexBuffer::weights`` と ``Node::skin`` は、スキニングと :doc:`rig` が読みます。
 世代 5 で追加された ``Primitive::clusters`` と ``clusterCount`` は、``putPrimitive()`` が読みます (:ref:`mesh-clusters`)。
 
-- 以前パディングだった場所にあるもの (コストなし): ``Material::alphaCutoff`` / ``wrap`` / ``shininess``、``Primitive::flags``、``Mesh::flags``、``Node::flags``、``Scene::nodeCount``。
+- 予約メンバー: ``Material::alphaCutoff`` / ``wrap`` / ``shininess``、``Primitive::flags``、``Mesh::flags``、``Node::flags``、``Scene::nodeCount``。
 - ``Node::trs``: 変換に合成する前の T / R / S です。:doc:`rig` のアニメーションは、これらの成分を動かします。gltf2cpp は、TRS で指定されたノードについて出力します。行列で指定されたノードでは nullptr になり、アニメーションしません。
 - ``Scene::nodes``: 全ノードのテーブルです (glTF のインデックス順)。glTF のアニメーションチャンネルとスキンは、これを通してノードをインデックスで参照します。
-
-モーフターゲットは、必要になったときに末尾へ配列として追加する想定です (そのチャンネル用に ``rig::Path::WEIGHTS`` を予約しています)。
-``VertexBuffer`` と ``FixedVertex`` のパディングは途中にあり、そこにメンバーを挿入すると手書きの ``{count, vertices}`` という形が壊れるため、そのままにしています (``VertexBuffer::tangents`` と ``weights`` は ``bias`` の後に追加しました)。

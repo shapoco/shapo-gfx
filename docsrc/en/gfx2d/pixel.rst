@@ -11,24 +11,28 @@ PixelFormat
    enum class PixelFormat : uint8_t { GRAY1, RGB444, ARGB4444, RGB565_SWAPPED, RGB565 };
 
 .. csv-table::
-   :header: "Value", "Bits/px", "Memory layout", "Native pixel (in-register representation)"
+   :header: "Value", "Bits/px", "Pixel value"
 
-   "``GRAY1``", "1", "MSB first within a byte, 1 = white", "0 or 1"
-   "``RGB444``", "12", "2 pixels in 3 bytes: ``R1G1``, ``B1R2``, ``G2B2``", "``0x0RGB``"
-   "``ARGB4444``", "16", "Native ``uint16_t``", "``0xARGB``, A = 15 is opaque"
-   "``RGB565_SWAPPED``", "16", "``uint16_t`` stored byte-swapped relative to the CPU byte order. On a little-endian CPU, byte0 = ``RRRRRGGG``, byte1 = ``GGGBBBBB``", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
-   "``RGB565``", "16", "Native ``uint16_t`` (CPU byte order)", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
+   "``GRAY1``", "1", "0 (black) or 1 (white)"
+   "``RGB444``", "12", "``0x0RGB``"
+   "``ARGB4444``", "16", "``0xARGB``, A = 15 is opaque"
+   "``RGB565_SWAPPED``", "16", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
+   "``RGB565``", "16", "``RRRRRGGGGGGBBBBB`` (5/6/5)"
+
+The pixel value is the value of one pixel as the cursors and conversion functions described below handle it; this page calls it a "native pixel".
+In memory the pixels are laid out as follows.
+
+- ``GRAY1``: 8 pixels per byte, the leftmost in the highest bit (MSB first).
+- ``RGB444``: 2 pixels in 3 bytes, in the order ``R1G1``, ``B1R2``, ``G2B2``.
+- ``ARGB4444``, ``RGB565``: a ``uint16_t`` in CPU byte order.
+- ``RGB565_SWAPPED``: a ``uint16_t`` stored in the reverse of the CPU byte order.
 
 Each row starts at a byte boundary, and rows are ``stride`` bytes apart.
 ``minStride(format, width)`` returns the minimum stride that holds ``width`` pixels.
 
-A "native pixel" is the value of one pixel as handled in registers by the cursors and conversion functions described below.
-``RGB565_SWAPPED`` is byte-swapped in memory, but in registers it has the ordinary 5/6/5 bit layout.
-The names of the two 16-bit formats describe their relation to the CPU, not a fixed byte order (``RGB565`` keeps the CPU order,
-``RGB565_SWAPPED`` swaps the two bytes on every access). All target CPUs (ARM, Xtensa, RISC-V, x86, WebAssembly) are
-little-endian, so ``RGB565_SWAPPED`` has the high byte first in memory, which matches the transfer order of 8-bit bus displays.
-``RGB565`` (disabled by default; enabled with ``SHAPOGFX_FORMAT_RGB565=1``) holds the same pixels in CPU byte order, so no byte swap is needed on each read or write
-(especially effective on Xtensa (ESP32-S3) and RISC-V (ESP32-P4), which lack a byte-reverse instruction).
+All target CPUs are little-endian, so ``RGB565_SWAPPED`` has the high byte first and can be sent as is to displays fed in 8-bit units (such as SPI).
+For displays fed in 16-bit units, ``RGB565`` is faster: no byte swap is needed on each read or write, which matters most on the ESP32-S3 and ESP32-P4.
+``RGB565`` is disabled by default; enable it with ``SHAPOGFX_FORMAT_RGB565=1``.
 
 BlendMode
 --------------------------------------------------------------------------------
@@ -99,12 +103,12 @@ All are ``inline`` and intended for use inside per-pixel loops.
    "``packRgb565Swapped(...)``", "Same as above, but returned in RGB565_SWAPPED memory order (byte-swapped)"
    "``blendAlphaRgb565(dst, src, alpha64)``", "Alpha blending (alpha is 0..64)"
    "``addSaturateRgb565(dst, r5, g6, b5)`` / ``addSaturateRgb565(dst, src)``", "Saturating addition"
-   "``blendRowRgb565<SWAP>(dst, n, src, alpha64)``, ``addRowRgb565<SWAP>(dst, n, src)``", "The same two over a row of ``n`` pixels with one color, two pixels per 32-bit word where possible (``SWAP``: the pixels are RGB565_SWAPPED; ``src`` is native)"
+   "``blendRowRgb565<SWAP>(dst, n, src, alpha64)``, ``addRowRgb565<SWAP>(dst, n, src)``", "The same two over a row of ``n`` pixels with one color, faster than pixel by pixel (``SWAP``: the pixels are RGB565_SWAPPED; ``src`` is native)"
    "``makeRgb444``, ``colorToRgb444``, ``rgb444ToColor``, ``rgb565ToRgb444``, ``rgb444ToRgb565``, ``blendAlphaRgb444``, ``addSaturateRgb444``", "RGB444"
    "``makeArgb4444``, ``colorToArgb4444``, ``argb4444ToColor``, ``blendAlphaArgb4444``, ``addSaturateArgb4444``", "ARGB4444. The alpha of a blend result is the union of both"
    "``colorToGray1``, ``rgb565ToGray1``, ``gray1ToColor``", "GRAY1 (thresholded by luminance)"
    "``bswap16(uint16_t)``", "Byte swap"
-   "``fill16(uint16_t *dst, int n, uint16_t v)``", "Fast fill of 16-bit values (uses 32-bit writes where possible)"
+   "``fill16(uint16_t *dst, int n, uint16_t v)``", "Fast fill of 16-bit values"
    "``log2Floor(int)``", "floor(log2(v))"
 
 Pixel cursors
@@ -112,7 +116,6 @@ Pixel cursors
 
 Small structs for sequential access to the pixels of one row. There is one per format,
 ``CursorGray1``, ``CursorRgb444``, ``CursorArgb4444``, ``CursorRgb565Swapped`` and ``CursorRgb565``, all with the same interface.
-They are building blocks of both the 2D and 3D rasterizers, and applications can use them too.
 
 .. code-block:: cpp
 
@@ -125,7 +128,7 @@ They are building blocks of both the 2D and 3D rasterizers, and applications can
      void fill(int n, uint32_t v);   // fill n pixels with v and advance
    };
 
-The ``RGB444`` cursor tracks the nibble boundary at odd x internally, and the ``GRAY1`` cursor tracks the bit position.
+``GRAY1``, whose pixels are smaller than a byte, and ``RGB444``, where pixels may start in the middle of a byte, work the same way.
 
 Template helpers
 --------------------------------------------------------------------------------

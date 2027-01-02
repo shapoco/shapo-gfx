@@ -107,7 +107,7 @@ On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float o
 
 - **2D:** ``SHAPOGFX2D_FIXED_POINT`` (automatically 1 without an FPU) does the setup of transformed images and the matrices of ``rig`` in fixed point.
   A frame of rig drawing: 10.0M → 2.1M instructions on a Cortex-M3 (:doc:`intro/getting_started`, "Performance Guide" in :doc:`gfx2d/rig`).
-- **3D:** ``SHAPOGFX3D_FIXED_POINT=1`` makes the vertex stage and the triangle setup integer; the API stays float
+- **3D:** ``SHAPOGFX3D_FIXED_POINT=1`` makes the processing of vertices and triangles integer; the API stays float
   (`Fixed-point vertex stage <https://github.com/shapoco/shapo-gfx/blob/main/spec/12_rendering_pipeline.md#fixed-point-vertex-stage-shapogfx3d_fixed_point>`__).
   Vertex shaders compute in ``scalar``, which is 16.16 fixed point in that build, so they join the integer stage without a conversion:
   write constants as ``0.3_s`` and keep float out of them (uniforms converted once per frame). The demo3d scene builds take 0.37 to 0.65 times the instructions
@@ -119,19 +119,12 @@ On the Cortex-M0+ / M3, the ESP8266 and the RP2350 in RISC-V mode, every float o
   Where 16.16 is not enough, use integers of your own: 24-bit weights for a perspective correction, a 64-bit product for a distance beyond the range,
   and a bounding box in integers instead of a quadratic in float to clip a span to a disc.
 - **The scene's own float code is next.** Each matrix product is 112 float operations (about 9000 instructions on a Cortex-M0+), ``sinf()`` / ``cosf()`` thousands.
-  Write a chain of rotations, a translation and a scale out as one matrix instead of multiplying four (the leaves of the plant scene: update 56.6 → 41.2 ms
-  together with the library changes below), use an approximation where 0.001 is enough, and take divisions out of per-particle loops.
-- The library keeps its own float out of the way in this build: ``translate()`` / ``scale()`` / ``rotate()`` / ``transform()`` skip the products by 0 and 1 of a
-  general 4 x 4 product (in every build, with the same result), a float becomes fixed point from its bits (about 25 instructions instead of 300),
-  the parallel light is taken to model space once per matrix instead of once per primitive, and lines and points use the material colors converted for
-  the primitive. Scene builds of demo3d: 0.74 (plant) to 0.97 (snowy mountain) times the instructions.
+  Write a chain of rotations, a translation and a scale out as one matrix instead of multiplying four (the leaves of the plant scene: update 56.6 → 41.2 ms, in part by changes in the library of the same time), use an approximation where 0.001 is enough, and take divisions out of per-particle loops.
 - **Not on a core with an FPU.** There a float operation is one instruction and the 64-bit products of the fixed-point stage are the slower ones:
   demo3d on the CYD (ESP32, single-precision FPU) with ``SHAPOGFX3D_FIXED_POINT=1`` built its scenes in 17 to 21 ms instead of 11 to 14,
   19.3-26.3 → 16.1-22.0 fps, with 10 KB more code in IRAM. Keep the default float build there.
-- ``SHAPOGFX_ARCH_SPLIT_MUL64`` (automatic on Cortex-M0/M0+ and the ESP8266) builds 64-bit products without a library call.
-- **ESP8266:** ``SHAPOGFX_ARCH_WORD_LOADS`` (automatic) reads source pixels, bitmaps and glyphs from flash as 32-bit words; 8 and 16-bit loads from flash
-  trap and are emulated (about 0.9 µs versus 0.09 µs).
-  (`Word loads <https://github.com/shapoco/shapo-gfx/blob/main/spec/02_architecture_layer.md#word-loads-shapogfx_arch_word_loads>`__).
+- **ESP8266:** 8 and 16-bit loads from flash are about ten times slower than 32-bit ones (0.9 µs versus 0.09 µs). The library avoids them when it reads images and fonts
+  (``SHAPOGFX_ARCH_WORD_LOADS``, automatic); do the same in your own code, or keep such data in RAM.
 
 The application's own code is slow
 --------------------------------------------------------------------------------
@@ -152,9 +145,9 @@ The application's own code is slow
   - ``std::max({a, b, c})`` on a wrapper type cost 8 instructions more than on its raw integers; compare the raw values in hot code.
 - **Float divisions on the ESP32 and the ESP32-S3.** GCC calls a function (``__divsf3()``, in the ROM of the ESP32-S3) for each ``/`` on a ``float``: some 25 instructions,
   the call, and saving the FPU registers in use around it. Multiply by a reciprocal computed once where a divisor repeats, and keep divisions out of inner loops.
-  Writing the same instructions inline (``src/gfx3d/arch/fpu.hpp``) took 3 to 5% off building a scene on the CoreS3, about 90 cycles for the four divisions of a triangle, with identical results.
+  In the library, writing the same instructions inline took 3 to 5% off building a scene on the CoreS3, with identical results.
 - **Counting leading zeros on the ESP32-P4.** Its cores have no instruction for it, so ``__builtin_clz()`` calls ``__clzsi2()``: with two calls per textured span about 7% of
-  ``render()`` in SgfxBench. The exponent of the number converted to ``float`` gives the same in two instructions (``clz32()`` in ``src/gfx3d/arch/fpu.hpp``).
+  ``render()`` in SgfxBench. The exponent of the number converted to ``float`` gives the same in two instructions.
 
 The code does not fit
 --------------------------------------------------------------------------------
@@ -179,7 +172,7 @@ Image drawing costs about "pixels walked × cost per pixel". Counted on x86-64 f
   ("Choosing Options for Performance" in :doc:`tools/dbones2cpp`, "Blending and color key" in :doc:`gfx2d/graphics2d`).
 - **Store images in the target's format.** An unscaled, untransformed image of the target's 16-bit format, drawn without blending, is copied with ``memcpy`` per row;
   other combinations convert each pixel ("Images" in :doc:`gfx2d/graphics2d`).
-- **Use the simplest transform.** Translation draws like no transform, scaling stays an axis-aligned DDA, and only rotation or shear steps through the source per pixel
+- **Use the simplest transform.** Translation draws like no transform and scaling nearly as fast; rotation and shear cost more per pixel
   ("Transform matrix" in :doc:`gfx2d/graphics2d`). Reset the transform for sprites that are not rotated.
 - **Skip transparent margins** with the polygon overload of ``drawImage()``: only the inside of a convex polygon around the opaque part is scanned.
   ``dbones2cpp --hull`` (default) makes the polygons for rig parts: −5.5% at 320x240, −10% at 2x zoom.
@@ -207,12 +200,11 @@ Images in flash are slow on the device
 The pictures do not fit in flash
 --------------------------------------------------------------------------------
 
-- **Store them compressed and expand them into RAM** (``img2cpp --compress``, ``decompress()``; "Compressed images" in :doc:`gfx2d/surface`).
+- **Store them compressed and expand them into RAM** (``img2cpp --compress``, ``decompress()``; "Compressed images (optional)" in :doc:`gfx2d/surface`).
   The pixels are stored as a DEFLATE stream and expanded once, so drawing costs nothing extra, but each picture in use takes its full size in RAM.
   Ten 480x480 RGB565 backgrounds rendered by a ray tracer (460.8 KB each) shrank to 18-42% of their size. Expanding one took 109-256 ms on the
-  CoreS3 (ESP32-S3, into PSRAM) and 53-120 ms on the CoreP4X (ESP32-P4): the decoder reads the stream bit by bit, so the time follows the
+  CoreS3 (ESP32-S3, into PSRAM) and 53-120 ms on the CoreP4X (ESP32-P4): the time follows the
   compressed size (about 1.3 µs and 0.6 µs per compressed byte). Expand at start-up or between screens, not per frame.
-- Not worth it: a byte-oriented LZ (LZ4-like) left the same pictures at 51-62%, and PNG-style row filters before DEFLATE did not make them smaller.
 - Dithering costs some of the saving: two of those pictures went from 41% and 18% undithered to 49% and 28% with ``-d diffusion``
   and to 45% and 23% with ``-d pattern``.
 
@@ -223,12 +215,9 @@ Shapes, paths and text are slow
 - **Give** ``Graphics2D`` **an arena.** Without scratch memory, polygons of more than 12 edges recompute all edges on every row, and paths are drawn with coarser curves or in parts
   ("Memory and state" in :doc:`gfx2d/graphics2d`).
 - **Draw static vector pictures once** into a ``Surface`` and draw that with ``drawImage()`` ("Code Size and Performance Guide" in :doc:`gfx2d/vg`).
-- **Outline text with** ``setTextOutline()`` **instead of drawing it at offsets.** The rim is computed from the glyph's bits (1-bit fonts: 64-bit row masks dilated by shifts) and drawn once.
+- **Outline text with** ``setTextOutline()`` **instead of drawing it at offsets.** Text and rim are drawn in one pass (:doc:`gfx2d/graphics2d`).
   demo3d's labels in 8-row strips of a 320 × 240 frame, old (4 offsets + text) → outline: RP2350 4.80 → 2.78 ms per frame, CYD 7.65 → 4.17 ms.
-  Computing the rim as 8-bit coverage per pixel was slower than the offsets it replaced on the RP2350 (3.4 → 5.3 ms for the label strips); only the bit-mask path and drawing a chunk of rows per call made it pay
-  (CYD 4.85 → 4.17 ms by one mask per 32 rows instead of one per row) (:doc:`gfx2d/graphics2d`).
-- **Text drawn into every strip is cheap outside its rows.** ``drawString()`` returns early when the string's line boxes miss the clip rows,
-  instead of clipping every glyph: on the RP2350 the old labels drawn into all 30 strips went from 10.6 to 4.8 ms per frame.
+- **Text drawn into every strip is cheap outside its rows.** ``drawString()`` returns early when the string misses the clip rows: on the RP2350 the old labels drawn into all 30 strips went from 10.6 to 4.8 ms per frame.
 - **Cache a static overlay instead of drawing it into every strip.** A panel with text and icons over a moving background is drawn once per strip
   (24 times per frame in 20-row strips of a 480 × 480 screen). Draw it into an ARGB4444 surface when it changes and draw that with
   ``drawImage()``; clear the surface to the panel's color with alpha 0, or the translucent parts come out darkened
@@ -248,8 +237,8 @@ Not enough RAM for a frame buffer
   ("Performance Guide" in :doc:`gfx2d/rig`).
 - **Replace tall strip buffers with a ring of short ones** when the application needs the RAM: ``StripQueue`` (:doc:`gfx2d/strip_queue`).
   demo3d: 111 KB of heap left instead of about 48 KB on the CYD, about 64 KB instead of about 4 KB on the RP2350, at the same frame rate.
-- **Keep code that runs once per strip out of RAM** placed by object file. The stream functions of ``Graphics3D`` are in ``stream.cpp``, not ``gfx3d.cpp``,
-  for this reason: on the RP2350, demo3d's heap is tight enough that a kilobyte more in RAM made the two 80-row strips fail to allocate and the board reset over and over.
+- **Keep code that runs once per strip out of RAM** when placing code there by object file: of the 3D renderer, ``gfx3d.cpp`` belongs there, ``stream.cpp`` does not.
+  On the RP2350, demo3d's heap is tight enough that a kilobyte more in RAM made the two 80-row strips fail to allocate and the board reset over and over.
 - ``Graphics2D`` itself needs only the target and an optional arena; ``Graphics2D::arenaBytes()`` gives the size for the state stack plus scratch.
 
 Image data does not fit in flash
@@ -270,7 +259,7 @@ The arena holds fixed parts, the span pools and the triangle buffer; the triangl
 ("Memory" in :doc:`gfx3d/concepts`).
 
 - **Size the span pool by measurement.** Set ``Config::spanCapacity`` to ``Stats::spanPeak`` of the worst frame plus a margin; whatever it saves goes to the triangle buffer.
-- **Do not submit what is never seen.** The span pool is a per-row bump allocator, so hidden spans count too.
+- **Do not submit what is never seen.** Hidden spans take room in the span pool too.
   Cutting the parts of far towers that are never visible saved pool entries and about 2 ms per frame on the CYD (demo3d).
   Triangles entirely beside, above or below the screen are dropped before they take a record.
 - **Let records stay small.** A primitive's record holds only what it needs: 44 bytes for a solid color, 116 with depth, interpolated colors and texture coordinates.
@@ -289,8 +278,8 @@ The arena holds fixed parts, the span pools and the triangle buffer; the triangl
 - **Remove unused features** (``SHAPOGFX3D_TEXTURE``, ``GOURAUD``, ``BLEND``, ``LINES``, ``POINTS``) and shrink the fixed parts
   (``SHAPOGFX3D_VCACHE_SIZE``, ``STACK_DEPTH``, ``LAYER_MAX``; a smaller vertex cache changes only the speed).
 - **Mind the cost of extra render contexts:** each adds a span pool, 4 bytes per screen row, 4 bytes per 16 screen columns and 2 bytes per primitive.
-  Arenas above 256 KB address records in 8-byte units and pad some records by 4 bytes.
-- **Estimate** with ``primitiveBytes()`` and the triangle counts of the shapes ("Implementation and Cost" in :doc:`gfx3d/shapes`).
+  In arenas above 256 KB some records take 4 bytes more.
+- **Estimate** with ``primitiveBytes()`` and the triangle counts of the shapes ("Triangle Counts and Cost" in :doc:`gfx3d/shapes`).
 
 Model data does not fit in flash
 --------------------------------------------------------------------------------
@@ -318,26 +307,13 @@ and a 1-pixel line costs as much as a quad.
   grassland3d on the CoreS3: a terrain with a quarter of the triangles gained 4 fps in the slow scenes, and culling cells by the exact view planes removed 23% of the triangles.
 - **Share vertices through the vertex cache.** Indexed primitives reuse the shaded vertex for repeated indices within the cache (64 entries);
   strips and separate triangles shade shared vertices again (``SHAPOGFX3D_VCACHE_SIZE``, "Memory" in :doc:`gfx3d/concepts`).
-  Since 1.31.1 a cached vertex also carries its fixed-point position and the sides of the screen it lies beyond, so each triangle around it costs less.
-  Together with working out what the triangles of a primitive share once per primitive, and leaving out the colors of flat triangles, this took 8-17% off the
-  setup of the 512 triangles of SgfxBench on the four boards (CoreS3, flat: 4.17 → 3.70 ms). No single step dominates there: the vertices took 19% of it,
-  the edges and the depth plane of each triangle 35%, sorting 3%.
-  Flat faces with normals of their own share vertices only within a face, so all vertices of a face turned away from the viewer are wasted. Computing the new values
-  for every vertex, instead of when the first triangle that faces the viewer needs them, made such a scene 3-4% slower to build (depth3d)
-  and saved at most 3% more in SgfxBench.
-- **Update to 1.36.1.** The setup of a triangle writes its record in place instead of preparing it on the stack, multiplies 32-bit instead of 64-bit numbers for the edges,
-  and on the ESP32 and the ESP32-S3 divides inline (see "Float divisions" under "The application's own code is slow" above); the pictures are the same bit for bit.
+  Flat faces with normals of their own share vertices only within a face.
+- **Update to 1.36.1 or later.** The setup of a triangle became faster; the pictures are the same bit for bit.
   Building the 512 triangles of SgfxBench takes 26 to 34% less time with flat triangles, 29 to 36% less with Gouraud shading and 20 to 22% less with textures:
   CoreS3 3.68 → 2.44, 4.78 → 3.06 and 5.51 → 4.30 ms, CYD 4.08 → 2.73, 5.28 → 3.40 and 6.09 → 4.73 ms, RP2350 2.85 → 2.11, 3.67 → 2.61 and 4.02 → 3.19 ms,
   CoreP4X 1.75 → 1.21, 2.36 → 1.55 and 2.68 → 2.14 ms. The update of demo3d on the CoreS3 became 15 to 20% shorter (+1.0 to +1.6 fps).
-  Without an FPU little changes (0.8% fewer instructions).
-  Measured before the change (CoreS3, flat triangles of a grid of 768): of about 2,100 cycles a triangle the vertices took 27%, the three slopes 18%, the depth plane 12%,
-  finishing the vertices, the edges and the copies of the vertices 10% each, writing the record 8%, sorting 3%.
-  Tried on the CoreS3 without a gain: the code of the setup in IRAM (at most 1% with flat triangles, slower with Gouraud shading), and dropping triangles
-  that cover no pixel center before their slopes are computed (2 to 3% slower in models where such triangles are rare).
-  Rounding by ``round.s`` and an approximate reciprocal would save another 4 to 8% of the build, but change pixels here and there; they are left out.
-- **Put the triangles in the order of the vertex cache.** The cache is direct-mapped, so vertices whose numbers share the low bits evict each other.
-  ``gltf2cpp`` orders triangles and vertices for it since 1.30.0 ("Vertex Order" in :doc:`tools/gltf2cpp`): convert older headers again.
+  Without an FPU little changes.
+- **Put the triangles in the order of the vertex cache.** ``gltf2cpp`` orders triangles and vertices for it since 1.30.0 ("Vertex Order" in :doc:`tools/gltf2cpp`): convert older headers again.
   A skinned horse of 939 triangles needed 727 vertices computed instead of 1883; in a demo with several such horses on the CoreP4X,
   putting them into the scene took 14.6 instead of 21.4 ms in a close-up and 10.1 instead of 13.5 ms in a wide view.
   This does more than a larger cache: with 256 entries the horse in its old order still needed 1555.
@@ -356,10 +332,8 @@ and a 1-pixel line costs as much as a quad.
   grassland3d on the CoreP4X: 33-38 → 41-49 fps; touch input shows one frame later (:doc:`samples`).
 - **Precompute what does not change.** grassland3d traces its environment map once at startup and caches tree crowns as pictures
   that are redrawn only when the view has moved by about a pixel.
-- **Environment maps** (``ENV_MAP``) cost a reflection and a projection per vertex on top of the normal's transform. The equirectangular maps of 1.32
-  replaced a normalization per vertex by polynomials for ``atan2()`` / ``acos()`` and the test of every triangle for the zenith by a comparison of its three ``u``:
-  what ``ENV_MAP`` adds to a plain texture went down by 16 to 28% in instructions on an ESP32-P4 and a Cortex-M33 (half the divisions) and by 31 to 41% on a
-  Cortex-M0+ (a sphere of 24 x 16 and a torus, counted in an emulator). :doc:`gfx3d/concepts` ("Environment Mapping").
+- **Environment maps** (``ENV_MAP``) cost a reflection and a projection per vertex on top of the normal's transform. Since 1.32 that is 16 to 28% fewer instructions than before
+  on an ESP32-P4 and a Cortex-M33 and 31 to 41% fewer on a Cortex-M0+ (a sphere of 24 x 16 and a torus, counted in an emulator; "Environment Mapping" in :doc:`gfx3d/concepts`).
 - **Metaballs: enlarge the cells.** The samples of the field go with 1 / ``cellSize``\ ³ and the triangles with 1 / ``cellSize``\ ² ("Metaballs" in :doc:`gfx3d/shapes`).
   With 8 balls like those of the metaball3d demo, counted for a Cortex-M33 with a prototype: 3.9 M instructions at 0.1, 1.6 M at 0.15, 0.9 M at 0.2.
   Smooth normals hide the coarser mesh; its outline shows it. ``flat`` costs a third more, its facets sharing no vertices.
@@ -373,32 +347,18 @@ render() is slow: many small or hidden spans
 
 ``render()`` cuts every triangle into spans per row and resolves their overlaps before filling pixels, so per-span costs add up when spans are short or hidden.
 
-- **Avoid many tiny triangles.** On the ESP32-P4, flat spans of 3.8 pixels on average cost 17 cycles per pixel, mostly per-span overhead; small terrain triangles
+- **Avoid many tiny triangles.** Every span has a fixed cost besides its pixels. Per span, in cycles (SgfxBench, 1.36.2): flat 277 on the CoreS3, 216 on the CoreP4X, 330 on the CYD and 243 on the RP2350;
+  Gouraud 324, 258, 375 and 311; with a 64 x 64 texture 419, 348, 450 and 424. Small terrain triangles
   that break rows into short spans multiplied the per-span setup of the grass shader on the CoreS3.
-  Textured spans cost more per span: in the bust below an opaque, tinted RGB565 span took about 250 cycles plus 38 per pixel, an ARGB4444 span with alpha
-  (PIE path) about 600 plus 35 per pixel, and inserting an opaque span into its row about 300 (1.26; 1.27.0 starts the search from a hint
-  per 16 columns instead of the left end of the row, 2-3% more frames there); its spans averaged 8 pixels.
-  1.31.0 also gives a hint to the columns right of every inserted span, and lets columns without one borrow from their left. In a grid of 32 flat spans
-  per row (SgfxBench) an insertion had walked about 10 spans of the row and taken 198 cycles on the CoreS3, 47% of ``render()``; the throughput rose by 19% there,
-  17% on the CoreP4X, 28% on the CYD and 16% on the RP2350. The scenes of demo3d, with longer textured or shaded spans, render 1-2% faster (CoreS3, RP2350).
-  1.36.2 keeps the common case of an insertion, a span that meets no other one, in a short inlined path, gives the loop over the triangles of a row a function of its own
-  (inside the large ``render()`` it ran out of registers) and evaluates the attributes of a span with fewer instructions. Per span without its pixels, in cycles, from 1.36.1:
-  flat 310 → 277 on the CoreS3, 260 → 216 on the CoreP4X, 362 → 330 on the CYD and 270 → 243 on the RP2350, Gouraud 426 → 324, 348 → 258, 491 → 375 and 394 → 311, 64 x 64 texture 507 → 419, 483 → 348, 561 → 450 and 478 → 424 (SgfxBench).
-  Opaque triangles are also sorted nearest first since 1.31.0, so a hidden span is dropped when it arrives instead of being inserted and then cut by the
-  nearer ones: another 0.5-2.5%. Sorting them by their left edge instead gained 0.2-1.2%: with the hints there is little left to walk.
-- **Make translucent and added areas flat and untextured where possible.** Since 1.31.0 their long spans on RGB565 targets are written two pixels per 32-bit word
-  (:doc:`gfx2d/pixel`), or by the PIE. At 300 pixels a blend takes 11.8 cycles per pixel instead of 20.1 on the RP2350, 14.9 instead of 23.3 on the CYD and
-  about 6 instead of 22 with PIE (CoreS3); an addition 17.2 instead of 24.1, 18.9 instead of 24.3, and about 6 instead of 23. Spans below 8 to 16 pixels gain nothing.
-  One move did not help: the same row functions in ``Graphics2D``, whose fills mostly are short or opaque: on the RP2350, with the code in flash, demo2d and demorig became 1-5% slower,
-  partly from the added code alone, which shifts what shares the XIP cache.
-- **Smooth shading of opaque, untextured surfaces costs little more than flat shading.** Since 1.36.2 such a span on an RGB565 target is written in blocks of 4 pixels of one color
-  where no channel changes by more than 2 of 255 per pixel, which covers nearly all lit surfaces; a pixel is off by one step of a channel at most.
-  Cycles per pixel from 1.36.1: 16.2 → 6.4 on the CoreS3, 17.1 → 5.6 on the CoreP4X, 16.2 → 6.7 on the CYD and 8.4 → 5.6 on the RP2350, which gave 35, 62, 21 and 21% more Gouraud triangles per second in SgfxBench.
-  Writing pairs of pixels with a color each had not helped (at 300 pixels 5% faster on the CoreP4X and 5-14% slower on the other three).
+- **Update to 1.36.2 or later.** Scenes of many short spans gained most: 1.31.0 raised the throughput of SgfxBench's grid of 32 flat spans per row by 19% on the CoreS3, 17% on the CoreP4X,
+  28% on the CYD and 16% on the RP2350, and 1.36.2 cut the cost per span by another 9 to 28%.
+- **Make translucent and added areas flat and untextured where possible.** Their long spans on RGB565 targets are drawn by a faster path since 1.31.0: at 300 pixels a blend takes 11.8 cycles per pixel on the RP2350, 14.9 on the CYD and
+  about 6 with PIE (CoreS3); an addition 17.2, 18.9 and about 6. Spans below 8 to 16 pixels gain nothing.
+- **Smooth shading of opaque, untextured surfaces costs little more than flat shading** on RGB565 targets since 1.36.2, as long as the color changes slowly (at most 2 of 255 per pixel), as on nearly all lit surfaces.
+  A pixel is off by one step of a channel at most.
+  Cycles per pixel: 6.4 on the CoreS3, 5.6 on the CoreP4X, 6.7 on the CYD and 5.6 on the RP2350.
 - **Give opaque textures a format without alpha.** A texture with alpha (ARGB4444) makes its triangles translucent even with ``BlendMode::NONE``:
-  their spans are composited and hide nothing behind them. Before 1.27.0 every opaque span was also cut out of all translucent spans before it in its row,
-  so in a bust with two fur shells over its body on the CoreP4X the opaque body alone made the frame about 18% slower; 1.27.0 tests translucent spans
-  against the row's final opaque spans instead, and the same change made it about 8% faster (both measured with counters in the renderer; see also the next item).
+  their spans are composited and hide nothing behind them. In a bust with two fur shells over its body on the CoreP4X the opaque body alone made the frame about 8% faster (1.27.0).
 - **Draw fur shells only near the silhouette.** Seen face-on, a shell only adds a pattern to the surface below it: bake that pattern into the base texture
   and give shells only to the triangles whose normal is nearly perpendicular to the line of sight, chosen per frame from precomputed face normals.
   The bust above (2 shells, opaque body): 1,890 → 1,190 records and 12.5 → 23.0 fps with \|cos\| < 0.5, 26.9 fps with < 0.35 (1.26);
@@ -408,11 +368,10 @@ render() is slow: many small or hidden spans
   the scenes of demo3d (400-740 triangles) take 0.5-1.6% longer on the RP2350, 0.3-1.0% on the CoreP4X, 0.7-2.7% on the CoreS3 and 0.7-1.8% on the CYD;
   850 triangles of balls that pass through each other 2-6%, and 100 large triangles through one another, the worst case, 5-9%.
   Dividing a mesh into smaller triangles also shortens the steps of the jagged line, but costs records and spans.
-  Keeping the code that splits out of line made the CoreS3 and the CYD faster by up to one percentage point (the CoreP4X slower by about as much): few overlaps get there, and inlined it cost all the others registers.
 - **Cut away what is behind opaque geometry.** Hidden opaque spans are still inserted and cut, and every translucent span is composited.
 - **Split cut-out cards.** grassland3d draws the hole-free middle of a tree crown picture as an opaque sheet so that what it hides is not drawn (about 4 fps),
   and splits a far tree into a narrow trunk card and a wide crown card to scan fewer transparent texels.
-- **ESP32-S3: place the arena in internal RAM**, not PSRAM: the span lists are walked for every row. grassland3d on the CoreS3 keeps its two 96 KB arenas there.
+- **ESP32-S3: place the arena in internal RAM**, not PSRAM. grassland3d on the CoreS3 keeps its two 96 KB arenas there.
   The cost grows with the scene: in SgfxBench it is up to 3% with 512 triangles, but 2048 flat ones, whose arena (about 150 KB) exceeds the 64 KB data cache,
   run at 52 thousand triangles per second from PSRAM and 103 from internal RAM.
   Allocate them before the strip buffers: after four 10 KB strip buffers the second 96 KB block no longer fit in one piece
@@ -423,7 +382,7 @@ render() is slow: many small or hidden spans
 Textured pixels are slow
 --------------------------------------------------------------------------------
 
-- **Keep textured spans on the copy path.** Opaque, flat, white spans whose texture is in the output format copy texels without expansion or color multiplication
+- **Keep textured spans on the copy path.** Opaque, flat, white spans whose texture is in the output format copy texels
   ("Perspective Correction" in :doc:`gfx3d/concepts`). On the ESP32-P4 textured ground cost 20-25 cycles per pixel this way and 45-60 when tinted;
   grassland3d keeps 16 pre-tinted copies of its ground textures for the cloud-shadow levels so that shadowed ground stays on the copy path.
 - **Use alpha textures only where needed.** ARGB4444 textures with alpha cost about 55 cycles per pixel on the ESP32-P4; keep cut-out cards tight.
@@ -431,8 +390,8 @@ Textured pixels are slow
   level 0 costs nothing but warps large polygons.
 - ``SHAPOGFX3D_GOURAUD_STEP=4`` (default on RP2) updates the color multiplied into texels every 4 pixels.
 - **Keep often read textures in RAM** on chips with a small flash cache (RP2040 / RP2350, see above). On the ESP32-P4 with the 256 KB L2, textures in PSRAM were as fast as in internal RAM.
-- **Accelerators:** ``SHAPOGFX3D_RP2_INTERP`` (RP2, default on) computes texel addresses with the interpolator; ``SHAPOGFX_PIE`` (ESP32-S3 / P4, default on)
-  vectorizes 16-bit texture spans (demo3d render 5-7% faster).
+- **Accelerators:** ``SHAPOGFX3D_RP2_INTERP`` (RP2) and ``SHAPOGFX_PIE`` (ESP32-S3 / P4) speed up 16-bit textures; keep them on (default).
+  With ``SHAPOGFX_PIE``, demo3d renders 5-7% faster.
 - **Lay a texture larger than the cache out along the screen's rows.** Spans run horizontally; where that is down a column of the texture, every pixel reads
   another cache line. A close-up of a horse on the CoreP4X (256 KB L2, RGB565 texture in PSRAM, both cores' drawing time per frame at 480x480),
   with the same picture drawn from the texture and from its transpose: 1024x1024 (2 MB) 68 and 101 ms, 512x512 62 and 67 ms,
@@ -443,9 +402,6 @@ Textured pixels are slow
   27 and 22 cycles per pixel on the CoreP4X, 31 and 24 on the CYD, 43 and 21 on the RP2350, and 16%, 9% and 32% more triangles per second with the shader.
   On the CoreS3 the texture was slightly ahead (21 and 23 cycles), unless the arena was in PSRAM and competed with it for the cache (the shader 23% faster).
   A 64x64 texture in SRAM (12 to 14 cycles) beat both, so this pays for pictures that must not repeat ("Computing a Pattern Instead of Reading a Texture" in :doc:`gfx3d/shader`).
-- Measures that did not help on the CoreS3 and the CYD (1.36.2): a copy loop of 9 instructions per texel in assembly saved 3 cycles per texel, but calling it cost about 50 per span,
-  more than the usual span has to gain; choosing it for long spans only made both cases slower by taking registers from the surrounding code. The portable loop that made the CoreP4X
-  2 cycles per texel faster made these two 2 to 3 slower, so each architecture has its own.
 - Measures that did not help on the ESP32-P4: moving textures to internal RAM, transposing textures by the view direction where they fit the L2 cache
   (larger ones: see above), skipping alpha-0 texels early.
 
@@ -496,11 +452,8 @@ The depth features (:doc:`gfx3d/depth`) cost per pixel, and shadows also in the 
 (standing stones, a held camera) each alone at 480 x 480 on the CoreP4X took the frame from 32.8 fps to: fog 25.5, shadows 19.2,
 depth of field 22.6, all three 13.8 fps; at 320 x 240: CoreS3 22.2 → 11.0, CYD 19.1 → 8.8, RP2350 24.2 → 12.4 fps with all three (:doc:`samples`).
 
-- **Give a shadow map tiles** (``DepthMap::tiles``, 4 bytes per 8 x 8 texels). ``beginRender()`` records the nearest and farthest depth of each tile,
-  and ``DepthMapWalker`` decides pieces of 16 pixels whose texels are all behind them or all in front from them, without reading texels.
-  The walker also evaluates the projective mapping once per piece, reusing the end of the last. Together on the CoreP4X the shadows' drawing cost
-  fell from +26 to +17 ms a frame (soft edges); the tiles alone gave 3 ms of it, because most of the walker's time was the per-piece setup
-  (a callgrind profile on the PC: 4.8 M instructions a frame in it against 2.8 M in the per-pixel lookups).
+- **Give a shadow map tiles** (``DepthMap::tiles``, 4 bytes per 8 x 8 texels). Stretches that are entirely lit or entirely in shadow are then decided without reading texels.
+  On the CoreP4X this saved about 3 ms a frame.
 - **Use hard edges where soft ones are not needed.** ``filter = false`` reads 1 texel per pixel instead of 4: about 4 ms less at 480 x 480 on the CoreP4X.
 - **Draw only the casters into the map, with** ``CULL_FRONT``. The ground that only receives shadows stays out of the map (``setDepthMapFlags(0)``),
   which keeps the map's tiles open over it, and the faces turned away from the light are half the triangles. The map is drawn on the core that
@@ -524,14 +477,11 @@ depth of field 22.6, all three 13.8 fps; at 320 x 240: CoreS3 22.2 → 11.0, CYD
   the margins fell from 11.9 to 0.95 ms a frame (both cores together) and the frame rate rose from 14.4 to 15.6 fps; no seams were seen in it,
   but fast motion was not tried. Most of the 11.9 ms is the drawing of the 57 rows, not the walk over the scene that each ``render()`` call begins with:
   a margin row cost 1.2 to 1.3 times a row of a strip.
-- **Use** ``size = 2``. It has a path of its own since 1.30.0 that blends two rows at once and gives the same picture as before with less working memory
+- **Use** ``size = 2``. It has been optimized since 1.30.0, with less working memory as well
   (3840 instead of 9136 bytes for 480x24): 28.6 → 23.7, 32.6 → 27.9 and 28.3 → 22.9 ms a frame (both cores) in three close-ups on the CoreP4X.
-  Weights of 32 instead of 64 steps would have saved 1 to 2 ms more and were left out for the picture.
-- **Point-sample the half resolution.** Taking the first pixel of each 2 x 2 instead of the mean of 2 brought the downsampling and the row blur from
-  6 to 4.3 ms on the CoreP4X (where the strip it reads lies in PSRAM); the box blur after it hides the difference. On the CoreP4X the rest of the
-  filter is the column blur 1.8 ms and the blend 5.9 ms; the blend is the pixels that are blended at all, so depth3d keeps a ``zone`` in focus.
-- Measured and not worth it for the depth of field: the filter's working memory in internal RAM instead of PSRAM on the CoreP4X, reading the depth
-  two pixels at a time, the filter's code in RAM on the RP2350 and in IRAM on the CYD (each within the noise); ``size = 1`` (a box of 4 pixels),
+- **Keep a** ``zone`` **in focus.** The blend costs only the pixels that are blurred: 5.9 ms of the filter on the CoreP4X in depth3d.
+- Measured and not worth it for the depth of field: the filter's working memory in internal RAM instead of PSRAM on the CoreP4X,
+  and the filter's code in RAM on the RP2350 and in IRAM on the CYD (each within the noise); ``size = 1`` (a box of 4 pixels),
   which halves the margins but looks blocky rather than blurred at 320 x 240.
 - **Fog is cheapest on untextured spans**, whose colors take the fog before they are drawn; textured and shader spans get a second pass over their pixels.
   Spans entirely in the fog become fills.
