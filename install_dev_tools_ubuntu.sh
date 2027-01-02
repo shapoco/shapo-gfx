@@ -74,6 +74,19 @@ if ! has node; then
   set -u
 fi
 
+# Playwright and its browsers, to check the pages of docsrc/ and the WebAssembly
+# demos. Scripts find the global package with NODE_PATH="$(npm root -g)".
+if ! has playwright; then
+  if [ -w "$(npm root -g)" ]; then
+    npm install -g playwright
+  else
+    sudo npm install -g playwright  # node of the system, not of nvm
+  fi
+fi
+# The browsers belong to the version of the package. Does nothing when they are there;
+# --with-deps installs the libraries they need with apt.
+playwright install --with-deps
+
 # picotool. Its version has to match the Pico SDK, or the SDK builds its own copy
 # in every project. Building it takes the sources of the SDK with mbedtls (for
 # signing), which are fetched temporarily: the SDK of the user is not touched.
