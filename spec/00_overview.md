@@ -37,7 +37,7 @@ bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2c
 assets/                  sources of the bundled fonts
 cmake/esp_idf.cmake, Kconfig, idf_component.yml   ESP-IDF component
 library.json             PlatformIO manifest
-docs/                    the site (the manual is built into docs/ref/)
+docs/                    the site (CI builds the user guide from docsrc/ into ug/)
 test/                    self-checking tests
 ```
 

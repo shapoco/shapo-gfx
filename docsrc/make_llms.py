@@ -4,13 +4,13 @@
     make_llms.py OUTDIR
 
 llms.txt is an index (https://llmstxt.org/): what the library is and one link
-per page of the manual, to its reStructuredText source, which is plain text.
+per page of the user guide, to its reStructuredText source, which is plain text.
 llms-full.txt is everything in one file: AGENTS.md, then every page of the
-manual in the order of the table of contents.
+guide in the order of the table of contents.
 
-Both are generated from AGENTS.md and docsrc/ at each build of the site
-(.github/workflows/publish-docs.yml, `make preview`), so they are never
-committed and cannot fall behind the manual.
+Both are generated from AGENTS.md and docsrc/en/ (the English guide) at each build of the site
+(.github/workflows/publish-docs.yml, `make site`), so they are never
+committed and cannot fall behind the guide.
 """
 
 import re
@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 DOCSRC = Path(__file__).resolve().parent
+GUIDE = DOCSRC / "en"
 REPO = DOCSRC.parent
 SITE = "https://shapoco.github.io/shapo-gfx"
 RAW = "https://raw.githubusercontent.com/shapoco/shapo-gfx/main"
@@ -36,7 +37,7 @@ ADORNMENT = re.compile(r"^([=\-~#*^\"'`+.:_])\1{3,}\s*$")
 def toctree():
     """[(caption, [page, ...]), ...] of index.rst, pages without the .rst suffix."""
     sections, caption, pages, inside = [], None, [], False
-    for line in (DOCSRC / "index.rst").read_text(encoding="utf-8").splitlines():
+    for line in (GUIDE / "index.rst").read_text(encoding="utf-8").splitlines():
         if line.startswith(".. toctree::"):
             if pages:
                 sections.append((caption, pages))
@@ -56,7 +57,7 @@ def toctree():
     return sections
 
 
-# One line per page of the manual: what a reader finds there. A page of the
+# One line per page of the user guide: what a reader finds there. A page of the
 # table of contents without an entry stops the build, so that new pages get one.
 DESCRIPTIONS = {
     "intro/overview": "what the library is, namespaces, pixel formats, main limitations",
@@ -108,8 +109,8 @@ def main():
 
     index = ["# ShapoGFX", "", "> " + SUMMARY, ""]
     index += [
-        "The pages below are the sources of the reference manual (reStructuredText, plain text). "
-        f"The same in HTML: {SITE}/ref/ . Everything in one file: {SITE}/llms-full.txt . "
+        "The pages below are the sources of the user guide (reStructuredText, plain text). "
+        f"The same in HTML: {SITE}/ug/en/ . Everything in one file: {SITE}/llms-full.txt . "
         "The public headers carry the contract of every function in comments and are the "
         "final reference.",
         "",
@@ -126,8 +127,8 @@ def main():
         "",
         "> " + SUMMARY,
         "",
-        f"Generated from AGENTS.md and docsrc/ of {BLOB.rsplit('/blob', 1)[0]} . "
-        "Each part starts with a line `===== FILE: path =====`. The manual pages are "
+        f"Generated from AGENTS.md and docsrc/en/ of {BLOB.rsplit('/blob', 1)[0]} . "
+        "Each part starts with a line `===== FILE: path =====`. The pages of the user guide are "
         "reStructuredText.",
         "",
         "===== FILE: AGENTS.md =====",
@@ -136,13 +137,13 @@ def main():
         "",
     ]
     for caption, pages in sections:
-        index += [f"## {caption or 'Manual'}", ""]
+        index += [f"## {caption or 'User guide'}", ""]
         for page in pages:
-            text = (DOCSRC / f"{page}.rst").read_text(encoding="utf-8")
+            text = (GUIDE / f"{page}.rst").read_text(encoding="utf-8")
             if page not in DESCRIPTIONS:
                 sys.exit(f"make_llms.py: add a line for {page} to DESCRIPTIONS")
-            index.append(f"- [{title_of(text)}]({RAW}/docsrc/{page}.rst): {DESCRIPTIONS[page]}")
-            full += [f"===== FILE: docsrc/{page}.rst ({SITE}/ref/{page}.html) =====", "", text.rstrip(), ""]
+            index.append(f"- [{title_of(text)}]({RAW}/docsrc/en/{page}.rst): {DESCRIPTIONS[page]}")
+            full += [f"===== FILE: docsrc/en/{page}.rst ({SITE}/ug/en/{page}.html) =====", "", text.rstrip(), ""]
         index.append("")
     headers = sorted(
         p.relative_to(REPO).as_posix()

@@ -18,5 +18,5 @@ __pycache__/
 # Sphinx build
 docsrc/_build/
 
-# The manual is built and deployed by .github/workflows/publish-docs.yml
-docs/ref/
+# The user guide is built and deployed by .github/workflows/publish-docs.yml
+docs/ug/

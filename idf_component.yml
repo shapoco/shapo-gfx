@@ -7,7 +7,7 @@ description: >-
   bitmap fonts. Never allocates memory.
 url: https://github.com/shapoco/shapo-gfx
 repository: https://github.com/shapoco/shapo-gfx.git
-documentation: https://shapoco.github.io/shapo-gfx/ref/
+documentation: https://shapoco.github.io/shapo-gfx/ug/en/
 license: MIT
 tags:
   - graphics

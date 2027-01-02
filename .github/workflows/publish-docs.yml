@@ -3,7 +3,8 @@ name: Publish Docs
 # Builds the site and deploys it to GitHub Pages as an artifact, so no
 # generated HTML is ever committed to the repository. The site is:
 #   docs/**        hand-written pages (committed)
-#   ref/           the Sphinx manual, built here from docsrc/
+#   ug/<language>/ the Sphinx user guide, built here from docsrc/<language>/
+#   ref/           redirects from the old URLs of the guide, by docsrc/make_redirects.py
 #   llms.txt, llms-full.txt   generated here by docsrc/make_llms.py
 #
 # Requires Settings > Pages > Source = "GitHub Actions".
@@ -47,16 +48,10 @@ jobs:
           pip install -r requirements.txt
 
       - name: Assemble the site
+        # LANGS is the list of published languages
         run: |
-          set -euo pipefail
-          mkdir -p _site
-          cp -r docs/. _site/
-          # The manual is generated here; drop any copy that is still committed
-          rm -rf _site/ref
-          # -d keeps Sphinx's internal cache out of the published output
-          sphinx-build -b html -W --keep-going -d docsrc/_build/doctrees docsrc _site/ref
-          # llms.txt and llms-full.txt, the entry points for language models
-          python docsrc/make_llms.py _site
+          make -C docsrc check
+          make -C docsrc site SITEDIR="$PWD/_site" LANGS="en ja" SPHINXOPTS="-W --keep-going"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

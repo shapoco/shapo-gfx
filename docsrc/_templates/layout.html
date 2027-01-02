@@ -8,16 +8,27 @@
   <a href="https://shapoco.github.io/sgfx-examples/demo2d/">demo2d</a> |
   <a href="https://shapoco.github.io/sgfx-examples/demo3d/">demo3d</a>
 </div>
+{# The same page in the other languages #}
+{% if ug_langs|length > 1 %}
+<div class="project-links">
+  {% for code, name in ug_langs %}{% if not loop.first %} | {% endif %}{% if code == ug_lang %}<b>{{ name }}</b>{% else %}<a href="{{ pathto('', 1) }}../{{ code }}/{{ pagename }}.html" hreflang="{{ code }}" lang="{{ code }}">{{ name }}</a>{% endif %}{% endfor %}
+</div>
+{% endif %}
 {% endblock %}
 {% block extrahead %}
 {{ super() }}
 {# The favicon itself comes from html_favicon in conf.py #}
-<link rel="apple-touch-icon" href="{{ pathto('', 1) }}../image/apple-touch-icon.png">
+<link rel="apple-touch-icon" href="{{ pathto('', 1) }}../../image/apple-touch-icon.png">
+{% if ug_langs|length > 1 %}
+{% for code, name in ug_langs %}
+<link rel="alternate" hreflang="{{ code }}" href="{{ ug_url }}{{ code }}/{{ pagename }}.html">
+{% endfor %}
+{% endif %}
 {# OGP / X card. pageurl comes from html_baseurl in conf.py. #}
 <meta property="og:type" content="{{ 'website' if pagename == root_doc else 'article' }}">
 <meta property="og:site_name" content="{{ docstitle|e }}">
 <meta property="og:title" content="{{ title|striptags|e }}{% if pagename != root_doc %} - ShapoGFX{% endif %}">
-<meta property="og:description" content="2D/3D graphics libraries for embedded systems.">
+<meta property="og:description" content="{{ ug_description|e }}">
 <meta property="og:url" content="{{ pageurl }}">
 <meta property="og:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
 <meta property="og:image:width" content="800">

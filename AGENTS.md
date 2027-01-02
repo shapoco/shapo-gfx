@@ -46,40 +46,40 @@ Do not look for these; plan around them.
   Where polygons pass through each other the line is jagged, unless the library is built
   with `SHAPOGFX3D_INTERSECT=1` (a few percent slower; two translucent polygons are never
   split). Layers put one group of primitives in front of another whatever their depth.
-  Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
+  Read `docsrc/en/gfx3d/concepts.rst` before a 3D scene.
 - **No built-in shadows, reflections or post-processing** in 3D. Lighting is per vertex
   (flat or Gouraud), plus textures and environment maps. Anything more is a custom
-  shader (`SHAPOGFX3D_SHADER=1`, `docsrc/gfx3d/shader.rst`). Optional building blocks:
+  shader (`SHAPOGFX3D_SHADER=1`, `docsrc/en/gfx3d/shader.rst`). Optional building blocks:
   fog (`SHAPOGFX3D_FOG=1`), the depth of each pixel from `render()` with
   `depthOfField()` (`SHAPOGFX3D_DEPTH_OUTPUT=1`), and depth maps drawn from a light
   for shadow maps read by span shaders (`SHAPOGFX3D_DEPTH_MAP=1`); see
-  `docsrc/gfx3d/depth.rst`.
+  `docsrc/en/gfx3d/depth.rst`.
 
 ## Where to read
 
 The headers are the reference: every public function has its contract in a comment.
-The manual (`docsrc/`, published at https://shapoco.github.io/shapo-gfx/ref/) explains
+The user guide (`docsrc/en/`, published at https://shapoco.github.io/shapo-gfx/ug/en/) explains
 the concepts and has examples.
 
 | To do this | Read |
 |---|---|
-| Shapes, lines, polygons, images, blending, transforms | `include/shapoco/gfx2d/graphics2d.hpp`, `docsrc/gfx2d/graphics2d.rst` |
-| Colors, pixel formats, `Surface`, `Texture` | `include/shapoco/gfx2d/pixel.hpp`, `surface.hpp`, `docsrc/gfx2d/pixel.rst`, `surface.rst` |
-| Text, bundled fonts, your own fonts | `include/shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `docsrc/gfx2d/fonts.rst` |
-| Vector paths, gradients, antialiasing, SVG | `include/shapoco/gfx2d/vg.hpp`, `docsrc/gfx2d/vg.rst`, `docsrc/tools/svg2cpp.rst` |
-| Animated characters (DragonBones, animated SVG) | `include/shapoco/gfx2d/rig.hpp`, `docsrc/gfx2d/rig.rst` |
-| How the 3D renderer works, its limits, arena sizing | `docsrc/gfx3d/concepts.rst` |
-| 3D drawing calls, camera, lights, materials | `include/shapoco/gfx3d/gfx3d.hpp`, `docsrc/gfx3d/graphics3d.rst`, `shapes.rst` |
-| Models from glTF, static scenes | `docsrc/tools/gltf2cpp.rst`, `docsrc/gfx3d/scene.rst` |
-| Animated 3D characters (skinned glTF models and their animations) | `include/shapoco/gfx3d/rig.hpp`, `docsrc/gfx3d/rig.rst` |
-| Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
-| Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
-| Too slow, out of memory | `docsrc/performance_tuning.rst` |
+| Shapes, lines, polygons, images, blending, transforms | `include/shapoco/gfx2d/graphics2d.hpp`, `docsrc/en/gfx2d/graphics2d.rst` |
+| Colors, pixel formats, `Surface`, `Texture` | `include/shapoco/gfx2d/pixel.hpp`, `surface.hpp`, `docsrc/en/gfx2d/pixel.rst`, `surface.rst` |
+| Text, bundled fonts, your own fonts | `include/shapoco/gfx2d/fonts.hpp`, `lvfonts.hpp`, `docsrc/en/gfx2d/fonts.rst` |
+| Vector paths, gradients, antialiasing, SVG | `include/shapoco/gfx2d/vg.hpp`, `docsrc/en/gfx2d/vg.rst`, `docsrc/en/tools/svg2cpp.rst` |
+| Animated characters (DragonBones, animated SVG) | `include/shapoco/gfx2d/rig.hpp`, `docsrc/en/gfx2d/rig.rst` |
+| How the 3D renderer works, its limits, arena sizing | `docsrc/en/gfx3d/concepts.rst` |
+| 3D drawing calls, camera, lights, materials | `include/shapoco/gfx3d/gfx3d.hpp`, `docsrc/en/gfx3d/graphics3d.rst`, `shapes.rst` |
+| Models from glTF, static scenes | `docsrc/en/tools/gltf2cpp.rst`, `docsrc/en/gfx3d/scene.rst` |
+| Animated 3D characters (skinned glTF models and their animations) | `include/shapoco/gfx3d/rig.hpp`, `docsrc/en/gfx3d/rig.rst` |
+| Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/en/gfx3d/shader.rst` |
+| Compile-time options and their defaults | `docsrc/en/intro/getting_started.rst` ("Compile-time options") |
+| Too slow, out of memory | `docsrc/en/performance_tuning.rst` |
 | Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `metaball3d`, `grassland3d`) |
 | 3D speed to expect of a chip | [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) of sgfx-examples: triangle throughput, fill rate and more, measured on ESP32-P4, ESP32-S3, ESP32 and RP2350 |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
-pages as plain text, and `llms-full.txt` beside it is this file and the whole manual in
+pages as plain text, and `llms-full.txt` beside it is this file and the whole guide in
 one.
 
 `spec/` is the design specification of the library, written for its maintainers. It is
@@ -124,14 +124,14 @@ transparency from a key color.
 | A person, an animal or another organic shape in 3D | Model it in Blender or a similar tool, export glTF, convert with `bin/gltf2cpp`; do not assemble it from `putSphereUV()`, `putCylinder()` and the like ("3D characters" below) |
 | Drops, slime or liquid metal that flows together (metaballs) | Fill an array of `Metaball` (radius 0: element not in use) and call `putMetaballs()` in every frame, early in the scene: it works in the free part of the triangle buffer and makes its mesh coarser where that is small |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
-| A 3D scene with more triangles than the arena holds (`Stats::triDropped` > 0) and no fast memory to enlarge it | Build and render it in bands with `setBuildRows()`, repeating the scene's calls per band; convert large meshes with `bin/gltf2cpp --clusters 32` ("Example: Building in Bands" in `docsrc/gfx3d/graphics3d.rst`) |
-| Rows of the screen that show different moments (slit scan, a figure twisted by time), or a camera that changes down the screen | Build a scene of its own for every few rows with `setBuildRows()`, posed as a function of the time of those rows; no past frame is stored ("Example: A Different Scene in Every Band" in `docsrc/gfx3d/graphics3d.rst`) |
+| A 3D scene with more triangles than the arena holds (`Stats::triDropped` > 0) and no fast memory to enlarge it | Build and render it in bands with `setBuildRows()`, repeating the scene's calls per band; convert large meshes with `bin/gltf2cpp --clusters 32` ("Example: Building in Bands" in `docsrc/en/gfx3d/graphics3d.rst`) |
+| Rows of the screen that show different moments (slit scan, a figure twisted by time), or a camera that changes down the screen | Build a scene of its own for every few rows with `setBuildRows()`, posed as a function of the time of those rows; no past frame is stored ("Example: A Different Scene in Every Band" in `docsrc/en/gfx3d/graphics3d.rst`) |
 | A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
 | What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |
 | 2D over 3D | In each strip: `render()` first, then the `Graphics2D` calls |
 | Moving weather, sparks, small effects over a picture | Draw them per frame over the background: lines and antialiased circles, `BlendMode::ADD` with a radial gradient for glows |
 | A picture that changes rarely | Draw it once into an off-screen `Surface` in RAM, then `drawImage()` it as a texture each frame |
-| A translucent panel with text over a moving background | Cache it in an `ARGB4444` surface: `clear()` it to the panel's color with alpha 0 (not to `TRANSPARENT`, which darkens the translucent parts), draw the panel and the text into it when they change, `drawImage()` it in every strip (`docsrc/gfx2d/surface.rst`, "Caching a translucent overlay") |
+| A translucent panel with text over a moving background | Cache it in an `ARGB4444` surface: `clear()` it to the panel's color with alpha 0 (not to `TRANSPARENT`, which darkens the translucent parts), draw the panel and the text into it when they change, `drawImage()` it in every strip (`docsrc/en/gfx2d/surface.rst`, "Caching a translucent overlay") |
 | Many calls in a corner of the screen, drawn in strips | Check the group's bounding box against the strip's rows and skip it: the library returns early per call, but the application's loops and layout still run in every strip |
 
 ## Assets
@@ -146,7 +146,7 @@ Each writes a `.hpp` with `const` data that lives in flash; `--help` lists the o
 - `dbones2cpp`: a DragonBones armature to a rig
 - `envmap2equirect`: a picture of an environment map made for ShapoGFX 1.31 or older (a disc) to the
   equirectangular projection of 1.32. A map in the old projection compiles but looks wrong
-  (`docsrc/gfx3d/concepts.rst`, "Environment Mapping")
+  (`docsrc/en/gfx3d/concepts.rst`, "Environment Mapping")
 
 An agent that has to invent its assets can generate them: draw a PNG with a script
 (Pillow, or a small ray tracer in numpy for a lit 3D scene) or write an SVG, and
@@ -166,7 +166,7 @@ made again.
 - Fonts: the line box of a converted font follows the glyphs converted (a font of
   digits only has no room for descenders) and is taller than the letters, so text
   sits lower than its `y` suggests; place by the ink box when it matters
-  (`docsrc/tools/font2cpp.rst`).
+  (`docsrc/en/tools/font2cpp.rst`).
 
 ### 3D characters: model them in Blender, not in code
 
@@ -189,7 +189,7 @@ simple geometric objects and placeholders.
 
 Make the body one welded mesh (by default the renderer does not split triangles that intersect),
 keep it to a few hundred triangles with the detail in the texture, and use bones, not
-shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D Tool");
+shape keys. More in `docsrc/en/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D Tool");
 `demo/rig3d/assets/cat/` of sgfx-examples is a complete example, with its scripts.
 
 ## Memory
@@ -209,7 +209,7 @@ shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D
   early or give them a stack from `MALLOC_CAP_INTERNAL` (`xTaskCreateStatic()`).
   The library is built with ESP-IDF 6.1.1 (5.5.1 was reported to reject the P4's
   PIE instructions). Details: "ESP-IDF version and the memory of drawing tasks" in
-  `docsrc/intro/getting_started.rst`.
+  `docsrc/en/intro/getting_started.rst`.
 - A full-screen frame buffer is usually not needed and often does not fit.
 
 ## Check your work
@@ -249,7 +249,7 @@ PicoSystem (Pico SDK), and the demos built on them (`demo/`).
 ## Build integration
 
 The repository is a CMake library (`shapoco::gfx`), an ESP-IDF component (`shapo-gfx`)
-and a PlatformIO library. See `docsrc/intro/getting_started.rst`. The starters already
+and a PlatformIO library. See `docsrc/en/intro/getting_started.rst`. The starters already
 contain the build files.
 
 For the Arduino IDE and arduino-cli, this repository does not work as a library as it is:

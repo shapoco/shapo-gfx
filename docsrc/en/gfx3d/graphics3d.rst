@@ -197,7 +197,7 @@ Stats
    struct Stats {
      size_t arenaSize;      // size of the arena passed to init()
      size_t arenaUsed;      // amount actually used in the last frame (fixed part + triangles + span peak)
-     size_t triBytes;       // triangle buffer usage (records + 4-byte entry each)
+     size_t triBytes;       // triangle buffer usage (records + an entry of 8 bytes each, 2 more per extra context)
      size_t triBytesTotal;  // amount available for the triangle buffer
      int triCount;          // number of triangles in the current scene (after culling)
      int triDropped;        // number discarded due to buffer overflow (reset by beginScene())

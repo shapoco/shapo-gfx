@@ -1,4 +1,4 @@
-ShapoGFX Reference Manual
+ShapoGFX User Guide
 ################################################################################
 
 ShapoGFX is a 2D/3D graphics library for microcontrollers that drive small displays.

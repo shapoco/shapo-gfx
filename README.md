@@ -54,7 +54,7 @@ Unused formats can be compiled out.
 - Flat and Gouraud shading (Phong shading is possible with custom shaders)
 - Perspective-correct texture mapping
 - Metaballs
-- Environment mapping (equirectangular maps; [incompatible with the maps of 1.31 and older](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
+- Environment mapping (equirectangular maps; [incompatible with the maps of 1.31 and older](https://shapoco.github.io/shapo-gfx/ug/en/gfx3d/concepts.html#env-map-migration))
 - Alpha blending, additive blending, color-key transparency
 - "Custom shaders", which plug application-defined shaders into the rendering
   process (opt-in)
@@ -69,7 +69,7 @@ Unused formats can be compiled out.
 - `img2cpp`: converts images to C++ headers
 - `font2cpp`: converts TrueType fonts to C++ headers
 - `gltf2cpp`: converts glTF 2.0 models, skins and animations to C++ headers
-  ([recommended for people and animals](https://shapoco.github.io/shapo-gfx/ref/tools/gltf2cpp.html): model them in Blender or a similar tool rather than assembling them in code)
+  ([recommended for people and animals](https://shapoco.github.io/shapo-gfx/ug/en/tools/gltf2cpp.html): model them in Blender or a similar tool rather than assembling them in code)
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
 - `envmap2equirect`: converts pictures of environment maps of version 1.31 and older to the current projection
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers
@@ -101,7 +101,7 @@ or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Sm
 
 ## Installation and usage
 
-See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).
+See the [user guide](https://shapoco.github.io/shapo-gfx/ug/en/).
 
 Per-board starter projects and the sources of the demos above (for the browser and for the boards) are in [sgfx-examples](https://github.com/shapoco/sgfx-examples). It also has [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench), a benchmark of the 3D renderer with results for four boards.
 For the Arduino IDE there is [sgfx-arduino](https://github.com/shapoco/sgfx-arduino), ShapoGFX packaged as an Arduino library for the ESP32 family and the RP2040 / RP2350. It is still experimental.
@@ -118,8 +118,8 @@ bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envma
 library.json             PlatformIO manifest
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include (see include/shapoco/gfx2d/lv_font_conv.h)
 assets/                  sources of the bundled fonts, and the script that generates them
-docs/                    published site (CI builds the manual into /ref/)
-docsrc/                  Sphinx sources of the manual, deployed to /ref/ by CI
+docs/                    published site (CI builds the user guide into /ug/)
+docsrc/                  Sphinx sources of the user guide (en/, ja/), deployed to /ug/ by CI
                          (`make -C docsrc preview` to read it locally)
 test/                    self-checking tests
 ```

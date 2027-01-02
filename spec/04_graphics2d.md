@@ -213,7 +213,7 @@ class Graphics2D {
   translucent shape drawn into a surface cleared to `TRANSPARENT` (black) comes out
   darkened when the surface is drawn over something else. A cached overlay is
   therefore cleared to the color of its translucent layer with alpha 0 first
-  ("Caching a translucent overlay" in the reference manual's Surface page). Every shape reaches the pixels through one span function that
+  ("Caching a translucent overlay" in the user guide's Surface page). Every shape reaches the pixels through one span function that
   switches on the blend (the opaque fill first); a color and blend become a native
   value, a weight and an operation once per call. `clear()` overwrites whatever the
   blend and transform.

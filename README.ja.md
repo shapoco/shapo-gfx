@@ -51,7 +51,7 @@ C++ コードに変換してインポートできるため、
 - フラットシェーディングとグーローシェーディング (フォンシェーディングはカスタムシェーダーで可能)
 - パースペクティブコレクトなテクスチャマッピング
 - メタボール
-- 環境マッピング (正距円筒図法。[1.31 以前のマップとは互換性がありません](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
+- 環境マッピング (正距円筒図法。[1.31 以前のマップとは互換性がありません](https://shapoco.github.io/shapo-gfx/ug/ja/gfx3d/concepts.html#env-map-migration))
 - アルファブレンディング、加算ブレンディング、キーカラー透過
 - アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」 (オプトイン)
 - フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、シャドウマップ用の深度マップ (いずれもオプトイン)
@@ -63,7 +63,7 @@ C++ コードに変換してインポートできるため、
 - `img2cpp`: 画像を C++ のヘッダに変換
 - `font2cpp`: TrueType フォントを C++ のヘッダに変換
 - `gltf2cpp`: glTF 2.0 モデル (スキンとアニメーションを含む) を C++ のヘッダに変換
-  ([人物や動物にはこちらを推奨](https://shapoco.github.io/shapo-gfx/ref/tools/gltf2cpp.html): コードで組み上げるより、Blender などのツールで制作して取り込む方が完成度を高めやすくなります)
+  ([人物や動物にはこちらを推奨](https://shapoco.github.io/shapo-gfx/ug/ja/tools/gltf2cpp.html): コードで組み上げるより、Blender などのツールで制作して取り込む方が完成度を高めやすくなります)
 - `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
 - `envmap2equirect`: 1.31 以前の環境マップの画像を現在の投影に変換
 - `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
@@ -95,7 +95,7 @@ X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashta
 
 ## インストール・使用方法
 
-[リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
+[ユーザーガイド](https://shapoco.github.io/shapo-gfx/ug/ja/) をご覧下さい。
 
 ボード別のスタータープロジェクトと、上のデモのソース (ブラウザ版・実機版) は [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。3D 描画のベンチマーク [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) と、4 機種での測定結果もあります。
 Arduino IDE 向けには、ShapoGFX を Arduino ライブラリの形にまとめた [sgfx-arduino](https://github.com/shapoco/sgfx-arduino) があります (ESP32 系と RP2040 / RP2350 用)。まだ実験的なものです。
@@ -112,8 +112,8 @@ bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envma
 library.json             PlatformIO マニフェスト
 lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
 assets/                  同梱フォントの元データと、それを生成するスクリプト
-docs/                    公開サイト (マニュアルは CI が /ref/ にビルド)
-docsrc/                  マニュアルの Sphinx ソース。CI で /ref/ にデプロイ
+docs/                    公開サイト (ユーザーガイドは CI が /ug/ にビルド)
+docsrc/                  ユーザーガイドの Sphinx ソース (en/, ja/)。CI で /ug/ にデプロイ
                          (ローカルで読むには `make -C docsrc preview`)
 test/                    自己検査型のテスト
 ```

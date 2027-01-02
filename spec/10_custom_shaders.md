@@ -238,7 +238,7 @@ while (int k = w.next(lit)) {
   pixels (or, inside the map, all in front of them) by the tiles' nearest and farthest
   depths takes its level without a texel being read. The levels are those without
   tiles, pixel by pixel. In a shadow map most pixels are of open ground or inside a
-  shadow: see [Performance tuning](../docsrc/performance_tuning.rst) for what the
+  shadow: see [Performance tuning](../docsrc/en/performance_tuning.rst) for what the
   tiles save.
 
 The walker uses floats in its constructor and once per 16 pixels.
